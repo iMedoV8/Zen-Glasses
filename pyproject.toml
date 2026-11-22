@@ -1,0 +1,31 @@
+[project]
+name = "zen-glasses"
+version = "0.1.0"
+description = "Zen Glasses: smart glasses that tell lookalike belongings apart, remember where they were seen and remind you. CS366 course project."
+requires-python = ">=3.11,<3.13"
+# The prototype's dependencies (torch, timm, ultralytics, ...) are added by the task that moves it here.
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "ruff>=0.8",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+extend-exclude = [".specify", ".claude"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S603", "S607"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

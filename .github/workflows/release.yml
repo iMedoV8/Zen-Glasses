@@ -1,0 +1,63 @@
+# Milestone submissions (RULES.md §7). Started by hand on main with a milestone
+# name such as "week-3-proposal": it runs the required checks again, then
+# attaches the documents and result tables to a draft GitHub release, so each
+# course submission matches one commit. Adapted from the Slash Voice release
+# workflow. Actions are pinned to a commit. Only the release job can write.
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      milestone:
+        description: "Milestone name, lowercase letters, digits and dashes (e.g. week-3-proposal)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    uses: ./.github/workflows/checks.yml
+
+  release:
+    name: draft release
+    needs: checks
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      MILESTONE: ${{ inputs.milestone }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the milestone name
+        run: |
+          if ! [[ "$MILESTONE" =~ ^[a-z0-9][a-z0-9-]{1,48}$ ]]; then
+            echo "Milestone name must be lowercase letters, digits and dashes." >&2
+            exit 1
+          fi
+      - name: Bundle documents and results
+        run: |
+          mkdir -p bundle
+          cp -R docs bundle/
+          if [ -d results ]; then cp -R results bundle/; fi
+          git rev-parse HEAD > bundle/COMMIT
+          (cd bundle && zip -qr "../zen-glasses-${MILESTONE}.zip" .)
+      - name: Create the draft release
+        run: |
+          gh release create "milestone-${MILESTONE}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --draft \
+            --target "$GITHUB_SHA" \
+            --title "Milestone: ${MILESTONE}" \
+            --notes "Course submission for ${MILESTONE}, built from ${GITHUB_SHA}." \
+            "zen-glasses-${MILESTONE}.zip"

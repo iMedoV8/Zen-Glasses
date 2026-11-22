@@ -1,0 +1,45 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Data, recordings, weights and run outputs never go in git (RULES.md §3).
+data/
+data_fake/
+datasets/
+runs/
+weights/
+snapshots/
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.onnx
+*.npz
+*.npy
+*.mp4
+*.mov
+*.avi
+*.mkv
+*.wav
+*.mp3
+*.m4a
+*.flac
+*.db
+*.sqlite
+*.sqlite3
+
+# Next.js (web/)
+node_modules/
+.next/
+
+# Machine-local
+.DS_Store
+.env
+.env.*
+.specify/feature.json
+.claude/worktrees/
+.claude/settings.local.json
