@@ -2,6 +2,7 @@
 
 **Course:** CS366 Introduction to Artificial Intelligence
 **Team:** Member 1 · Member 2 · Member 3
+**Supporting documents:** full design and plans in [`README.md`](README.md)
 
 ## 1. Problem
 People lose everyday items and mix up belongings that look almost the same: identical water bottles, chargers,

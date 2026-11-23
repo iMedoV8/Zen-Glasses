@@ -14,6 +14,8 @@ If code and documents disagree, or two documents disagree, stop and report it. D
 | ------------------------------------------- | --------------------------------------------------------------------------------- |
 | `docs/design.md`                            | The approved design: features, training ladder, datasets, evaluation, system, build order, risks |
 | `docs/proposal.md`                          | The week-3 course proposal                                                        |
+| `docs/README.md`                            | Map of the full pre-code documentation set (00–28, ADRs, OpenAPI, datasheets)     |
+| `docs/04`, `docs/05`, `docs/08`             | Requirements with IDs and the traceability matrix; specs link to these IDs        |
 | `.specify/memory/constitution.md`           | The principles every spec, plan and task list follows                             |
 | `specs/NNN-<name>/`                         | One folder per task: spec, plan, tasks                                            |
 | `../Ai project ideas/` (sibling, not in git) | The earlier prototype: training pipeline, baselines, cropping, Streamlit app, tested on fake data. Moved here by the first task. |
@@ -41,7 +43,7 @@ If code and documents disagree, or two documents disagree, stop and report it. D
 | Package layout             | `src/zen_glasses/` package, `configs/`, `tests/`, `web/`                                        | Proposed; settled by the first task |
 | Experiment tracking        | CSV logs and `results/` tables per rung                                                      | Open                           |
 | Hosting of the repository  | GitHub; public or private                                                                    | Open                           |
-| Requirement IDs            | Not written; specs link to sections of `docs/design.md`                                      | Open                           |
+| Requirement IDs            | `FR-AREA-NNN` / `NFR-AREA-NNN` in `docs/04` and `docs/05`; traced in `docs/08`                  | Decided 2026-11-23             |
 
 ## Build order
 
@@ -70,7 +72,7 @@ Every task is built through spec-kit. No code is written without a spec, a plan 
 | 5    | `/speckit-analyze`   | Consistency check. Fix findings before step 6.                                                                     |
 | 6    | `/speckit-implement` | The code, tests first.                                                                                             |
 
-A spec links to the documents and issues it relies on. It never restates or replaces them.
+A spec links to the documents and issues it relies on, and to the requirement IDs in `docs/04` and `docs/05`. It never restates or replaces them. A changed requirement updates `docs/04`/`docs/05` and `docs/08` in the same pull request.
 
 ## Before you write code
 
@@ -123,6 +125,7 @@ When two coding programs work together here, one orchestrates and plans and the 
 - `make check` — lint, formatting and tests (what the pipeline runs)
 - `make security` — secret scan of the repository history (`gitleaks`)
 - `make format` — apply formatting
+- `make docs` — rebuild the Word exports in `docs/export/` from the Markdown
 
 Not built yet: the fake-data smoke test of the training pipeline, the evaluation report script, the screens' checks and end-to-end tests. Each is added by the task that first needs it, and joins `make check` and `checks.yml` in that task.
 

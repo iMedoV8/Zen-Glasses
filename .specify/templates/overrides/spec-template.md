@@ -99,7 +99,7 @@
 
 | Requirement | Defined in | Shown to be met by |
 |---|---|---|
-| [ID or section, e.g. docs/design.md "Features"] | [document and section] | [acceptance scenario or test] |
+| [ID, e.g. FR-REC-003] | [docs/04 section, e.g. §3.1] | [acceptance scenario or test] |
 
 **Decisions relied on**: [decisions in docs/design.md or an issue, each with one line on why it matters here]
 

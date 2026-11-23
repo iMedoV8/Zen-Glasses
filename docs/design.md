@@ -1,5 +1,7 @@
 # Zen Glasses — final project design (CS366 Intro AI)
 
+> The full documentation set built from this design (requirements, architecture, data, ML, test and project plans) is mapped in [`README.md`](README.md).
+
 ## Context
 Course project for CS366 ("Applications of ML in Solving Real-world Problems"). Goal: win best project.
 Grading: problem 10% · public, well-documented data + preprocessing 20% · model building (several algorithms,
