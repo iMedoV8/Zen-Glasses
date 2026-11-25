@@ -10,6 +10,18 @@
 
 **Input**: User description: "$ARGUMENTS"
 
+## In short
+
+<!--
+  Two or three plain sentences a teammate new to this area can follow: what this task builds,
+  why, and what done looks like. Then a "Words used here" list explaining every technical term
+  this spec uses that is not already in the word list of docs/README.md. No bare codes (constitution VI).
+-->
+
+[What this task builds, why, and what done looks like]
+
+**Words used here**: [term — plain meaning; or "none beyond the word list"]
+
 ## User Scenarios & Testing *(mandatory)*
 
 <!--
@@ -90,20 +102,20 @@
 ### Requirements covered
 
 <!--
-  Link the requirement IDs this task covers, from the repository's own requirement
-  documents and its task list. Do NOT invent new requirement numbers here and do NOT
+  Link the requirement tags this task covers (for example `ask-blur-faces`), from
+  docs/requirements.md. Do NOT invent new requirement tags here and do NOT
   restate or reword a requirement: the documents stay the source of truth
-  (constitution, principle I). One line per ID: the ID, a link to where it is
+  (constitution, principle I). One line per tag: the tag, a link to where it is
   defined, and how this feature will show it is met.
 -->
 
 | Requirement | Defined in | Shown to be met by |
 |---|---|---|
-| [ID, e.g. FR-REC-003] | [docs/04 section, e.g. §3.1] | [acceptance scenario or test] |
+| [tag, e.g. `ask-blur-faces`] | [docs/requirements.md section, e.g. §7 Ask about what I see] | [acceptance scenario or test] |
 
 **Decisions relied on**: [decisions in docs/design.md or an issue, each with one line on why it matters here]
 
-**Build-order step**: [step in docs/design.md "Build order"] — course milestone: [week]
+**Build-order step**: [phase in docs/implementation-plan.md] — milestone: [the next milestone it serves]
 
 ### Gaps found
 

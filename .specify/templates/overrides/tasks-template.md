@@ -15,6 +15,8 @@ description: "Task list template for feature implementation"
 
 ## Format: `[ID] [P?] [Story] Description`
 
+How to read a task line (spec-kit markers, kept because the tools read them): `T001` is the task's number in this list; `[P]` means it can run at the same time as other `[P]` tasks (different files, no waiting); `[US1]` means it belongs to user story 1 of the spec. Every description is a plain sentence that names the file and the requirement tag it serves.
+
 - **[P]**: Can run in parallel (different files, no dependencies)
 - **[Story]**: Which user story this task belongs to (e.g., US1, US2, US3)
 - Include exact file paths in descriptions

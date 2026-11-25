@@ -1,4 +1,6 @@
-# Datasheet — Zen Lookalikes (planned)
+# Datasheet: Zen Lookalikes (planned)
+
+> **In short.** The standard description of our own lookalike dataset (why we made it, what is in it, how it was collected and may be used), following "Datasheets for Datasets" (Gebru et al.). It is published together with the dataset. The data worker fills in the parts marked *to fill*.
 
 ## Motivation
 - **Why:** public product datasets have few near-identical *instances* owned by the same people; we need lookalike groups recorded in realistic rooms to test "which one is mine?".
@@ -13,7 +15,7 @@
 
 ## Collection process
 - Recorded with phone rear cameras (model *to fill*), 1080p 30 fps, audio stripped.
-- Protocol: [`../16-data-management-plan.md`](../16-data-management-plan.md) §2. Dates *to fill*.
+- Protocol: [training and data §4](../training-and-data.md#4-recording-zen-lookalikes). Dates *to fill*.
 - Recorded by team members; item owners agreed to publication.
 
 ## Preprocessing

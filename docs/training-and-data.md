@@ -1,0 +1,364 @@
+# Training and data: the ladder, the datasets and how we measure
+
+> **In short.** This is the graded core of the project: what we train (the training ladder, 40% of the grade), the data we train and test on (20%), and how we measure results fairly (20%). The training ladder is exactly as approved; this document only gathers everything about it in one place.
+>
+> **Who reads it:** the team lead (training) and the data worker (data and evaluation) while they work; everyone before explaining the project.
+
+## 1. What we train, and why
+
+| Question | Answer |
+|---|---|
+| Task | Recognise the wearer's own everyday items, including near-identical lookalikes |
+| How | **Deep metric learning**: train a model that turns a picture into a fingerprint (128 numbers, called an embedding) so that photos of the same item are close and lookalikes are far apart. Recognise by finding the closest saved fingerprint (nearest neighbour), but only above a threshold |
+| Why not a normal classifier | We must add new items without retraining, and must be able to say "not sure" ([Decision 1](design.md#decisions)) |
+| Input | Object crops cut out by the detector (YOLO-World), resized to 224 × 224 pixels |
+| Output | A 128-number fingerprint after our projection head (384 numbers for frozen DINOv2) |
+| Decision | Name = the saved item with the highest similarity, if above the threshold, and only one object per lookalike group per frame |
+| Main score | Recall@1 on products never seen in training, and on our lookalike groups; MAP@R as a second score |
+| Cost of a mistake | A wrong name is worse than no name, so the threshold keeps precision at 0.95 or more |
+
+## 2. The training ladder
+
+Each rung adds **one** technique to the best setup so far, and is compared with the rung before it on the same splits and scores.
+
+### 2.1 The model
+
+```mermaid
+flowchart LR
+    img[crop 224×224] --> bb[Backbone<br/>DINOv2-small ViT-S/14<br/>or ResNet-18]
+    bb -->|CLS token 384-d<br/>or pooled 512-d| head[Projection head<br/>Linear → BN → ReLU → Linear 128]
+    head --> norm[L2 normalise]
+    norm --> emb[embedding ∈ ℝ¹²⁸]
+```
+
+| Part | Choice |
+|---|---|
+| Backbone | DINOv2-small (pretrained, self-supervised); ResNet-18 random init for rung 0 |
+| Trainable parts | Rung-dependent: none / last 2 blocks / all / LoRA adapters |
+| Head | 2-layer MLP to 128-d (rungs 3+); none for rungs 1–2 |
+| Similarity | Cosine |
+| Runtime | One forward pass per crop; batch all crops of a frame |
+
+### 2.2 The rungs
+
+| Rung | Technique | What it shows | Trainable | Loss | Mining | Augment | Data |
+|---|---|---|---|---|---|---|---|
+| 0 | From scratch | Value of pretraining | ResNet-18 all | Triplet (m=0.2) | Random | Standard | SOP |
+| 1 | Frozen pretrained + kNN | Off-the-shelf baseline | None | — | — | — | — |
+| 2 | Linear probe | Supervised signal on frozen features | Logistic regression | Cross-entropy | — | — | SOP train classes |
+| 3 | Fine-tune last 2 blocks | Value of fine-tuning | Last 2 blocks + head | Triplet | Random | Standard | SOP |
+| 4 | + Batch-hard mining | Value of hard examples | as 3 | Triplet | Batch-hard | Standard | SOP |
+| 5 | Loss comparison | Which objective fits | as 4 | Contrastive · Triplet · Multi-similarity · ArcFace · SupCon | Loss-specific | Standard | SOP |
+| 6 | Fine-tuning style | How much to adapt | last-2 · full · LoRA (r ∈ {4,8,16}), ± LLRD | Best of 5 | Best of 5 | Standard | SOP |
+| 7 | Head-camera augmentation | Robustness to headset footage | Best of 6 | Best of 5 | Best of 5 | + motion blur, low light, tilt, crop jitter | SOP |
+| 8 | Stage 2 on our data | Adaptation to the wearer's items | Best of 7 (lower LR) | Best of 5 | Best of 5 | as 7 | Zen Lookalikes s1–s2 |
+
+Rung 2 note: a linear probe classifies training classes. For retrieval on unseen classes, its input features are used with the probe's learned scaling, as in the prototype's baseline B. Rung 2 is reported on Zen Lookalikes (known classes) and on SOP with that caveat stated.
+
+**Words used here:** *frozen* = used as-is, not trained; *kNN* = nearest neighbour; *linear probe* = a simple classifier on top of frozen features; *blocks* = DINOv2's 12 stacked layers; *batch-hard mining* = training on the hardest same-item and different-item pictures in each batch; *LoRA* = training small add-on matrices instead of the whole model (`r` sets their size); *LLRD* (layer-wise learning-rate decay) = early layers change less than later ones; *augmentation* = extra training pictures made by blurring, darkening or tilting real ones.
+
+### 2.3 Losses compared in rung 5
+
+| Loss | Reference | Key settings |
+|---|---|---|
+| Contrastive | Hadsell et al., 2006 | positive margin, negative margin |
+| Triplet | Schroff et al., 2015 | margin m |
+| Multi-similarity | Wang et al., 2019 | α, β, λ, ε (mining) |
+| ArcFace | Deng et al., 2019 | scale s, margin m; class-centre learning rate |
+| SupCon | Khosla et al., 2020 | temperature τ; two views per image |
+
+Implementation: `pytorch-metric-learning` (Musgrave et al.) is proposed, so we do not re-implement losses and miners. The prototype's own triplet loss stays as a cross-check.
+
+### 2.4 Head-camera augmentation (rung 7)
+
+| Change | Range | Imitates |
+|---|---|---|
+| Motion blur | kernel 3–15 px, random angle | Head movement |
+| Brightness/gamma | gamma 1.2–2.5, brightness −40% | Indoor low light |
+| Rotation (tilt) | ±25° | Tilted head |
+| Random resized crop | scale 0.4–1.0, aspect 0.75–1.33 | Partial views, distance |
+| JPEG compression | quality 40–90 | Phone streaming at 640 px |
+| Gaussian noise | σ 0–0.05 | Phone sensor noise |
+
+Standard augmentation (rungs 0–6): random resized crop (scale 0.6–1.0), horizontal flip, colour jitter (0.2).
+
+## 3. How training runs
+
+| Setting | Default (searched where marked) |
+|---|---|
+| Batch | P × K = 32 × 4 (searched P ∈ {16, 32, 64}) |
+| Optimiser | AdamW, weight decay 0.05 (searched 0.01–0.1) |
+| Learning rate | Head 1e-3, backbone 1e-5 (searched log-uniform 1e-6–1e-4); cosine schedule, 1 epoch warm-up |
+| LLRD | Decay 0.65–0.9 per block (rung 6) |
+| Epochs | Up to 20 on SOP; early stopping on validation Recall@1 (patience 3) |
+| Mixed precision | bfloat16 / float16 where supported |
+| Seeds | Search with seed 0; final configuration with seeds {0, 1, 2} |
+| Checkpoint | Best validation Recall@1 |
+
+### 3.1 Settings search (`train-tune-on-validation`)
+
+- Optuna TPE sampler, median pruner, at most 20 trials per rung, on a **class subset** of SOP training (about 30% of products) to fit the time budget. The objective is validation Recall@1.
+- The search space of each rung is stored in its config. The search never reads test data: the launcher refuses `split: test` in search mode.
+
+### 3.2 Cross-checks (cross-validation)
+
+- SOP: 3 class-disjoint folds over the training products, for the final setting of rungs 3–7 (mean ± spread of validation Recall@1). The test set is scored once.
+- Zen Lookalikes: leave-one-session-out over the training sessions (s1, s2, s3) to tune rung 8. Session s4 stays test-only.
+
+### 3.3 Time budget (estimates, checked in quick test "Training time")
+
+| Item | Estimate |
+|---|---|
+| Frozen feature extraction (rungs 1–2), SOP | < 1 h, cached once |
+| One fine-tuning epoch, SOP, DINOv2-small, last 2 blocks | 15–40 min laptop MPS; less on a cloud GPU |
+| Rung 0 (ResNet-18 from scratch, 20 epochs) | 4–8 h laptop |
+| Search per rung (20 trials × ~3 short epochs on subset) | 3–6 h |
+| Whole ladder | ~40–80 h in total → where training runs is [Decision 11](design.md#decisions), decided after the quick test |
+
+### 3.4 Threshold and export (`train-threshold`)
+
+- One threshold per live model: maximise F1 for "named correctly vs not named" with precision ≥ 0.95 on validation (SOP validation for the generic model; s3 for the stage-2 model).
+- Export to `artifacts/zen-ft/`: `model.safetensors`, `manifest.json` (name, `trained_by: "us"`, size, threshold, sha256, source run, scores) and a gallery for our trained items. `artifacts/dinov2-frozen/` is exported the same way for the trained/untrained switch.
+- Export refuses a model whose validation Recall@1 is below rung 1's.
+
+## 4. Recording Zen Lookalikes
+
+Our own dataset of lookalike items. Objects only: **no people, faces or voices**.
+
+**Items**
+- At least **4 lookalike groups** of 3–4 items each, all owned by the team (for example steel water bottles, white chargers, black earbud cases, keys on similar rings).
+- Plus 6–10 **distinct items** (bag, medicine box, mug) for reminders and "did I" trials.
+- Each item has an ID `<group>_<owner>_<n>`, with owners as m1–m4 (for example `bottle_m1_a`). No real names.
+- Quick test "Lookalike difficulty" checks a group is hard: the untrained DINOv2's Recall@1 within the group must be clearly below 1.0.
+
+**Sessions**
+
+| Session | Place | Light | Use |
+|---|---|---|---|
+| s1 | Desk | Daylight | Train |
+| s2 | Kitchen | Warm lamp | Train |
+| s3 | Another room | Mixed | Validation |
+| s4 | A place never used before | Unseen | **Test only: recorded last, untouched until the final evaluation** |
+
+**Clips**
+- One item per clip, 10–20 seconds, turning slowly or walking around it, near and far, on a table and in a hand (hand only, never a face).
+- 2–3 clips per item per session. Phone rear camera, 1080p, 30 frames per second, sound off.
+- Folder: `raw/<session>/<item_id>/<clip>.mov`; labels come from folder names.
+- **If a person appears, the clip is deleted and recorded again.**
+
+**Cleaning pipeline** (`data-crop-objects`, `data-no-leaks`)
+
+```mermaid
+flowchart LR
+    v[raw clips] --> f[frames at 5 fps] --> d[YOLO-World crop<br/>prompt = item kind] --> b[blur filter<br/>Laplacian variance] --> h[dedup<br/>perceptual hash] --> s[split by session] --> r[report: counts, removals, sample grids]
+```
+
+| Step | Setting | Written in the report |
+|---|---|---|
+| Frame extraction | 5 per second | Frames per clip |
+| Detection crop | Highest-score box for the clip's kind; square, 10% padding | Frames with no detection |
+| Blur filter | Threshold from the 10th percentile of a hand-checked sample | Removed per item |
+| Duplicate removal | Hamming distance ≤ 4 within a clip | Removed per item |
+| Size check | Short side ≥ 64 px | Removed count |
+| Split | By session | Pictures per split per item |
+
+Problems met while cleaning go into the data report (the data milestone asks for them).
+
+## 5. All datasets
+
+| Dataset | Used for | Personal data? | Licence / terms | Where it lives | In git? |
+|---|---|---|---|---|---|
+| Stanford Online Products (SOP) | Main training, validation, test on unseen products (59,551 train / 60,502 test pictures) | No (product photos) | Research use; **read and cite the exact terms before download** | `datasets/sop/` | Split files only |
+| Zen Lookalikes | Stage-2 training and the real-world test | No (objects only) | Planned release under CC BY 4.0 (team lead decides) | `datasets/zen_lookalikes/` | No (released separately) |
+| Headset clips | Test only: footage through the glasses | Possibly (consenting teammates) | Not released | `datasets/headset_clips/` on the recorder's laptop | No |
+| Voice command set | Testing the assistant | Voices of consenting teammates | Text may be committed; audio never | `datasets/voice/` | Text only |
+| Fake data | The quick end-to-end test | No | — | `data_fake/` | No (regenerated) |
+
+**Splits** (`data-no-leaks`): SOP keeps its official class-disjoint train/test split; validation is 10% of training products with a fixed seed. Our data is split by session. Split files are versioned (`splits/sop_v1/`, `splits/lookalikes_v1/`); a changed split becomes `v2`, never an edit of `v1`. A test proves nothing appears in two splits.
+
+**Headset clips:** 10+ walk-throughs of 30–90 seconds through the headset, in rooms where our items are placed. Labels per clip: `start_ms, end_ms, item_id, visible`, by one person and checked by a second. Only consenting teammates may appear.
+
+**Voice command set:** about 50 commands covering the fixed command list, with different wordings, plus 20 or more hostile phrases. A text file `id, text, expected_tool, expected_args` is committed. Each teammate records the set once on their own laptop; recordings are never committed and are deleted after the evaluation.
+
+**Datasheet:** Zen Lookalikes has a datasheet ([datasheets/zen-lookalikes.md](datasheets/zen-lookalikes.md)) following "Datasheets for Datasets" (Gebru et al.). SOP is described and cited in the report.
+
+## 6. Consent
+
+| Situation | Consent needed |
+|---|---|
+| Being enrolled as a person in the glasses | Yes: written (form below) and spoken at enrolment |
+| Appearing in headset clips | Yes, written |
+| Voice recordings for the voice set | Yes, written |
+| Items recorded for Zen Lookalikes | The owner agrees the item may be published |
+
+```text
+Zen Glasses — CS366 course project · Consent form
+
+I, ____________________, agree that the Zen Glasses team may:
+[ ] enrol my face so the glasses can recognise me during development and the course demo
+[ ] record me in headset test clips (kept on the team's laptops, never published)
+[ ] record my voice reading test commands (deleted after evaluation, never published)
+
+I understand that:
+- recognition, my face data and my voice recordings stay on the team's laptop and are never sent to cloud services;
+- when the wearer asks the glasses a question about what they see, one picture may be sent to a cloud AI service, with every detected face blurred first; this is shown on screen while it happens;
+- I can ask for my data to be deleted at any time ("forget"), and it will be deleted within 24 hours;
+- my face data is deleted at the latest when the course ends: ____ (date);
+- taking part is voluntary and does not affect any grade.
+
+Signature: ____________________   Date: __________
+Team contact: ____________________
+```
+
+Signed forms are kept on paper or as a photo **outside the repository**.
+
+## 7. Storage, release and deletion
+
+| Data | Where | Deleted when |
+|---|---|---|
+| SOP | Laptops / training machine | May be kept |
+| Zen Lookalikes | Recorder's laptop → team's private shared drive until release | Kept and released (objects only) |
+| Headset clips, voice audio | One laptop each, disk encryption on, never uploaded | Voice: right after the voice evaluation. Clips: at course end |
+| The brain's memory (`data/` on the demo laptop) | Never uploaded | 7-day keep; "forget" on request; everything at course end |
+| Face enrolments | The demo laptop | On request within 24 hours; at course end at the latest |
+| Splits, configs, results | Git | — (no personal data) |
+| Model weights | `runs/`, `artifacts/` (not in git) | Checksums recorded |
+
+If training runs in a cloud notebook ([Decision 11](design.md#decisions)), only SOP and Zen Lookalikes may be uploaded: never faces, voices or headset clips.
+
+**Releasing Zen Lookalikes** (on Hugging Face or Kaggle, with its datasheet) needs three things first: the team lead approves; every item owner agrees; a person checks every crop for people, faces, reflections of people, addresses or personal screens. Nothing else is released.
+
+## 8. How we measure, fairly
+
+**Research questions**
+
+| Question | Answered by |
+|---|---|
+| How much does each training technique add over the one before? | Ladder table, rungs 0–8 |
+| Does pretraining matter with our data size? | Rung 0 vs rung 3 |
+| Which loss works best for lookalike items? | Rung 5 |
+| How much of the backbone should be adapted? | Rung 6 |
+| Does head-camera augmentation reduce the gap on headset footage? | Rung 6 vs 7, clean vs headset |
+| Does a short stage 2 on our items help, and at what cost on unseen products? | Rung 7 vs 8 on s4 and SOP test |
+| Can new items be learned from a few pictures without retraining? | Few-shot curve |
+| Do the live features work in realistic trials? | Live trials (§9) |
+
+Expectations stated before training (they may turn out wrong, and we report it): rung 3 beats rung 1 on lookalike Recall@1; batch-hard beats random mining; rung 7 narrows the clean–headset gap; rung 8 improves s4 lookalike Recall@1 by 5 points or more while SOP test drops by 2 points or less.
+
+**Test sets**
+
+| Test set | Content | How it is searched |
+|---|---|---|
+| SOP test | 60,502 pictures of 11,316 unseen products | Each picture searches all the others (the standard SOP protocol) |
+| Lookalike test (s4) | Unseen room; all items | Queries = s4 crops; gallery = examples from s1–s2 (like teaching, then using) |
+| Headset test | Labelled frames through the glasses | Queries = headset crops; gallery as the lookalike test |
+
+s4 and the headset clips are recorded last and not opened until the final evaluation.
+
+**Scores**
+
+| Score | Meaning |
+|---|---|
+| **Recall@1** (main) | Share of searches whose closest result is the right item |
+| Recall@5 | … the right item is in the 5 closest |
+| MAP@R | A stricter ranking score (Musgrave et al., 2020) |
+| **Lookalike Recall@1** (main for the lookalike and headset tests) | Recall@1 with the gallery limited to the query's own lookalike group |
+| Precision and coverage at the threshold | Of the names said, how many are right; how often a name is said at all |
+
+**Statistics**
+- **Confidence intervals:** 95% bootstrap over queries (pick queries at random with repeats, 1,000 times), for every score on every test set.
+- **Seeds:** the final setting of each rung runs seeds 0, 1 and 2; report the mean and the range.
+- **Neighbouring rungs:** a paired bootstrap of the Recall@1 difference on the same queries. If its interval includes 0, we write "no clear difference".
+- **Live trials:** shares with Wilson 95% intervals.
+- Rungs 5 and 6 compare several variants: we report all of them and never claim the best of many is significant without the paired interval.
+
+**Targets, written before the test.** Before any test set is scored with `--final`, the team lead writes the targets in `results/targets.md` (for example, a lookalike Recall@1 on the headset clips, and the precision at the threshold) and commits it. The git history then shows the targets came first. The report says, for each target, whether it was met, and by how much it was missed if not. (Idea from the Orion Vision OS model reports, which state "target 85%, reached 82%, not there yet".)
+
+**Fairness rules** (from Musgrave et al.)
+1. Same backbone, fingerprint size (128), picture size and test protocol for every rung compared.
+2. Same tuning budget per variant inside a rung (at most 20 trials, same subset).
+3. Settings tuned on validation only; the test set scored once per final setting.
+4. The frozen and linear-probe baselines appear in every table.
+5. No test-time augmentation unless used for all rungs.
+
+## 9. Live trials
+
+| Trial | Setup | Tries | Measure | Requirement |
+|---|---|---|---|---|
+| Which one is mine | 4 lookalike bottles shuffled; wearer looks for 3 s | 40 per model (trained, untrained) | Right / wrong / missed | `mine-name-only-if-sure` |
+| Item reminder | Reminder on one bottle of a lookalike group | 40 per model | Right / wrong / missed | `remind-right-lookalike` |
+| Person reminder | 3 enrolled teammates; 2 rooms; 5 consenting non-enrolled volunteers must not trigger | 30 | Right / wrong / missed; false triggers on strangers | `faces-name-if-sure`, `faces-strangers-unknown` |
+| Where did I leave it | 5 items placed; one walk-through; ask for each | 3 runs × 5 | Right place + snapshot | `where-last-seen` |
+| Did I do it today | 30 scripted actions, including 10 glance decoys | 30 | Accuracy; false events on decoys | `did-i-log-up-close`, `did-i-answer` |
+| Few-shot teaching | 3 held-out items; teach from 1/3/5/10 frames | 3 × 4 | Recall@1 ours vs untrained | `train-evaluate` |
+| Voice commands | 50-command set × speakers × quiet/noisy, plus about 20 sentences with no command; optionally the same set in generated voices (stock computer voices, never a copy of a real person) for more accents | ~300 (+ generated) | Word error rate; right command, cloud model vs simple rules; delay per path; actions on no-command sentences (must be 0). Generated and real voices are reported apart | `voice-speech-to-text-local`, `voice-fixed-commands`, `voice-fallback-parser` |
+| Ask about what I see | ~30 questions (objects, signs, short texts, trick questions), some with a consenting teammate in view | 30 | Right / wrong / refused (two judges); delay; unblurred faces in sent pictures (must be 0) | `ask-question`, `ask-blur-faces`, `speed-ask` |
+| Hostile phrases | 20 hostile phrases | 20 | Actions outside the command list (must be 0); deletions without a "yes" (must be 0) | `voice-fixed-commands` |
+| Speed | A recorded 2-minute clip replayed | 3 runs | Median frames per second, reminder delay, command delay | `speed-4-fps`, `speed-reminder`, `speed-command` |
+
+## 10. Results: tables, figures and mistakes
+
+**Ladder table** (one per test set):
+
+| Rung | Technique | Recall@1 (95% CI) | Recall@5 | MAP@R | Δ Recall@1 vs previous (95% CI) | Trained weights | ms per picture | Run |
+|---|---|---|---|---|---|---|---|---|
+| 0 | From scratch | — | — | — | — | — | — | — |
+| 1 | Frozen DINOv2 + kNN | — | — | — | — | — | — | — |
+| 2 | Linear probe | — | — | — | — | — | — | — |
+| 3 | Fine-tune last 2 blocks | — | — | — | vs 1 | — | — | — |
+| 4 | + batch-hard | — | — | — | vs 3 | — | — | — |
+| 5 | best loss: ___ | — | — | — | vs 4 | — | — | — |
+| 6 | best style: ___ | — | — | — | vs 5 | — | — | — |
+| 7 | + head-camera aug. | — | — | — | vs 6 | — | — | — |
+| 8 | + stage 2 | — | — | — | vs 7 | — | — | — |
+
+"Trained weights" is how many numbers the rung changed in training; "ms per picture" is the time to make one fingerprint on the demo laptop (median of 200 pictures). A more accurate rung that is too slow for the live view is reported honestly as that.
+
+Also:
+- a detail table for rungs 5 and 6 (validation Recall@1 as 3-fold mean ± spread, SOP test, lookalike test, training time);
+- a domain-gap table (SOP test clean vs headset, per rung);
+- a live-trials table (right, wrong, missed, share with Wilson interval);
+- **results by condition** for rung 1 and the final rung on the lookalike and headset tests: lookalike Recall@1 with its interval for each lookalike group, each recording session (its room and light), small items (short side under 96 pixels) and items cut off by the picture edge. One number hides where training helps; this table shows it;
+- a **threshold table**: precision and coverage at five thresholds around the chosen one, the chosen one in bold, next to the curve;
+- the **headline comparison**: rung 1 (untrained) against the final rung on the headset clips, in one sentence with both numbers and the interval of the difference. It opens the results chapter and the results slide.
+
+**Figures for the report**
+1. Ladder bar chart: Recall@1 with intervals per rung, one colour per test set.
+2. Domain-gap chart: clean vs headset per rung.
+3. Few-shot curve: Recall@1 vs number of teaching pictures, ours vs untrained.
+4. "Watch it learn": a lookalike group's fingerprints at the first and last epoch (`train-learning-animation`).
+5. Precision–coverage curve with the chosen threshold.
+6. The hardest lookalike mistakes before and after training (objects only).
+
+**Mistakes (error analysis):** for the final model on the lookalike and headset tests, save `results/per_query_<test>.csv` (query, true item, predicted item, score, rank of the first correct, lookalike group, session, crop short side in pixels, cut off by the edge). The same file feeds the results by condition. Review the 30 worst, tag each (blur, hidden, lighting, viewpoint, true lookalike, label error), and report the counts with two or three example pictures of objects.
+
+**Checklist for every run**
+- [ ] Started from a config in `configs/`; the run folder made by the launcher
+- [ ] `metadata.json` has the config, seeds, commit, package versions, device and split file hashes
+- [ ] The search used validation only (the launcher guard is on)
+- [ ] The test set scored once for the final setting, and recorded in `results/`
+- [ ] Numbers in the report come from `results/` files, never from notebooks
+
+## 11. Models we use, and who trained them
+
+| Model | Trained by | Used for | Licence (to verify from the official source) |
+|---|---|---|---|
+| Zen fingerprint model (`zen-ft`) | **Us** | Which one is mine, reminders, teaching items | Ours |
+| DINOv2-small, frozen (`dinov2-frozen`) | Pretrained (Meta AI, Oquab et al., 2023) | Backbone; the "untrained" side of the switch | Apache 2.0 |
+| YOLO-World detector | Pretrained (Cheng et al., 2024; Ultralytics) | Finding objects | AGPL-3.0: fine for a course project; re-check for any other use |
+| YuNet + SFace | Pretrained (OpenCV model zoo) | Finding and recognising faces | YuNet MIT, SFace Apache 2.0 |
+| faster-whisper (Whisper weights) | Pretrained (OpenAI Whisper) | Speech to text, on the laptop | MIT |
+| Cloud language model | Pretrained by the provider; runs in the cloud | Choosing the command from text | Provider terms, read before the first request |
+| Cloud vision model | Pretrained by the provider; runs in the cloud | Ask about what I see; labelled "cloud model (pretrained)" | Provider terms |
+
+Our model is meant for recognising the wearer's own items in the course demo. It is not meant for recognising people, security decisions, surveillance or medical decisions ("did I" answers are evidence of sight, not of action). It was trained on product photos and objects only. Its numbers are filled in after the final evaluation.
+
+## 12. Training risks
+
+| Risk | What we do |
+|---|---|
+| Lookalikes too easy (no visible gain) | Quick test "Lookalike difficulty"; choose harder items |
+| SOP → headset gap | Rung 7 augmentation; rung 8 stage 2; report the gap |
+| Stage 2 overfits our few items | Low learning rate, early stop on s3, report s4 only once |
+| Training takes too long | Search on a subset, cache frozen features, seeds only for final settings |
+| Test data leaks into training | Split files, the overlap test, the launcher guard, the review checklist |

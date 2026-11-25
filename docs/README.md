@@ -1,70 +1,157 @@
-# Zen Glasses — Documentation Map
+# Zen Glasses: start here
 
-The complete pre-code documentation set for Zen Glasses (CS366 course project). Written before any code, following industry standards tailored for a three-person course project. Start with the design summary, then read in the order below.
+> **In short.** Smart glasses made from a phone in a VR box. You can ask them anything about what you see, and unlike other smart glasses they know **your** things: which bottle is yours, where you left your keys, what you wanted to remember. The part that recognises your things is a model **we train ourselves**, and that training is what the course grades most.
+>
+> Read this page first, then your section of the [build plan](implementation-plan.md). Status: plans done, no product code yet.
 
-**Status legend:** Draft = written, awaiting the team lead's review · Living = updated as work proceeds.
+## 1. The documents
 
-## Start here
+There are only a few. Each starts with an "In short" box.
 
-| Document | What it is |
+| Document | Read it for |
 |---|---|
-| [design.md](design.md) | The approved design summary (source of truth above every document here) |
-| [proposal.md](proposal.md) | The week-3 course proposal |
+| **This page** | The whole project in a few minutes |
+| [Build plan](implementation-plan.md) | **What you do, in order**: three roles, each with phases and checklists, from installing the tools to the final demo |
+| [Design](design.md) | The approved design and the list of decisions |
+| [Requirements](requirements.md) | Exactly what each feature must do, with tags like `ask-blur-faces` |
+| [Training and data](training-and-data.md) | The training ladder, the datasets, recording and consent, how we measure |
+| [System](system.md) | How the brain and pages are built: folders, requests, live messages, database, screens, privacy measures |
+| [Demo and report](demo-and-report.md) | The demo script, the 15 demo checks, rehearsals, the report chapters |
+| [Proposal](proposal.md) | The course proposal (handed in; kept as it was) |
+| [Rules](../RULES.md) and [AGENTS.md](../AGENTS.md) | The rules for working in this repository |
 
-## The set
+Older, longer versions of these documents are in [`archive/`](archive/README.md). They are not kept up to date; when they differ, the documents above win.
 
-| # | Document | Standard / basis | Status |
-|---|---|---|---|
-| 00 | [Project charter](00-project-charter.md) | PMBOK charter | Draft |
-| 01 | [Glossary](01-glossary.md) | — | Living |
-| 02 | [Stakeholders, personas, journeys](02-stakeholders-personas-journeys.md) | — | Draft |
-| 03 | [Feasibility study](03-feasibility-study.md) | Classic feasibility areas | Draft |
-| 04 | [Software requirements specification](04-software-requirements-specification.md) | ISO/IEC/IEEE 29148 | Draft · 91 FRs |
-| 05 | [Non-functional requirements](05-non-functional-requirements.md) | ISO/IEC 25010 | Draft · 46 NFRs |
-| 06 | [Use cases and user stories](06-use-cases-and-user-stories.md) | UML, Cockburn, Gherkin | Draft |
-| 07 | [Misuse and abuse cases](07-misuse-cases.md) | Sindre & Opdahl | Draft |
-| 08 | [Requirements traceability matrix](08-requirements-traceability-matrix.md) | ISO/IEC/IEEE 29148 | Living |
-| 09 | [Architecture](09-architecture.md) | arc42 + C4 | Draft |
-| — | [Architecture decision records](adr/README.md) | Nygard ADRs (12) | 11 accepted, 1 proposed |
-| 11 | [Software design description](11-software-design-description.md) | IEEE 1016 viewpoints | Draft |
-| 12 | [Data design: ERD and data dictionary](12-data-design-erd.md) | ERD, data dictionary | Draft |
-| 13 | [API specification](13-api-specification.md) + [OpenAPI](api/openapi.yaml) | OpenAPI 3.1 | Draft |
-| 14 | [UI/UX specification](14-ui-ux-specification.md) | Wireframes, flows | Draft (stills later) |
-| 15 | [ML system design](15-ml-system-design.md) | ML design doc practice, ML Test Score | Draft |
-| 16 | [Data management plan](16-data-management-plan.md) + [datasheets](datasheets/README.md) | Datasheets for Datasets | Draft |
-| 17 | [Experiment and evaluation protocol](17-experiment-and-evaluation-protocol.md) | Musgrave et al. 2020 | Draft |
-| 18 | [Model cards](18-model-cards.md) | Mitchell et al. 2019 | Draft (numbers later) |
-| 19 | [Threat model and DPIA](19-security-privacy-threat-model-dpia.md) | STRIDE, LINDDUN, EDPB DPIA | Draft |
-| 20 | [Test strategy and master test plan](20-test-strategy-and-master-test-plan.md) | ISO/IEC/IEEE 29119-3 | Draft |
-| 21 | [Project management plan](21-project-management-plan.md) | ISO/IEC/IEEE 16326 | Draft |
-| 22 | [Risk register](22-risk-register.md) | — | Living |
-| 23 | [Quality assurance plan](23-quality-assurance-plan.md) | IEEE 730 | Draft |
-| 24 | [Configuration management and release plan](24-configuration-and-release-plan.md) | IEEE 828 | Draft |
-| 25 | [Development environment and headset build](25-development-environment.md) | — | Draft |
-| 26 | [Demo and acceptance plan](26-demo-and-acceptance-plan.md) | — | Draft |
-| 27 | [Final report outline](27-final-report-outline.md) | Course rubric | Draft |
-| 28 | [Diagram index](28-diagrams.md) | — | Generated |
+## 2. Why this project scores well
 
-Number 10 is the ADR folder (`adr/`), kept as a folder because each decision is its own file.
+The course (CS366 Introduction to AI) grades five things:
 
-## Reading paths
+| What is graded | Weight | How we cover it |
+|---|---|---|
+| Choosing a real problem | 10% | People lose things and mix up identical items; we show a live demo |
+| Public data and preparing it | 20% | A big public dataset (Stanford Online Products), plus our own dataset that we publish |
+| Building and tuning models | 40% | The **training ladder**: 9 rungs, each adds one training technique and measures what it adds |
+| Evaluating the results | 20% | Scores with error ranges on three test sets, plus live trials of every feature |
+| The report | 10% | Chapters that follow these five points |
 
-| If you are… | Read |
+The instructor cares most about **training and training techniques**, so the training ladder is never cut.
+
+## 3. What the glasses do
+
+| Feature | Example | What does the work |
+|---|---|---|
+| **Which one is mine?** | Four identical bottles; only yours gets a label. A switch shows the same scene with an untrained model, so you see what training adds | **Our trained model** |
+| **Where did I leave it?** | "Where are my keys?" → "Last seen on the shelf at 14:28" + a photo | A log of what the glasses saw, using our model |
+| **Teach a new item** | "This is my charger" → recognised after about 10 pictures, no retraining | Our model |
+| **Item reminders** | Look at your bag → "Pack the charger" pops up and is read aloud | Our model + saved reminders |
+| **People** | Learn a person's face (only if they agree), "who did I see today?", reminders about people | Ready-made face models (not trained by us) |
+| **Voice assistant** | "Remind me to ask Omar about the deadline" | Speech becomes text on the laptop; a cloud AI picks the command; simple rules are the backup. Typing always works |
+| **Ask about what I see** | "What is this?", "Read this sign", "Translate this menu" | A cloud AI that understands pictures. One picture per question, with faces blurred first |
+| **Did I do it today?** | "Did I take my medicine?" → "Seen held up close at 08:14" | Rule: the item was held close to the camera for 2 seconds or more |
+| **Forget** | "Forget Omar" → every trace deleted | The memory database |
+| **Video search** | Upload a walk-through video and ask where something was | Our model on the video |
+
+**Cut:** hand tracking (too fragile, and not about training).
+
+## 4. The training ladder (the 40%)
+
+A sequence of training experiments. Each step (a **rung**) keeps the best setup so far and adds one technique; then we measure whether it helped. That way the report can say exactly what each technique is worth. We train on **Stanford Online Products** (SOP): 120,000 photos of 22,600 products; the products used for testing never appear in training. Full details: [training and data](training-and-data.md#2-the-training-ladder).
+
+| Rung | What it adds | In plain words |
+|---|---|---|
+| 0 | ResNet-18 trained from scratch with triplet loss | A model that starts knowing nothing. Shows how much a pretrained start helps |
+| 1 | Frozen DINOv2-small + nearest neighbour | A strong ready-made model used as-is: compare fingerprints, pick the closest |
+| 2 | Frozen features + logistic regression | The same model with a simple classifier on top |
+| 3 | Fine-tune the last 2 blocks with triplet loss | Start training the ready-made model on our task |
+| 4 | + batch-hard mining | Train mostly on the hardest lookalikes |
+| 5 | Compare five losses | Try five ways of scoring "same vs different"; keep the best |
+| 6 | Fine-tuning styles, including LoRA | Train a little, the whole model, or small add-on layers; keep the best |
+| 7 | Head-camera augmentation | Add fake blur, low light and tilt so it copes with a moving head |
+| 8 | Second stage on our own lookalike data | Finish training on our own recordings |
+
+Each rung's settings are tuned with Optuna on validation data, checked across 3 data folds, and the final setting is trained with 3 seeds.
+
+## 5. Data and evaluation (the 20% + 20%)
+
+| Dataset | Used for |
 |---|---|
-| New to the project | design → 00 → 01 → 04 (skim) → 09 → 21 |
-| Working on the ML ladder (Member 1) | 15 → 17 → 16 → 18 → 20 §4 |
-| Working on the brain (Member 2) | 04 → 09 → 11 → 12 → 13 → 19 |
-| Working on screens and headset (Member 3) | 14 → 13 §5 → 25 → 26 |
-| The instructor or a TA | 00 → 15 → 17 → 19 |
-| Writing a spec-kit spec | 04 (IDs) → 08 → the relevant design doc |
+| Stanford Online Products (public) | Training and testing on unseen products |
+| **Zen Lookalikes** (ours, published with a [datasheet](datasheets/zen-lookalikes.md)) | The last training rung and a real-world test |
+| Headset clips (ours) | Testing on footage filmed through the glasses |
+| Voice commands (ours, about 50 sentences) | Testing the voice assistant |
 
-## Word exports
+We cut videos into pictures, crop out each object, drop blurry crops and near-duplicates, and split the data so nothing leaks between training and testing (our recordings are split by recording session, never by frame).
 
-`export/` holds `.docx` copies of the key documents for submission, rebuilt with `make docs` so they never drift from the Markdown. The Markdown is the source; do not edit the Word files.
+We measure **Recall@1** (how often the right item comes first), Recall@5 and MAP@R for every rung on three test sets, with 95% confidence intervals; plus live trials of every feature (for example, 40 tries of "which one is mine?"). The test data is used once, for the final numbers; all tuning uses validation data.
 
-## Rules for these documents
+## 6. How the system works
 
-- Requirement IDs (`FR-AREA-NNN`, `NFR-AREA-NNN`) are never renumbered; withdrawn IDs stay marked *Withdrawn*.
-- A change to a requirement updates 04/05 and 08 in the same pull request.
-- Numbers not yet measured say so ("target, not measured" / "not measured").
-- If two documents disagree, stop and ask the team lead (AGENTS.md).
+```text
+Phone in VR box (/headset page)            Laptop "brain" (the app on the laptop)
+camera ── about 4 pictures a second ──▶    object detector finds things ─▶ our model says which one
+                                           face models (only people who agreed)
+labels, reminders, replies ◀────────────   memory database: sightings, reminders, people
+spoken replies                             speech turned into text (stays on the laptop)
+                                                   │ only when you ask:
+                                                   ▼
+                                           Cloud AI: command text → language model
+                                                     one face-blurred picture → vision model
+
+Projector (/audience page) ◀── what the wearer sees + scores, live log, trained/untrained switch
+Laptop browser (/memory page) ◀── items, people, timeline, reminders, forget, video search
+```
+
+**What leaves the laptop:** only two things, and only when you ask: the text of a command, and one picture (every face blurred) for "ask about what I see". The live camera stream, faces, voice recordings and memory never leave. Without internet, everything we trained still works ([Decision 13 (cloud only on request)](design.md#decisions)).
+
+## 7. Tools
+
+| Part | Tools | What they are |
+|---|---|---|
+| Language | Python 3.12, `uv` | `uv` installs and runs Python and its libraries |
+| Training | PyTorch, timm, DINOv2-small, Optuna | PyTorch trains models; timm gives ready-made ones; Optuna tunes settings |
+| Seeing | YOLO-World, OpenCV YuNet + SFace | A ready-made object detector; ready-made face models |
+| Voice | faster-whisper, a cloud language model, simple rules | Speech to text on the laptop; the cloud AI picks commands; the rules are the backup |
+| Cloud | A cloud language model and vision model | Used only on request; the company is chosen by a quick test |
+| Laptop app | FastAPI, WebSockets, SQLite | A web server; a live connection to the phone; a small database file |
+| Pages | Next.js; Streamlit for experiments | Builds the web pages; Streamlit is a quick app for trying experiments |
+| Quality | ruff, pytest, gitleaks, GitHub Actions | Style checks, tests, a secret scanner, automatic checks on every pull request |
+
+Still open: **which cloud company** (quick test "Cloud provider") and **where training runs** (Decision 11), decided after the first quick tests.
+
+## 8. Rules everyone follows
+
+- **Privacy:** only people who agree are recognised; strangers stay "unknown"; "forget" deletes everything; the cloud gets only command text and face-blurred pictures when asked; the API key (the password for the cloud service) lives in a `.env` file, never in git; no face, voice, recording or dataset is ever put in git.
+- **Honest experiments:** fixed data splits; test data used once; every number can be reproduced (config file, seed, code version); always say what is pretrained and what we trained; report failures too.
+- **A wrong name is worse than no name:** when unsure, the glasses say "not sure".
+- **Write plain:** short sentences, names instead of codes, every new term explained.
+- **How we build:** each task goes through spec-kit with Claude Code (spec → plan → tasks → build, tests first), one pull request per task, and `make check` and `make security` pass before pushing. Full rules: [RULES.md](../RULES.md).
+
+## 9. Team and order of work
+
+Three of us, each with their own sections of the [build plan](implementation-plan.md#1-who-does-what): the **team lead** (the training ladder and the brain, the laptop app), the **data worker** (data and evaluation), and the **screens worker** (screens, headset and demo).
+
+Milestones, in order: proposal → data ready → training ladder done → evaluation done → report and demo. The [build plan](implementation-plan.md#2-order-of-work) splits the work into stages that are done in order, without dates.
+
+## 10. Words
+
+| Word | Meaning |
+|---|---|
+| **Brain** | The app on the laptop that does the recognising, remembering and answering |
+| **Fingerprint (embedding)** | A list of numbers a model makes from a picture; pictures of the same thing get similar numbers |
+| **Lookalike group** | 3–4 items that look almost the same, such as four steel bottles |
+| **Rung** | One step of the training ladder |
+| **Pretrained** | A model someone else already trained; we always say which parts are pretrained and which we trained |
+| **Triplet loss** | Training on three pictures (an item, the same item again, a different item), pulling the matching pair together |
+| **Fine-tuning** | Continuing to train a ready-made model on our own task |
+| **Validation / test data** | Validation: held back to choose settings. Test: used once, for the final score |
+| **Recall@1** | How often the right item comes out first |
+| **Confidence interval** | The range the true score very likely sits in |
+| **Threshold** | The minimum similarity needed to say a name; below it, "not sure" |
+| **Sighting** | A record that something was seen: when, where, with a small snapshot |
+| **Requirement tag** | A readable name for one requirement, such as `forget-delete-all`; tests are named after it |
+| **Quick test** | A short throwaway experiment that checks an idea works before we build it |
+| **Demo check** | One of the 15 checks that must pass before the demo is ready |
+| **Spec-kit** | The step-by-step way we build each task with Claude Code |
+| **Pull request** | A proposed change that a teammate reviews before it joins the main code |
+
+More words are explained in the [build plan's basics](implementation-plan.md#4-basics-everyone-needs).
