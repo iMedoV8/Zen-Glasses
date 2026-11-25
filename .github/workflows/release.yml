@@ -1,5 +1,5 @@
 # Milestone submissions (RULES.md §7). Started by hand on main with a milestone
-# name such as "week-3-proposal": it runs the required checks again, then
+# name such as "proposal": it runs the required checks again, then
 # attaches the documents and result tables to a draft GitHub release, so each
 # course submission matches one commit. Adapted from the Slash Voice release
 # workflow. Actions are pinned to a commit. Only the release job can write.
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       milestone:
-        description: "Milestone name, lowercase letters, digits and dashes (e.g. week-3-proposal)"
+        description: "Milestone name, lowercase letters, digits and dashes (e.g. proposal)"
         required: true
         type: string
 

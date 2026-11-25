@@ -6,6 +6,10 @@
 
 **Note**: This template is filled in by the `/speckit-plan` command; its definition describes the execution workflow.
 
+## In short
+
+[Two or three plain sentences: what will be built, how, and how we will know it works. Explain any new technical term here or link the word list in docs/README.md (constitution VI).]
+
 ## Summary
 
 [Extract from feature spec: primary requirement + technical approach from research]
@@ -45,24 +49,24 @@
 ## Privacy and security: rules touched
 
 <!--
-  REQUIRED (constitution, principle IV). Name every rule in RULES.md §3 this change
+  REQUIRED (constitution, principle IV). Name every rule in RULES.md section 2 this change
   touches and the test that covers it. Think like an attacker: a hostile image or video,
   a hostile model download, a spoken or typed command that tries to change what is stored,
   a person who never agreed to be enrolled. If none apply, write "None" and the reason.
   Fail closed: when a check cannot run, deny.
 -->
 
-| Rule (RULES.md §3) | How this change touches it | Response in this design | Test that covers it |
+| Rule (RULES.md section 2) | How this change touches it | Response in this design | Test that covers it |
 |---|---|---|---|
 | [e.g. "Faces only with consent"] | [surface] | [control] | [test name] |
 
-**Second review needed**: [yes or no; yes for faces, voice, what is stored, "forget", model downloads]
+**Second review needed**: [yes or no; yes for faces and enrolment, "forget", or what is sent to the cloud. Done by a second teammate and the team lead]
 
 ## Experiment integrity
 
 <!--
   REQUIRED when the task trains, tunes or evaluates a model (constitution, principle III;
-  RULES.md §4). Otherwise write "None: no training or evaluation" and delete the table.
+  RULES.md section 3). Otherwise write "None: no training or evaluation" and delete the table.
 -->
 
 | Question | Answer |
@@ -77,7 +81,7 @@
 ## Performance: targets touched
 
 <!--
-  REQUIRED (constitution, principle V). Name every target in RULES.md §5 this change can
+  REQUIRED (RULES.md section 4). Name every target this change can
   affect, the measurement that covers it, and the baseline measured BEFORE any change.
   If none, write "None" and the reason.
 -->
@@ -89,16 +93,15 @@
 ## Test levels used
 
 <!-- unit (pure functions, data transforms, metrics), pipeline smoke test on fake data,
-     API tests (FastAPI), end-to-end (screens, with e2e), evaluation scripts. -->
+     API tests (FastAPI), screenshots for screens (browser end-to-end tests optional), evaluation scripts. -->
 
 - [level]: [what it covers here]
 
 ## Who does what
 
 <!--
-  The orchestrator (Claude Code) wrote this plan and owns every decision in it. Name which
-  team member owns each part, and which parts (if any) go to a helper such as Codex via the
-  codex-delegate skill. A helper never plans, claims, commits or merges.
+  Name which team member owns each part, and who reviews it. A helper program (optional,
+  for example Codex via the codex-delegate skill) never plans, claims, commits or merges.
 -->
 
 | Part | Done by | Brief or review |

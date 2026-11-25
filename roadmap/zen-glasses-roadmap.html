@@ -1,0 +1,345 @@
+<title>Zen Glasses Roadmap</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+  /* Layout: one calm reading column; the road of stages is the only wide, visual element. */
+  :root {
+    --bg: #f2f5f6;
+    --surface: #ffffff;
+    --ink: #17232b;
+    --muted: #5a6a73;
+    --line: #d7e0e3;
+    --accent: #0e6b70;
+    --accent-soft: #dcefee;
+    --milestone: #a8650f;
+    --milestone-soft: #f6ead8;
+    --code-bg: #e8eef0;
+    --font-display: "Sora", "Avenir Next", system-ui, sans-serif;
+    --font-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0f171b; --surface: #16222a; --ink: #e4ecef; --muted: #98aab3; --line: #26363f;
+      --accent: #5cc2c4; --accent-soft: #163a3d; --milestone: #e3a754; --milestone-soft: #3a2c17; --code-bg: #1d2c34;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0f171b; --surface: #16222a; --ink: #e4ecef; --muted: #98aab3; --line: #26363f;
+    --accent: #5cc2c4; --accent-soft: #163a3d; --milestone: #e3a754; --milestone-soft: #3a2c17; --code-bg: #1d2c34;
+    color-scheme: dark;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    background: var(--bg); color: var(--ink); font-family: var(--font-body);
+    font-size: 16px; line-height: 1.6;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    padding-block: 32px 64px;
+  }
+  .wrap { max-width: 880px; margin: 0 auto; display: flex; flex-direction: column; gap: 56px; }
+  h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.2; margin: 0; }
+  h1 { font-size: clamp(2rem, 5vw, 2.9rem); font-weight: 700; letter-spacing: -0.02em; }
+  h2 { font-size: 1.55rem; font-weight: 600; }
+  h3 { font-size: 1.08rem; font-weight: 600; }
+  p { margin: 0; max-width: 66ch; }
+  a { color: var(--accent); text-underline-offset: 3px; }
+  a:focus-visible, button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+  .eyebrow { font-size: 0.75rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent); font-weight: 600; }
+  section { display: flex; flex-direction: column; gap: 18px; }
+  .lede { font-size: 1.12rem; color: var(--muted); }
+  code, .cmd { font-family: var(--font-mono); font-size: 0.86em; }
+  code { background: var(--code-bg); padding: 1px 6px; border-radius: 4px; }
+
+  /* header */
+  header { display: flex; flex-direction: column; gap: 14px; }
+  .facts { display: flex; flex-wrap: wrap; gap: 8px 22px; color: var(--muted); font-size: 0.92rem; }
+  .facts b { color: var(--ink); font-weight: 600; }
+
+  /* step 0 */
+  .callout { background: var(--milestone-soft); border-left: 4px solid var(--milestone); padding: 18px 20px; border-radius: 0 10px 10px 0; display: flex; flex-direction: column; gap: 10px; }
+  .callout h3 { color: var(--ink); }
+
+  /* checklists */
+  ul.checks { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
+  ul.checks li { display: grid; grid-template-columns: 22px 1fr; gap: 10px; align-items: start; }
+  ul.checks input { width: 18px; height: 18px; margin-top: 3px; accent-color: var(--accent); }
+  ul.checks label { min-width: 0; }
+  ul.checks input:checked + label { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--line); }
+
+  /* roles */
+  .roles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .role { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 18px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .role .num { font-family: var(--font-mono); font-size: 0.78rem; color: var(--accent); }
+  .role.lead { grid-column: 1 / -1; border-color: var(--accent); }
+  .role .links { font-size: 0.93rem; }
+  .role .fit { font-size: 0.9rem; color: var(--muted); }
+  .role .grade { font-size: 0.82rem; font-weight: 600; color: var(--milestone); }
+  .role ul { margin: 0; padding-left: 18px; font-size: 0.93rem; }
+
+  /* commands */
+  .cmds { display: flex; flex-direction: column; gap: 8px; }
+  .cmdrow { display: flex; align-items: center; gap: 10px; background: var(--code-bg); border-radius: 8px; padding: 8px 8px 8px 14px; min-width: 0; }
+  .cmdrow .cmd { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; }
+  .cmdrow .note { color: var(--muted); font-family: var(--font-body); font-size: 0.82rem; white-space: nowrap; }
+  .copy { font: 500 0.8rem var(--font-body); background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+  .copy:hover { border-color: var(--accent); }
+
+  /* first tasks table */
+  .tablebox { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+  table { border-collapse: collapse; width: 100%; min-width: 620px; font-size: 0.92rem; }
+  th, td { text-align: left; vertical-align: top; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  th { font-family: var(--font-display); font-weight: 600; font-size: 0.85rem; background: var(--accent-soft); }
+  tr:last-child td { border-bottom: none; }
+  td:first-child { font-weight: 600; white-space: nowrap; }
+
+  /* the road */
+  .road { display: flex; flex-direction: column; gap: 0; position: relative; }
+  .leg { display: grid; grid-template-columns: 44px 1fr; gap: 16px; position: relative; padding-bottom: 22px; }
+  .leg::before { content: ""; position: absolute; left: 21px; top: 30px; bottom: 0; width: 2px; background: var(--line); }
+  .leg:last-child::before { display: none; }
+  .dot { width: 44px; height: 30px; border-radius: 15px; background: var(--accent); color: var(--surface); font: 600 0.8rem var(--font-mono); display: grid; place-items: center; position: relative; z-index: 1; }
+  .leg-body { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding-top: 2px; }
+  .leg-body p { color: var(--muted); font-size: 0.95rem; }
+  .ms { align-self: flex-start; font-size: 0.78rem; font-weight: 600; color: var(--milestone); background: var(--milestone-soft); padding: 2px 10px; border-radius: 999px; }
+  .now .dot { background: var(--milestone); }
+
+  /* task flow */
+  ol.flow { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 8px; counter-reset: f; }
+  ol.flow li { counter-increment: f; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; font-size: 0.9rem; display: flex; gap: 8px; align-items: baseline; }
+  ol.flow li::before { content: counter(f); font: 600 0.75rem var(--font-mono); color: var(--accent); }
+
+  .habits { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 28px; }
+  .habits div { min-width: 0; }
+  .habits b { display: block; font-family: var(--font-display); font-weight: 600; margin-bottom: 2px; }
+  .habits p { font-size: 0.93rem; color: var(--muted); }
+
+  footer { color: var(--muted); font-size: 0.85rem; border-top: 1px solid var(--line); padding-top: 18px; }
+
+  @media (max-width: 640px) {
+    .roles, .habits { grid-template-columns: minmax(0, 1fr); }
+    .cmdrow .note { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+
+<div class="wrap">
+  <header>
+    <span class="eyebrow">CS366 · Zen Glasses</span>
+    <h1>How we start, and the road to the demo</h1>
+    <p class="lede">Three of us, three roles, eleven stages done in order. There are no dates: we finish a stage, then move on together. This page is the short version; the full detail is in the build plan.</p>
+    <div class="facts">
+      <span><b>Graded most:</b> training (40%)</span>
+      <span><b>Never cut:</b> the training ladder</span>
+      <span><b>Every code task:</b> spec-kit, tests first, one pull request</span>
+    </div>
+  </header>
+
+  <section aria-labelledby="s0">
+    <div class="callout">
+      <span class="eyebrow" style="color: var(--milestone)">Step 0 · team lead, before anyone starts</span>
+      <h3 id="s0">Open the door for the others</h3>
+      <ul class="checks">
+        <li><input type="checkbox" id="c-lead-merge"><label for="c-lead-merge">Commit the latest documents and merge the docs pull request into <code>main</code>, so everyone reads the same plan.</label></li>
+        <li><input type="checkbox" id="c-lead-invite"><label for="c-lead-invite">Add your two friends to the private GitHub repository <code>iMedoV8/Zen-Glasses</code>.</label></li>
+        <li><input type="checkbox" id="c-lead-chat"><label for="c-lead-chat">Make a group chat, and send everyone this page.</label></li>
+      </ul>
+    </div>
+  </section>
+
+  <section aria-labelledby="s1">
+    <span class="eyebrow">Step 1 · together</span>
+    <h2 id="s1">Who does what</h2>
+    <p>The team lead takes the two biggest parts, training and the brain. Your two friends choose between the data role and the screens role.</p>
+    <div class="roles">
+      <article class="role lead">
+        <span class="num">Team lead (you)</span>
+        <h3>Training and the brain</h3>
+        <span class="grade">Model building, tuning, cross-validation · 40% · and the working system</span>
+        <ul>
+          <li>Climbs the training ladder, rungs 0 to 8: losses, LoRA, settings search, the threshold</li>
+          <li>Builds the laptop server, "the brain": FastAPI, WebSocket, SQLite</li>
+          <li>Naming things, memory, reminders, faces with consent, forget, voice and "ask"</li>
+          <li>Approves specs, runs the milestones, runs the demo</li>
+        </ul>
+        <span class="fit">The trick: a training run takes hours and needs nobody watching. Start a rung, then build the brain while it trains. When time runs short, training goes first.</span>
+        <span class="links"><a href="https://github.com/iMedoV8/Zen-Glasses/blob/main/docs/implementation-plan.md#7-team-lead-part-1-training">Part 1: training</a> · <a href="https://github.com/iMedoV8/Zen-Glasses/blob/main/docs/implementation-plan.md#9-team-lead-part-2-the-brain">Part 2: the brain</a></span>
+      </article>
+      <article class="role">
+        <span class="num">Data worker</span>
+        <h3>Data and evaluation</h3>
+        <span class="grade">Data and preparation 20% · evaluation 20%</span>
+        <ul>
+          <li>Stanford Online Products and our own lookalike recordings</li>
+          <li>Splits that never leak, the cleaning pipeline, video search</li>
+          <li>Scores the test sets once, at the end, and leads the live trials</li>
+        </ul>
+        <span class="fit">Good fit: careful, likes order, does not mind repeating a recording.</span>
+        <a href="https://github.com/iMedoV8/Zen-Glasses/blob/main/docs/implementation-plan.md#8-data-worker-data-and-evaluation">Your section of the plan</a>
+      </article>
+      <article class="role">
+        <span class="num">Screens worker</span>
+        <h3>Screens, headset and demo</h3>
+        <span class="grade">Documentation and presentation · 10%</span>
+        <ul>
+          <li>The headset, audience and memory pages (Next.js)</li>
+          <li>Builds the phone-in-a-box headset</li>
+          <li>Slides, backup video, edits the report</li>
+        </ul>
+        <span class="fit">Good fit: likes design and front end, comfortable presenting.</span>
+        <a href="https://github.com/iMedoV8/Zen-Glasses/blob/main/docs/implementation-plan.md#10-screens-worker-screens-headset-and-demo">Your section of the plan</a>
+      </article>
+    </div>
+  </section>
+
+  <section aria-labelledby="s2">
+    <span class="eyebrow">Step 2 · everyone, your first day</span>
+    <h2 id="s2">Set up your computer and read the plan</h2>
+    <p>About half a day. Windows users work inside WSL; the plan's <a href="https://github.com/iMedoV8/Zen-Glasses/blob/main/docs/implementation-plan.md#5-phase-0-everyone-first">Phase 0</a> has every click. Tick things off as you go; the ticks stay in your own browser.</p>
+    <ul class="checks">
+      <li><input type="checkbox" id="c-tools"><label for="c-tools">Install the tools: Homebrew, then git, gh, gitleaks, Node.js, uv and Python 3.12; VS Code; Claude Code (about 2 hours).</label></li>
+      <li><input type="checkbox" id="c-gh"><label for="c-gh">Sign in to GitHub from the terminal, and accept the invitation to the repository.</label></li>
+      <li><input type="checkbox" id="c-clone"><label for="c-clone">Get the project and check it works (about 30 minutes). Each check must end green:</label></li>
+    </ul>
+    <div class="cmds">
+      <div class="cmdrow"><span class="cmd">gh auth login</span><span class="note">sign in</span><button class="copy" type="button">Copy</button></div>
+      <div class="cmdrow"><span class="cmd">gh repo clone iMedoV8/Zen-Glasses &amp;&amp; cd Zen-Glasses</span><span class="note">download</span><button class="copy" type="button">Copy</button></div>
+      <div class="cmdrow"><span class="cmd">make setup</span><span class="note">install everything</span><button class="copy" type="button">Copy</button></div>
+      <div class="cmdrow"><span class="cmd">make check</span><span class="note">must say "passed"</span><button class="copy" type="button">Copy</button></div>
+      <div class="cmdrow"><span class="cmd">make security</span><span class="note">must say "no leaks found"</span><button class="copy" type="button">Copy</button></div>
+    </div>
+    <ul class="checks">
+      <li><input type="checkbox" id="c-read"><label for="c-read">Read, in order: <code>docs/README.md</code>, <code>docs/design.md</code>, <code>AGENTS.md</code> and <code>RULES.md</code>, then your own section of the plan and <a href="https://github.com/iMedoV8/Zen-Glasses/blob/main/docs/implementation-plan.md#48-python-for-spring-boot-developers">section 4.8, Python for Spring Boot developers</a> (about 2 hours).</label></li>
+      <li><input type="checkbox" id="c-meet"><label for="c-meet">As a team: your two friends choose data or screens, and you agree a regular 30-minute meeting to pick the next tasks.</label></li>
+    </ul>
+  </section>
+
+  <section aria-labelledby="s3">
+    <span class="eyebrow">Step 3 · stages 1 and 2</span>
+    <h2 id="s3">Your first tasks</h2>
+    <p>Stage 1 is small quick tests: no spec-kit, no real code, each one ends with a short note in <code>docs/quick-tests/</code>. They answer questions the rest of the plan depends on. Stage 2 is the first real code.</p>
+    <div class="tablebox">
+      <table>
+        <thead><tr><th>Who</th><th>Stage 1: quick tests</th><th>Stage 2: first real work</th></tr></thead>
+        <tbody>
+          <tr><td>Team lead</td><td>"Training time": how long one rung takes on our machines, so we know where training runs. "Cloud provider" and "Voice fallback": which cloud company, and do simple rules understand every demo phrase</td><td>Move the old prototype into the repository, with <code>make smoke</code> passing; then everyone runs the training once on fake data. "Live speed": can the laptop handle 4 pictures a second</td></tr>
+          <tr><td>Data worker</td><td>Pick our lookalike items (at least 4 groups of 3 or 4), read every dataset licence</td><td>Download Stanford Online Products and make the splits; quick test "Lookalike difficulty"</td></tr>
+          <tr><td>Screens worker</td><td>"Phone streaming": the phone sends its camera to the laptop from inside the VR box; build a rough headset</td><td>Finish the streaming test: heat from a cool, unplugged phone, and comfort in the box</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section aria-labelledby="s4">
+    <span class="eyebrow">Step 4 · the rest of the road</span>
+    <h2 id="s4">From first code to the demo</h2>
+    <p>Each stage ends when all three of us finish our part of it. The team lead has two parts in every stage, so a friend who finishes early helps: testing the brain, preparing data, reviewing pull requests.</p>
+    <div class="road">
+      <div class="leg now">
+        <span class="dot">1–2</span>
+        <div class="leg-body">
+          <h3>Start: set up, quick tests, prototype in</h3>
+          <p>Steps 0 to 3 on this page.</p>
+          <span class="ms">Proposal handed in · docs approved</span>
+        </div>
+      </div>
+      <div class="leg">
+        <span class="dot">3–4</span>
+        <div class="leg-body">
+          <h3>Foundations</h3>
+          <p>First rungs of the ladder; the evaluation toolkit; our lookalike recordings and their cleaning; the brain with fake answers; the web pages and the headset page.</p>
+          <span class="ms">Data ready</span>
+        </div>
+      </div>
+      <div class="leg">
+        <span class="dot">5–8</span>
+        <div class="leg-body">
+          <h3>Climb the ladder, build the features</h3>
+          <p>Rungs 4 to 7 (settings search, losses, fine-tuning styles, head-camera augmentation); memory, teaching, reminders, forget, faces with consent, voice and "ask"; the audience and memory pages; the final headset.</p>
+        </div>
+      </div>
+      <div class="leg">
+        <span class="dot">9–10</span>
+        <div class="leg-body">
+          <h3>Final model and the honest numbers</h3>
+          <p>Rung 8 and the threshold; the trained model goes into the brain; targets are written down first, then the test sets are scored once; live trials; first rehearsal.</p>
+          <span class="ms">Ladder done · evaluation done</span>
+        </div>
+      </div>
+      <div class="leg">
+        <span class="dot">11</span>
+        <div class="leg-body">
+          <h3>Report and demo</h3>
+          <p>Everyone writes their chapters; second rehearsal; all 15 demo checks pass twice in a row.</p>
+          <span class="ms">Report and demo</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="s5">
+    <span class="eyebrow">Every coding task</span>
+    <h2 id="s5">How one task goes, every time</h2>
+    <p>Claude Code writes most of the code; you guide it, read it and check it. The full recipe is in <a href="https://github.com/iMedoV8/Zen-Glasses/blob/main/docs/implementation-plan.md#6-the-recipe-building-one-task-with-claude-code">section 6 of the plan</a>.</p>
+    <ol class="flow">
+      <li>Pick the task with the team lead</li>
+      <li>Branch <code>task/NNN-short-name</code></li>
+      <li><code>/speckit-specify</code></li>
+      <li><code>/speckit-plan</code></li>
+      <li><code>/speckit-tasks</code></li>
+      <li>Team lead reads spec, plan, tasks</li>
+      <li><code>/speckit-implement</code>, tests first</li>
+      <li><code>make check</code> and <code>make security</code></li>
+      <li>Pull request</li>
+      <li>A teammate reviews</li>
+      <li>Squash merge</li>
+    </ol>
+    <p style="font-size: 0.92rem; color: var(--muted)">Changes to faces, forget or what goes to the cloud are reviewed by both other teammates.</p>
+  </section>
+
+  <section aria-labelledby="s6">
+    <span class="eyebrow">Habits</span>
+    <h2 id="s6">Five rules that keep us out of trouble</h2>
+    <div class="habits">
+      <div><b>The ladder comes first</b><p>No screen or polish work takes time from training. If we fall behind, features go, the ladder stays.</p></div>
+      <div><b>Nothing personal in git</b><p>No faces, voices, recordings, datasets, model weights or API keys, ever. <code>make check</code> tests for it.</p></div>
+      <div><b>The test set is touched once</b><p>Tuning uses validation data only. Scoring the test set early is cheating, even by accident.</p></div>
+      <div><b>Stuck? Ask in order</b><p>Paste the error into Claude Code first, then ask in the group chat, then the team lead. Never skip a failing check.</p></div>
+      <div><b>Never invent a number</b><p>Every result in the report comes from a file in <code>results/</code>. Say what was not measured.</p></div>
+    </div>
+  </section>
+
+  <footer>
+    The source for everything here is <code>docs/implementation-plan.md</code> in the repository. If this page and the plan disagree, the plan wins; tell the team lead.
+  </footer>
+</div>
+
+<script>
+  document.querySelectorAll(".copy").forEach(function (button) {
+    button.addEventListener("click", function () {
+      var text = button.parentElement.querySelector(".cmd").textContent;
+      var done = function () { button.textContent = "Copied"; setTimeout(function () { button.textContent = "Copy"; }, 1500); };
+      var fallback = function () {
+        var range = document.createRange();
+        range.selectNodeContents(button.parentElement.querySelector(".cmd"));
+        var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
+        button.textContent = "Selected";
+        setTimeout(function () { button.textContent = "Copy"; }, 1500);
+      };
+      try {
+        navigator.clipboard.writeText(text).then(done, fallback);
+      } catch (e) { fallback(); }
+    });
+  });
+
+  document.querySelectorAll('ul.checks input[type="checkbox"]').forEach(function (box) {
+    var key = "zen-roadmap-" + box.id;
+    try { box.checked = localStorage.getItem(key) === "1"; } catch (e) {}
+    box.addEventListener("change", function () {
+      try { localStorage.setItem(key, box.checked ? "1" : "0"); } catch (e) {}
+    });
+  });
+</script>
