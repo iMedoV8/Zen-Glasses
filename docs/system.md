@@ -8,7 +8,7 @@
 
 ```mermaid
 flowchart LR
-    subgraph Phone[Phone in the VR box]
+    subgraph Phone[iPhone in the VR box]
         hv[Headset page<br/>camera + glass cards]
     end
     subgraph Laptop[Laptop: the brain]
@@ -16,13 +16,14 @@ flowchart LR
         perc[Recognition<br/>YOLO-World + our model + faces]
         mem[(SQLite memory<br/>+ snapshots)]
         asst[Assistant<br/>speech to text, commands]
-        gate[Cloud gate<br/>face blur, switch, limits]
+        gate[Cloud gate<br/>shrink, switch, limits]
     end
     subgraph Screens[Laptop / projector browser]
         aud[Audience page]
         memp[Memory page]
     end
     subgraph Cloud[Cloud provider, only on request]
+        cstt[Speech to text]
         cllm[Language model]
         cvlm[Vision model]
     end
@@ -32,16 +33,18 @@ flowchart LR
     api --> asst
     api -- "mirror, scores, log" --> aud
     memp <--> api
-    asst -- "command text only" --> gate
+    asst -- "command audio and text" --> gate
+    mem -- "matching records, on a memory question" --> gate
     perc -- "one picture, on ask" --> gate
+    gate --> cstt
     gate --> cllm
     gate --> cvlm
 ```
 
-- The **phone** runs the `/headset` page in its browser. It sends camera pictures to the laptop and draws the labels it gets back, in two eye views.
+- The **iPhone** runs the `/headset` page as a Home Screen web app (so no browser bars cover the view; [Decision 17](design.md#decisions)). It sends camera pictures to the laptop and draws the labels it gets back, in two eye views.
 - The **brain** runs on the laptop. For each picture: YOLO-World finds objects → our model makes fingerprints and names them (or says "not sure") → YuNet and SFace handle faces → sightings, reminders and up-close events are saved in SQLite.
-- The **pages** are built with Next.js: `/headset` (phone), `/audience` (projector), `/memory` and `/pair` (laptop).
-- The **cloud** is used only when the wearer asks: command text goes to a cloud language model, and for "ask about what I see" one face-blurred picture goes to a cloud vision model ([Decision 13 (cloud only on request)](design.md#decisions)).
+- The **pages** are plain HTML, CSS and JavaScript files that the brain serves itself ([Decision 16](design.md#decisions)): `/headset` (phone), `/audience` (projector), `/memory` and `/pair` (laptop). One server means one address and one HTTPS certificate (made with mkcert and trusted once on the iPhone).
+- The **cloud** is used only when the wearer speaks or asks: command audio goes to cloud speech-to-text, command text to a cloud language model, the records that match a memory question to the language model as context, and for "ask about what I see" one picture (not blurred) to a cloud vision model ([Decision 13 (cloud on request)](design.md#decisions)). The live stream never leaves the laptop.
 
 **Time budget per picture** (estimates): detector about 100 ms, fingerprints about 40 ms, faces about 40 ms, the rest about 20 ms → about 4–5 pictures a second. The phone sends the next picture only after the answer to the previous one (one picture "in flight"), so pictures never pile up. The brain never lets slow work (files, models, the internet) block the live view.
 
@@ -57,14 +60,14 @@ src/zen_glasses/
 ├── export/            # writes model packages to artifacts/
 ├── perception/        # detector, object matcher, faces, gallery, tracker, per-picture pipeline
 ├── memory/            # SQLite database, store, sighting and up-close rules, forget, 7-day keep
-├── enrolment/         # teaching items and people (consent for people)
+├── enrolment/         # teaching items and people
 ├── reminders/         # when reminders fire
-├── assistant/         # speech to text, fixed commands, cloud language model, simple rules, ask
+├── assistant/         # speech to text (cloud, faster-whisper backup), fixed commands, cloud language model, simple rules, ask
 ├── video/             # video search
 └── api/               # FastAPI app, pairing, REST routes, WebSockets, message shapes
+    └── static/        # the pages: headset/, audience/, memory/, pair/ (plain HTML, CSS, JavaScript; headset has a web manifest)
 configs/               # one YAML per training rung; app.yaml for the brain
-web/                   # Next.js: app/headset, app/audience, app/memory, app/pair
-app/app.py             # Streamlit lab app (from the prototype)
+app/app.py             # Streamlit lab app (from the prototype), for training only
 tests/                 # tests, plus test_repo_hygiene.py
 ```
 
@@ -103,7 +106,7 @@ class Assistant:  # assistant/service.py
 
 
 class AskService:  # assistant/ask.py
-    def ask(self, question: str, frame: Frame) -> Reply: ...  # blurs faces; no send if detection fails
+    def ask(self, question: str, frame: Frame) -> Reply: ...  # shrinks to 1024 px, strips metadata
 ```
 
 ## 3. How the pages talk to the brain
@@ -112,7 +115,7 @@ class AskService:  # assistant/ask.py
 - Address: `https://<laptop-ip>:8000`, local network only. Data is JSON. Times are UTC. Boxes are `[x1, y1, x2, y2]` scaled 0–1.
 - **Pairing:** at start-up the brain prints a 6-digit code. A page sends it to `POST /api/pair` and gets a token, sent afterwards as `Authorization: Bearer <token>` (requests) or `?token=` (WebSocket address).
 - Only the brain's own pages are accepted (origin check). FastAPI shows interactive docs at `/docs` while developing.
-- Errors look like `{"error": {"code": "ENTITY_NOT_FOUND", "message": "No person or item called 'Omer'."}}`. Codes: `VALIDATION_ERROR`, `CONSENT_REQUIRED`, `NOT_PAIRED`, `ENTITY_NOT_FOUND`, `NAME_TAKEN`, `CONFIRMATION_REQUIRED`, `FILE_TOO_LARGE`, `UNSUPPORTED_MEDIA`, `MODEL_NOT_READY`.
+- Errors look like `{"error": {"code": "ENTITY_NOT_FOUND", "message": "No person or item called 'Omer'."}}`. Codes: `VALIDATION_ERROR`, `NOT_PAIRED`, `ENTITY_NOT_FOUND`, `NAME_TAKEN`, `CONFIRMATION_REQUIRED`, `FILE_TOO_LARGE`, `UNSUPPORTED_MEDIA`, `MODEL_NOT_READY`.
 
 ### 3.1 Requests (REST)
 
@@ -123,15 +126,14 @@ class AskService:  # assistant/ask.py
 | `GET /api/entities?type=person\|item` · `GET /api/entities/{id}` | List items and people; one in detail | `screen-memory-page` |
 | `PATCH /api/entities/{id}` | Rename, change kind or lookalike group | `screen-memory-page` |
 | `DELETE /api/entities/{id}?confirm=true` | Forget; returns the deletion report | `forget-by-name`, `forget-delete-all` |
-| `POST /api/enrolments` · `GET /api/enrolments/{id}` | Start teaching an item or person; check progress | `teach-start`, `teach-no-retraining` |
-| `POST /api/enrolments/{id}/consent` | Record the person's yes or no | `faces-consent-first` |
+| `POST /api/enrolments` · `GET /api/enrolments/{id}` | Start teaching an item or person; check progress | `teach-start`, `teach-no-retraining`, `faces-learn-on-naming` |
 | `GET /api/entities/{id}/last-seen` | Last sighting with snapshot | `where-last-seen` |
 | `GET /api/sightings?entity_id&type&since&until` | Sightings list | `screen-memory-page` |
 | `GET /api/people/seen?since` | Who did I see (default: since midnight) | `faces-who-today` |
 | `GET /api/did-i?entity_id&since` | Up-close events | `did-i-answer` |
 | `GET /api/reminders` · `POST` · `PATCH /{id}` · `DELETE /{id}` | List, create, edit, delete reminders | `remind-on-item`, `remind-on-person` |
 | `POST /api/assistant/chat` | A typed command → reply | `voice-push-to-talk`, `voice-fixed-commands` |
-| `POST /api/assistant/voice` | Recorded audio (webm/ogg/wav/m4a, ≤ 15 s, ≤ 2 MB) → reply | `voice-speech-to-text-local` |
+| `POST /api/assistant/voice` | Recorded audio (webm/ogg/wav/m4a, ≤ 15 s, ≤ 2 MB) → reply | `voice-speech-to-text` |
 | `POST /api/videos` · `GET /api/videos/{id}` · `GET /api/videos/{id}/last-seen?entity_id` | Upload a video, check progress, ask where an item was | `video-last-seen`, `security-upload-checks` |
 | `GET /api/snapshots/{date}/{file}` | A snapshot picture | `where-last-seen` |
 | `GET /api/settings` · `PUT /api/settings/object-model` | Read settings; switch trained/untrained | `mine-model-switch` |
@@ -159,7 +161,7 @@ Brain → page:
   { "track_id": 10, "entity_id": null, "label": null, "type": "item", "confidence": 0.41, "state": "unsure", "box": [0.20, 0.55, 0.29, 0.88] }
 ] }
 { "type": "reminder", "reminder_id": 21, "text": "Ask about the deadline", "trigger": { "id": 3, "name": "Omar" }, "speak": true }
-{ "type": "enrolment", "id": "en_8f2", "status": "awaiting_consent", "message": "Does Omar agree to be recognised?" }
+{ "type": "enrolment", "id": "en_8f2", "status": "collecting", "message": "Learning Omar: look at them for a few seconds." }
 { "type": "assistant", "reply": "Last seen at 08:12 near the laptop.", "speak": true, "evidence": [{ "snapshot_url": "/api/snapshots/2026-11-23/8c1e.jpg" }] }
 { "type": "cloud", "state": "sending" }
 { "type": "assistant", "reply": "It looks like a digital multimeter.", "speak": true, "source": "cloud_vision", "trained_by": "pretrained" }
@@ -184,7 +186,7 @@ The cloud language model may only pick one of these; its choice is checked on th
 
 | Command | Details | Asks for a "yes" first? |
 |---|---|---|
-| `name_this` | `name`, `type: person\|item`, `kind?` | Consent, for people |
+| `name_this` | `name`, `type: person\|item`, `kind?` | No |
 | `add_reminder` | `name` (the trigger), `text` (≤ 280 characters), `repeat?` | No |
 | `where_last_seen` | `name` | No |
 | `who_did_i_see` | `since_minutes?` (default: since midnight) | No |
@@ -193,7 +195,7 @@ The cloud language model may only pick one of these; its choice is checked on th
 | `forget` | `name`, `confirmed` | **Yes** |
 | `ask_about_view` | `question` (≤ 300 characters) | No |
 
-`ask_about_view` takes the latest picture from the headset stream, blurs the faces, and sends one picture plus the question to the cloud vision model, which gets **no tools**. Its answer is only shown and spoken.
+`ask_about_view` takes the latest picture from the headset stream, shrinks it and removes its metadata, and sends one picture plus the question to the cloud vision model, which gets **no tools**. Its answer is only shown and spoken.
 
 ### 3.4 Limits
 
@@ -205,6 +207,7 @@ The cloud language model may only pick one of these; its choice is checked on th
 | Video upload | ≤ 200 MB, ≤ 2 minutes |
 | Ask about what I see | ≤ 1 every 3 s; question ≤ 300 characters; picture ≤ 1024 px; answer timeout 8 s |
 | Cloud language model | Timeout 5 s, then the simple rules |
+| Cloud speech-to-text | Timeout 5 s, then faster-whisper on the laptop |
 | Headset connections | 1 (a second one is refused); audience pages ≤ 3 |
 
 ### 3.5 Hand-overs between the training side and the brain
@@ -224,7 +227,6 @@ All in one SQLite file, `data/zen.db`, on the demo laptop only. Times are UTC.
 |---|---|---|
 | `entity` | Each taught item or enrolled person | name (unique, 1–60 characters), type (person/item), kind, detector prompt, lookalike group |
 | `example` | Saved fingerprints for each entity | entity, model name, embedding, crop file. Items get fingerprints for **both** object models, so the switch works |
-| `consent_record` | A person's consent | entity, given by (for example "paper form #3"), method (voice/typed/paper), date. The database refuses face fingerprints for a person without one |
 | `capture_session` | A live session or an uploaded video | device, mode (headset/laptop/video), start, end |
 | `sighting` | One sighting | entity, session, time, confidence, box, snapshot file, other names in the picture, model, video offset |
 | `upclose_event` | "Held up close" evidence | entity, start, time logged (after 2 s), area share, snapshot file |
@@ -233,7 +235,7 @@ All in one SQLite file, `data/zen.db`, on the demo laptop only. Times are UTC.
 | `model_artifact` | Each loaded model | name, kind, trained_by (us/pretrained), threshold, checksum |
 | `command_log`, `app_setting` | Handled commands (no transcript); settings such as `object_model`, `retention_days = 7`, `upclose_area_share = 0.15`, `cloud_enabled` | — |
 
-Deleting an entity deletes its examples, consent, sightings, up-close events and reminders with it (database `ON DELETE CASCADE`); `forget` then removes the files. Database changes happen completely or not at all. The cloud API key is never stored in the database.
+Deleting an entity deletes its examples, sightings, up-close events and reminders with it (database `ON DELETE CASCADE`); `forget` then removes the files. Database changes happen completely or not at all. The cloud API key is never stored in the database.
 
 **Files**
 
@@ -257,7 +259,7 @@ Screen design follows the "System" section of the [design](design.md#system). St
 
 | Page | Device | Used by | Requirement |
 |---|---|---|---|
-| `/headset` | Phone in the VR box | Wearer | `screen-stereo-view`, `screen-cards-steady`, `voice-push-to-talk` |
+| `/headset` | iPhone in the VR box (Home Screen web app) | Wearer | `screen-stereo-view`, `screen-cards-steady`, `voice-push-to-talk` |
 | `/audience` | Projector | Presenter, TA | `screen-audience-mirror`, `mine-model-switch` |
 | `/memory` | Laptop browser | Wearer, presenter | `screen-memory-page`, `video-last-seen`, `forget-by-name` |
 | `/pair` | Any | All | `security-pairing-code` |
@@ -325,11 +327,11 @@ Screen design follows the "System" section of the [design](design.md#system). St
 
 - Every detection shows its score; "not sure" shows "—" and the score.
 - The model panel always says **trained by us** or **pretrained**; the switch changes labels from the next picture.
-- During an ask, it shows **exactly the picture that was sent** (faces blurred) next to the answer, and a "cloud: on / off" toggle.
+- During an ask, it shows **exactly the picture that was sent** next to the answer, and a "cloud: on / off" toggle.
 
 ### 5.3 Memory page
 
-A list of items, people (with a consent tick) and reminders on the left. On the right: the selected thing's last sighting and snapshot, a timeline (filter by day and type), its reminders (edit, delete), video upload, and an ask box with a microphone. Forget opens: "Delete everything about Omar? This can't be undone.", with the counts, and a red **Delete** button.
+A list of items, people and reminders on the left. On the right: the selected thing's last sighting and snapshot, a timeline (filter by day and type), its reminders (edit, delete), video upload, and an ask box with a microphone. Forget opens: "Delete everything about Omar? This can't be undone.", with the counts, and a red **Delete** button.
 
 ### 5.4 Look and wording
 
@@ -346,7 +348,7 @@ A list of items, people (with a consent tick) and reminders on the left. On the 
 | Where, found / never | "Last seen at 08:12 near the laptop." / "I haven't seen your passport yet." |
 | Did I, found / not | "I saw your medicine held up close at 08:14." / "I didn't see your medicine held up close today." |
 | Who | "Today you saw Omar at 10:05 and Sara at 13:40." |
-| Consent | "Does Omar agree to be recognised?" |
+| Learned | "Got it: this is Omar." |
 | Forget | "Delete everything about Omar? This can't be undone." |
 | Not understood | "Sorry, I can: learn something, remind you, find something, tell you who you saw, check if you did something, list reminders, forget, or answer a question about what you see." |
 | Cloud off / unreachable / blocked | "Cloud answers are off." / "I can't reach the cloud right now." / "I can't send this view right now." |
@@ -359,23 +361,25 @@ What leaves the laptop, and what never does:
 
 | Data | Leaves the laptop? | Protection |
 |---|---|---|
-| Camera pictures | No (one face-blurred picture only on an explicit ask) | Secure WebSocket, pairing; only event snapshots kept, 7 days |
-| Audio | No | Deleted right after it becomes text |
-| Command text | To the cloud language model, only when cloud is on | Only the text and the command list; no memory data; provider terms read first |
-| Face fingerprints, sightings, snapshots | No | Consent first, 7-day keep, forget |
+| Camera pictures | The live stream: no. One picture (not blurred) on an explicit ask | Secure WebSocket, pairing; only event snapshots kept, 7 days |
+| Audio | To cloud speech-to-text, only when cloud is on | Deleted on the laptop right after it becomes text; faster-whisper when cloud is off |
+| Command text | To the cloud language model, only when cloud is on | The text and the command list; provider terms read first |
+| Sightings, snapshots | Only the records that match a memory question, to the cloud language model | 7-day keep, forget |
+| Face fingerprints, the memory database | No | 7-day keep, forget |
 | Model weights, datasets | Downloaded once | Official sources, checksums |
 
 | Measure | Requirement | Checked by |
 |---|---|---|
-| Faces blurred before any upload; nothing sent if face detection fails | `ask-blur-faces` | Test with synthetic faces |
+| One picture per ask, at most 1024 px, metadata removed, never a stream | `ask-one-picture` | Test |
+| Only matching records go with a memory question | `ask-memory-context` | Test with a fake provider |
 | The cloud vision model has no tools | `ask-question` | Test with a fake provider |
 | Cloud switch and working offline | `ask-cloud-switch` | Test |
 | API key only from `.env`, never logged; secret scan | `privacy-nothing-in-git` | Secret scan in CI |
-| Consent before face enrolment (also enforced by the database) | `faces-consent-first` | Test |
+| A face is learned only when the wearer names it | `faces-learn-on-naming` | Test |
 | Strangers never stored | `faces-strangers-unknown` | Test |
 | Forget deletes everything | `forget-delete-all` | Test scanning the database and files |
 | 7-day keep | `privacy-no-video-stored` | Test with a fake clock |
-| Audio deleted, even on failure | `voice-speech-to-text-local` | Test |
+| Audio deleted on the laptop, even on failure; faster-whisper when cloud is off | `voice-speech-to-text` | Test |
 | Fixed command list; text is data | `voice-fixed-commands` | Test with 20 hostile phrases |
 | HTTPS, pairing, origin check | `security-pairing-code` | Test |
 | Upload limits; generated file names; model checksums | `security-upload-checks` | Test |

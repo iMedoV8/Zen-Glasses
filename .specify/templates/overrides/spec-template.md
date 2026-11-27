@@ -102,7 +102,7 @@
 ### Requirements covered
 
 <!--
-  Link the requirement tags this task covers (for example `ask-blur-faces`), from
+  Link the requirement tags this task covers (for example `ask-one-picture`), from
   docs/requirements.md. Do NOT invent new requirement tags here and do NOT
   restate or reword a requirement: the documents stay the source of truth
   (constitution, principle I). One line per tag: the tag, a link to where it is
@@ -111,7 +111,7 @@
 
 | Requirement | Defined in | Shown to be met by |
 |---|---|---|
-| [tag, e.g. `ask-blur-faces`] | [docs/requirements.md section, e.g. §7 Ask about what I see] | [acceptance scenario or test] |
+| [tag, e.g. `ask-one-picture`] | [docs/requirements.md section, e.g. §7 Ask about what I see] | [acceptance scenario or test] |
 
 **Decisions relied on**: [decisions in docs/design.md or an issue, each with one line on why it matters here]
 

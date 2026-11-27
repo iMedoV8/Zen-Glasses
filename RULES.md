@@ -1,6 +1,6 @@
 # Zen Glasses: the rules that gate every change
 
-> **In short.** Zen Glasses points a camera at people and things, listens for commands and stores what it saw, and it is graded on honest experiments. So a change is not done if it leaks test data into training, stores a face without consent, or makes the live view lag, even if it works. These rules apply to every person and every agent. If this file and another document differ, stop and report it.
+> **In short.** Zen Glasses points a camera at people and things, listens for commands and stores what it saw, and it is graded on honest experiments. So a change is not done if it leaks test data into training, sends the live stream off the laptop, or makes the live view lag, even if it works. These rules apply to every person and every agent. If this file and another document differ, stop and report it.
 
 ## 1. Order of work
 
@@ -13,12 +13,12 @@ Every plan says which privacy rules (section 2), experiment rules (section 3) an
 
 ## 2. Privacy and security (never break these; if a task seems to need it, stop and ask)
 
-- **Consent first.** Only people who agreed are enrolled. Strangers stay "unknown" and nothing about them is stored.
+- **Strangers stay unknown.** A face is learned only when the wearer names it ("this is Dr. X"); no "yes" is asked ([Decision 18](docs/design.md#decisions)). Anyone never learned shows as "unknown", and no fingerprint is stored for them.
 - **Forget means forget.** "Forget X" removes every fingerprint, sighting, snapshot, reminder and file about X, and a test proves it.
-- **Cloud only on request** ([Decision 13](docs/design.md#decisions)). The live stream, audio, faces, face fingerprints and memory stay on the laptop. Only command text (to the cloud language model) and one picture per explicit "ask" (every face blurred; not sent if face detection fails) go to the cloud. One setting turns all cloud use off. The phone talks only to the laptop, over HTTPS on the local network.
+- **Cloud on request** ([Decision 13](docs/design.md#decisions)). The live stream, face fingerprints and the memory database stay on the laptop. Only these go to the cloud, each only when the wearer speaks or asks: the command audio (to cloud speech-to-text), the command text (to the cloud language model), one picture per explicit "ask" (not blurred; at most 1024 px, metadata removed), and the sightings and snapshots that match a memory question (to the cloud language model). Free tiers are allowed. One setting turns all cloud use off, and everything we trained still works. The phone talks only to the laptop, over HTTPS on the local network.
 - **Store little.** Small snapshots at events only, never video; kept 7 days.
 - **Commands are data.** Text from speech or a model can only pick one of the fixed commands, with checked details. Deleting asks for a "yes". The cloud vision model gets no tools.
-- **Nothing personal or secret in git.** No face, voice, recording, snapshot, database, dataset, weights or key. `.gitignore` and `tests/test_repo_hygiene.py` check it; the API key lives in `.env` or the environment, and the provider account has a spending limit.
+- **Nothing personal or secret in git.** No face, voice, recording, snapshot, database, dataset, weights or key. `.gitignore` and `tests/test_repo_hygiene.py` check it; the API key lives in `.env` or the environment.
 - **Downloads and licences.** Models and datasets only from official sources, with checksums. Read each licence, and the cloud provider's data terms, before first use. Check a new dependency's licence before adding it.
 - **Second review:** changes to faces and enrolment, forget, or what is sent to the cloud are reviewed by both other teammates before merging. (The team lead writes most of these, so the two teammates check them.)
 
@@ -47,7 +47,7 @@ A task that touches a target reports the number before and after. Never block th
 ## 5. Tests and the local gate
 
 - Never delete, weaken or skip a test to make a task pass.
-- A test is named after the requirement tag it checks (for example `test_ask_blur_faces` checks `ask-blur-faces` in [docs/requirements.md](docs/requirements.md)).
+- A test is named after the requirement tag it checks (for example `test_ask_one_picture` checks `ask-one-picture` in [docs/requirements.md](docs/requirements.md)).
 - Tests never contain a real person's face, voice or video; they never call a paid or cloud model (use the fake provider) and never download large weights (use a tiny stand-in).
 - Every screen change includes screenshots of the screens it changes. Browser end-to-end tests (the `e2e` skill) are optional; if used, set `E2E_TELEMETRY_DISABLED=1` and never run `npx e2e feedback` without the team lead's approval.
 

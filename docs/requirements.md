@@ -1,8 +1,8 @@
 # Requirements: what Zen Glasses must do
 
-> **In short.** Every feature of Zen Glasses, written as a short list of plain requirements. Each one has a **tag** (a readable name such as `ask-blur-faces`), a priority, and how we check it. Specs, tests and the build plan use these tags.
+> **In short.** Every feature of Zen Glasses, written as a short list of plain requirements. Each one has a **tag** (a readable name such as `ask-one-picture`), a priority, and how we check it. Specs, tests and the build plan use these tags.
 >
-> **Who reads it:** everyone writing a spec or a test. Tests are named after the tag they check, for example `test_ask_blur_faces`.
+> **Who reads it:** everyone writing a spec or a test. Tests are named after the tag they check, for example `test_ask_one_picture`.
 
 ## How to read this
 
@@ -57,30 +57,31 @@ Faces use ready-made (pretrained) models: YuNet finds faces, SFace recognises th
 
 | Tag | What it must do | Priority | Checked by |
 |---|---|---|---|
-| `faces-consent-first` | Learning a person's face needs their consent first: "Does <name> agree to be recognised?" → "yes", and a signed form. The consent is saved with the date. Without a "yes", nothing is stored. Only people with a saved consent are enrolled or named. | Must | Test; demo check "Enrol a person with consent" |
+| `faces-learn-on-naming` | A person's face is learned when the wearer names it ("this is Dr. X"), with no consent step ([Decision 18](design.md#decisions)). The enrolment is saved with the date. Only enrolled people are named. | Must | Test; demo check "Enrol a person" |
 | `faces-name-if-sure` | Faces are found in every processed frame. A face gets an enrolled person's name only above the face threshold, and the name follows the face as they move. | Must | Test; trial |
 | `faces-strangers-unknown` | Unknown faces are shown as "unknown" at most. Nothing about them (fingerprint, snapshot or sighting) is ever stored. | Must | Test; demo check "Stranger stays unknown" |
 | `faces-who-today` | "Who did I see today?" lists the enrolled people seen since midnight, with the first and last time. | Must | Test; demo check "Where and who" |
 
 ## 6. Voice assistant
 
-Speech becomes text on the laptop. A cloud language model picks the command; if it is off, slow or wrong, simple rules do it instead. Typing always works.
+Speech becomes text with a cloud speech-to-text service (faster-whisper on the laptop is the backup). A cloud language model picks the command; if it is off, slow or wrong, simple rules do it instead. Typing always works.
 
 | Tag | What it must do | Priority | Checked by |
 |---|---|---|---|
 | `voice-push-to-talk` | The headset and memory pages have a push-to-talk button (records up to 15 seconds) and a text box. On the headset, a tap anywhere on the screen (the VR box's button) or a Bluetooth clicker does the same. Every command can also be typed. Replies are shown as text and read aloud. | Must | Test |
-| `voice-speech-to-text-local` | Speech is turned into text on the laptop with faster-whisper. The audio is deleted right after, even when that fails. | Must | Test |
-| `voice-fixed-commands` | The only commands are: name this, add reminder, where last seen, who did I see, did I, list reminders, forget, ask about what I see. Text from speech or a model is data: it can only pick one of these, with checked details. Only the command text and the command list go to the cloud language model, never audio. A command that deletes data asks for a clear "yes" first. A sentence with no command causes no action. | Must | Test (including 20 hostile phrases and 20 no-command sentences) |
+| `voice-speech-to-text` | Speech is turned into text by a cloud speech-to-text service. When the cloud is off, unreachable or takes longer than 5 seconds, faster-whisper does it on the laptop instead. The audio on the laptop is deleted right after, even when that fails. | Must | Test with a fake provider |
+| `voice-fixed-commands` | The only commands are: name this, add reminder, where last seen, who did I see, did I, list reminders, forget, ask about what I see. Text from speech or a model is data: it can only pick one of these, with checked details. The command text, the command list and, for memory questions, the matching records go to the cloud language model. A command that deletes data asks for a clear "yes" first. A sentence with no command causes no action. | Must | Test (including 20 hostile phrases and 20 no-command sentences) |
 | `voice-fallback-parser` | When the cloud model is off, takes longer than 5 seconds or answers wrongly, simple fixed-phrase rules handle the message. Every demo phrase works this way. | Must | Test; demo check "Voice works without the cloud" |
 
 ## 7. Ask about what I see
 
-The wearer asks a question about the view. A ready-made cloud vision model answers, from one face-blurred picture.
+The wearer asks a question about the view. A ready-made cloud vision model answers, from one picture.
 
 | Tag | What it must do | Priority | Checked by |
 |---|---|---|---|
 | `ask-question` | The wearer can ask by voice or typing ("what is this?", "read this", "translate this"). The answer is shown as a card, read aloud and labelled "cloud model (pretrained)". The headset and audience pages show a "sending to cloud" sign while a picture is sent. The cloud vision model gets **no tools**: it cannot create, change or delete anything. | Should | Test with a fake provider; demo check "Ask with a person in view" |
-| `ask-blur-faces` | Before a picture leaves the laptop, every detected face is blurred (with a margin), the picture is shrunk to 1024 px at most and hidden metadata is removed. If face detection fails or is not ready, nothing is sent and the wearer is told why. One picture per question, at most one question every 3 seconds. Never a stream. | Must | Test with synthetic faces; trial |
+| `ask-one-picture` | Before a picture leaves the laptop, it is shrunk to 1024 px at most and hidden metadata is removed. Faces are not blurred ([Decision 13](design.md#decisions)). One picture per question, at most one question every 3 seconds. Never a stream. | Must | Test; trial |
+| `ask-memory-context` | For a memory question ("where are my keys?", "who did I see today?"), the matching sightings and snapshots are sent to the cloud language model so it can write the answer. When the cloud is off or slow, a fixed local answer is used ("Last seen on the shelf at 14:28"). | Should | Test with a fake provider |
 | `ask-cloud-switch` | One setting (`cloud_enabled`) turns all cloud use off. If the cloud is off, unreachable, has no key, or takes longer than 8 seconds, the glasses say so plainly and everything else keeps working. | Must | Test; demo check "No internet" |
 
 ## 8. Did I do it today?
@@ -95,7 +96,7 @@ The wearer asks a question about the view. A ready-made cloud vision model answe
 | Tag | What it must do | Priority | Checked by |
 |---|---|---|---|
 | `forget-by-name` | The wearer can forget a person or item by name (voice, typing or the memory page) after confirming. A "forget everything" reset needs two confirmations. | Must | Test |
-| `forget-delete-all` | Forgetting deletes, in one step that either fully happens or not at all: the person or item, their pictures and fingerprints, sightings, up-close events, reminders, consent record, and their files. It disappears from the live view from the next frame, and the glasses report how many records and files were deleted. A test proves nothing about it remains. | Must | Test scanning the database and files; demo check "Forget" |
+| `forget-delete-all` | Forgetting deletes, in one step that either fully happens or not at all: the person or item, their pictures and fingerprints, sightings, up-close events, reminders and their files. It disappears from the live view from the next frame, and the glasses report how many records and files were deleted. A test proves nothing about it remains. | Must | Test scanning the database and files; demo check "Forget" |
 
 ## 10. Video search
 
@@ -109,7 +110,7 @@ The wearer asks a question about the view. A ready-made cloud vision model answe
 |---|---|---|---|
 | `screen-stereo-view` | The headset page shows the rear camera twice, side by side, for a VR box, with a visible "camera on" sign. Both eyes show the same picture, each centred on its lens (an eye-spacing setting, 60 mm to start, saved on the phone), at about true size with a dark border rather than stretched to fill the eye. A small dot marks the centre of each eye. `?mono=1` shows one full-screen view for testing without the box. It sends up to 4 frames per second and waits for each answer before sending the next. It draws glass cards on labelled things and shows reminder and reply cards, in the same place in both eyes. It keeps the phone screen on, and works in current Chrome for Android and Safari for iPhone. | Must | Screenshots; demo |
 | `screen-cards-steady` | Cards move smoothly between frames (One Euro filter) instead of jumping, and hide while the head turns quickly (phone motion sensor), so a card never sits on the wrong thing. They come back with the next answer once the head is still. | Should | Screenshots; demo check "Cards stay on the right thing" |
-| `screen-audience-mirror` | The audience page mirrors the wearer's view with confidence scores, a live log, frames per second and delay, the model switch, the picture sent during an ask (faces blurred), and the training results chart. A TA can always tell what is trained by us and what is pretrained. | Must | Screenshots; demo |
+| `screen-audience-mirror` | The audience page mirrors the wearer's view with confidence scores, a live log, frames per second and delay, the model switch, the picture sent during an ask, and the training results chart. A TA can always tell what is trained by us and what is pretrained. | Must | Screenshots; demo |
 | `screen-memory-page` | The memory page lists people, items, sightings (filtered by name, type and time) and reminders, with forget and edit buttons and video upload. | Should | Screenshots |
 | `screen-reconnect` | Pages show whether they are connected and reconnect by themselves within 5 seconds of the network coming back, without losing memory. The laptop webcam can replace the phone camera. | Should | Test; rehearsal |
 
@@ -150,9 +151,9 @@ None of these is measured yet. They are targets.
 
 | Tag | What it must do | Priority | Checked by |
 |---|---|---|---|
-| `privacy-stays-on-laptop` | The live video, audio, faces and face fingerprints, snapshots and memory stay on the laptop and phone. Only two things may leave: command text to the cloud language model, and single face-blurred pictures when the wearer asks ([Decision 13 (cloud only on request)](design.md#decisions)). The cloud provider is used only after its data terms are read and written down. Logs never contain what people said, fingerprints or snapshots. | Must | Inspection; test |
+| `privacy-stays-on-laptop` | The live video, face fingerprints and the memory database stay on the laptop and phone. Only these may leave, each when the wearer speaks or asks: command audio (to cloud speech-to-text), command text (to the cloud language model), single pictures for an ask, and the records that match a memory question ([Decision 13 (cloud on request)](design.md#decisions)). Free tiers are allowed. The cloud provider is used only after its terms are read and written down. Logs never contain what people said, fingerprints or snapshots. | Must | Inspection; test |
 | `privacy-no-video-stored` | No continuous video is stored; only small snapshots at sightings and events. Sightings and snapshots older than 7 days are deleted when the brain starts. | Must | Test with a fake clock |
-| `privacy-nothing-in-git` | No face, voice, recording, dataset, model weights or secret is ever committed. The cloud API key is read only from an environment variable or a git-ignored `.env` file, is never logged, and the provider account has a spending limit. | Must | Hygiene test; secret scan |
+| `privacy-nothing-in-git` | No face, voice, recording, dataset, model weights or secret is ever committed. The cloud API key is read only from an environment variable or a git-ignored `.env` file, and is never logged. | Must | Hygiene test; secret scan |
 | `security-pairing-code` | The brain uses HTTPS and secure WebSockets only, listens only on the local network, and refuses web pages other than its own. A phone or screen must enter a pairing code shown on the laptop before it can connect. | Must | Test |
 | `security-upload-checks` | Uploads are checked for size and type (videos MP4/MOV up to 200 MB; frames JPEG up to 2 MB). Names typed or spoken by users are never used as file paths. Pretrained models and datasets come only from official sources, with checksums checked. | Must | Test |
 | `reliable-demo-twice` | The demo script runs from start to end twice in a row without restarting the brain. The brain starts in under 60 seconds (models already downloaded) and reports which models are ready. Database changes happen completely or not at all. | Must | Demo check "Runs twice" |
@@ -165,10 +166,9 @@ These are covered by the requirements above; they are listed so tests check them
 | Must never | Covered by |
 |---|---|
 | Name or store a stranger | `faces-strangers-unknown` |
-| Enrol someone who did not agree | `faces-consent-first` |
 | Run a command hidden in speech, a sign in view, or a model's answer, outside the fixed list | `voice-fixed-commands` |
 | Delete anything without a clear "yes" | `voice-fixed-commands`, `forget-by-name` |
-| Send a picture with an unblurred face, or a stream of pictures, to the cloud | `ask-blur-faces` |
+| Send the live video, or a stream of pictures, to the cloud | `ask-one-picture`, `privacy-stays-on-laptop` |
 | Let the cloud vision model act on anything | `ask-question` |
 | Let a stranger on the Wi-Fi connect to the brain | `security-pairing-code` |
 | Keep anything after "forget" | `forget-delete-all` |

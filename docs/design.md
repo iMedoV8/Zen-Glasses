@@ -6,6 +6,8 @@
 >
 > **Changed again:** the project was simplified, with every feature kept ([Decision 14](#decisions)). The voice backup is now the simple rules only (no local Ollama model), the LFW face check is dropped, and the documents are merged into a few short ones.
 >
+> **Changed a third time** (after the team lead's review of the open questions): training runs in Kaggle or Colab notebooks and the trained model runs on the laptop ([Decision 11](#decisions)); the cloud may now get command audio, unblurred "ask" pictures and memory records as answer context, on free tiers ([Decision 13](#decisions)); the pages are plain web pages served by the brain ([Decision 16](#decisions)); the headset is an iPhone ([Decision 17](#decisions)); learning a face no longer asks for consent ([Decision 18](#decisions)); and the backbone is picked by a quick test.
+>
 > Start at [`README.md`](README.md). The build plan is [`implementation-plan.md`](implementation-plan.md).
 
 ## Background
@@ -29,8 +31,8 @@ Glasses that remember what you see and remind you based on what you're looking a
 | Teach a new item | "This is my charger" → recognised from about 10 pictures, no retraining | Our model (it works on things it never saw in training) |
 | Item reminders | Look at your bag → a "Pack the charger" card, read aloud | Our model + saved reminders |
 | People: naming, "who did I see?", person reminders | "This is Dr. X" → the name follows the face; a reminder fires when they come back | Ready-made OpenCV face models (YuNet finds faces, SFace recognises them); learned from a few pictures |
-| Voice assistant | "Remind me to ask Dr. X about the deadline" | faster-whisper turns speech into text on the laptop; a cloud language model picks the command; simple rules are the backup |
-| Ask about what I see | "Zen, what is this?" / "Read this sign" / "Translate this menu" → spoken answer | A ready-made cloud vision model; one face-blurred picture per question |
+| Voice assistant | "Remind me to ask Dr. X about the deadline" | Cloud speech-to-text turns speech into text (faster-whisper on the laptop is the backup); a cloud language model picks the command; simple rules are the backup |
+| Ask about what I see | "Zen, what is this?" / "Read this sign" / "Translate this menu" → spoken answer | A ready-made cloud vision model; one picture per question |
 | Did I do it today? | "Did I take my medicine?" → "Seen held up close at 8:14" + snapshot | Sightings + a rule: held up close for 2 seconds or more (**replaces hand tracking**) |
 | Forget | "Forget Dr. X" → all their data deleted | The database |
 | Video search | Upload a walk-through video, ask where something was | Our model on the video (a first version exists in the prototype) |
@@ -84,16 +86,16 @@ Settings (hyperparameters) are tuned with Optuna. Cross-validation splits by pro
 | Where did I leave it? | 5 objects placed, one walk-through, right place + snapshot |
 | Did I do it today? | 30 scripted actions, including decoys (a glance vs holding up close) |
 | Voice assistant | 50 sentences: right command? cloud model vs simple rules; word error rate (how many words were misheard) |
-| Ask about what I see | About 30 questions: right / wrong / refused; answer time; faces blurred in every sent picture |
+| Ask about what I see | About 30 questions: right / wrong / refused; answer time |
 | Speed | Pictures handled per second; time until a reminder pops up |
 
 **Recall@1** = how often the right item comes first; **MAP@R** = a stricter ranking score; a **confidence interval** shows how much a number could move by chance.
 
 ## System
 
-The phone in the VR box runs the `/headset` page: a stereo camera view with frosted-glass, visionOS-style cards attached to objects, plus spoken replies. It sends about 4 pictures a second over a live connection (WebSocket) to the laptop app, the "brain" (built with FastAPI). The brain runs YOLO-World (finds objects) → our model (says which one); YuNet + SFace for faces; keeps sightings and reminders in SQLite (a small database file); and turns speech into text locally, then asks a cloud language model for the command, with simple rules as the backup. Labels and alerts go back to the phone.
+The iPhone in the VR box runs the `/headset` page as a Home Screen web app: a stereo camera view with frosted-glass, visionOS-style cards attached to objects, plus spoken replies. It sends about 4 pictures a second over a live connection (WebSocket) to the laptop app, the "brain" (built with FastAPI). The brain runs YOLO-World (finds objects) → our model (says which one); YuNet + SFace for faces; keeps sightings and reminders in SQLite (a small database file); sends the command audio to cloud speech-to-text (faster-whisper on the laptop is the backup), then asks a cloud language model for the command, with simple rules as the backup. Labels and alerts go back to the phone.
 
-Only when the wearer asks, one face-blurred picture and the question go to a cloud vision model ("ask about what I see"); the live stream never leaves the laptop. The `/audience` page on the projector mirrors the view, with confidence scores, the sightings log and the trained/untrained switch. The pages are built with Next.js and use HTTPS on the local Wi-Fi. The headset is a phone in an openable VR box (open the cover or cut a camera hole; keep the screen awake). The headset view follows Cardboard practice: the same true-size camera picture in both eyes, each centred on its lens, a tap on the screen to talk ([Decision 15 (headset view like Cardboard)](#decisions)). How it all fits together: [system](system.md).
+Only when the wearer asks, one picture and the question go to a cloud vision model ("ask about what I see"); questions about memory ("where are my keys?") send the matching sightings and snapshots to the cloud language model so it can write the answer. The live stream never leaves the laptop. The `/audience` page on the projector mirrors the view, with confidence scores, the sightings log and the trained/untrained switch. The pages are plain HTML, CSS and JavaScript served by the brain itself, over HTTPS on the local Wi-Fi (a local certificate made with mkcert, trusted once on the iPhone). The headset is a phone in an openable VR box (open the cover or cut a camera hole; keep the screen awake). The headset view follows Cardboard practice: the same true-size camera picture in both eyes, each centred on its lens, a tap on the screen to talk ([Decision 15 (headset view like Cardboard)](#decisions)). How it all fits together: [system](system.md).
 
 ## Reuse (already built, tested on fake data)
 
@@ -116,6 +118,7 @@ Team split (three people): the team lead does the training ladder and the laptop
 - **Voice misunderstood** → simple rules, plus typing.
 - **No internet in the demo room** → cloud features off; everything trained still works.
 - **Faces in bad light** → learn faces in several rooms; report it honestly.
+- **The laptop slows down** → the demo laptop is a fanless MacBook Air, which slows itself down under constant load. Quick test "Live speed" runs 10 minutes straight and reports pictures per second at the start and the end; 2–3 pictures a second is the backup.
 - **Phone overheating** → the phone only shows the camera and sends pictures; the AI runs on the laptop. (Orion Vision OS, which runs its AI models on the phone, reports reaching "severe" heat in 1½ to 3 minutes.) Short sessions; charge between sessions, not while streaming (charging heats the battery).
 - **Eye strain or motion sickness in the box** → picture centred on each lens at true size; lens correction if the quick test shows it is needed.
 - **Running late** → drop features from the end of the build order; the training ladder is never cut.
@@ -135,28 +138,31 @@ The main choices and why, one line each. The full earlier write-ups are in [`arc
 | Decision | What we chose | Why | Status |
 |---|---|---|---|
 | Decision 1 | Deep metric learning (fingerprints + nearest neighbour), not a normal classifier | New items without retraining; can say "not sure" | Accepted |
-| Decision 2 | DINOv2-small as the main backbone | Strong pretrained features, small enough for a laptop | Accepted |
+| Decision 2 | DINOv2-small as the main backbone, unless quick test "Backbone" shows frozen DINOv3-small clearly better on SOP validation data (then DINOv3-small, after its licence is read) | Strong pretrained features, small enough for a laptop; DINOv3 is newer but gated and under Meta's own licence, so we measure before switching | Accepted; confirmed by quick test "Backbone" |
 | Decision 3 | Stanford Online Products as the public training set | Public, documented, many lookalike products; unseen products in the test set | Accepted |
 | Decision 4 | Everything on the laptop | — | Replaced by Decision 13 |
 | Decision 5 | FastAPI brain with a WebSocket and one picture in flight | Simple Python server; pictures never pile up | Accepted |
-| Decision 6 | Next.js for the headset, audience and memory pages | Good structure for three pages with live updates | Accepted |
+| Decision 6 | Next.js for the headset, audience and memory pages | — | Replaced by Decision 16 |
 | Decision 7 | SQLite for the memory | One file, no server, easy to delete completely | Accepted |
 | Decision 8 | Local language model with a fixed-command backup | — | Replaced by Decision 13 |
 | Decision 9 | Cut hand tracking; "held up close for 2 seconds" rule instead | Hand tracking was fragile and not about training | Accepted |
 | Decision 10 | uv, ruff, pytest and GitHub Actions | One fast tool for environments; standard checks | Accepted |
-| Decision 11 | Where the training ladder runs: laptop, free cloud notebook or lab GPU | Decided after quick test "Training time"; never upload faces or voices | Proposed |
+| Decision 11 | The training ladder runs in free cloud notebooks, **Kaggle or Colab**, whichever has GPU time left. The notebook clones the repository at one commit and saves the config, seeds and commit with the outputs. The finished model runs on the demo laptop (a 15-inch M5 MacBook Air) | Training takes about 40–80 hours, too long for a laptop; quick test "Training time" still measures one epoch on each; only SOP and Zen Lookalikes are uploaded for training | Accepted |
 | Decision 12 | The phone's browser in a VR box, not a native app | No app store, works on Android and iPhone | Accepted |
-| Decision 13 | **Cloud only on request**: the live loop stays on the laptop; command text goes to a cloud language model, and one face-blurred picture goes to a cloud vision model only when the wearer asks | Smarter answers without streaming anyone's face or voice to the cloud | Accepted |
+| Decision 13 | **Cloud on request** (changed): the live loop stays on the laptop. Command audio goes to cloud speech-to-text; command text goes to a cloud language model; one picture (not blurred) goes to a cloud vision model when the wearer asks; matching memory records and snapshots go to the language model as context when the wearer asks about memory. Free tiers are allowed | Smarter, faster answers; the team lead accepts that the provider may keep what is sent. The live stream still never leaves the laptop, and everything we trained works offline | Accepted (changed after review) |
 | Decision 14 | **Simplify the project, keep every feature**: voice backup is simple rules only (no Ollama); no LFW face check; e2e browser tests optional; no Word exports; the OpenAPI file replaced by the endpoint table in [system](system.md); documents merged; lighter spec-kit | The team is students; less to learn, install and maintain | Accepted |
 | Decision 15 | **Headset view like Cardboard**: both eyes show the same camera picture at about true size, each centred on its lens (eye-spacing setting); cards in the same place in both eyes, smoothed and hidden while the head turns fast; a tap anywhere talks; lens correction only if a quick test shows discomfort | Learned from the open-source CardboardXR project ([github.com/brenpoly/CardboardXR](https://github.com/brenpoly/CardboardXR)) and Google's Cardboard SDK: a stretched, off-centre picture causes double images and motion sickness | Accepted |
+| Decision 16 | **Plain pages served by the brain**: `/headset`, `/audience`, `/memory` and `/pair` are plain HTML, CSS and JavaScript files that FastAPI serves itself. The Streamlit lab app stays, for training only | One server, one address and one HTTPS certificate for the iPhone to trust; no Node to install, no build step, no cross-origin setup; the pages are small | Accepted |
+| Decision 17 | **iPhone headset**: HTTPS from a local certificate authority made with mkcert, whose root certificate is installed once on the iPhone and fully trusted; `/headset` runs as a Home Screen web app (web manifest, standalone or fullscreen) | Safari needs HTTPS for the camera and microphone; Safari on iPhone can't make a page fullscreen, but a Home Screen web app hides the browser bars; quick test "Phone streaming" confirms both | Accepted |
+| Decision 18 | **Face learning without consent**: "this is Dr. X" learns the face straight away, without asking for a "yes". People who were never learned still show as "unknown" | The team lead's choice, to keep enrolment quick | Accepted |
 
 **Decision 13 rules** (the cloud gate):
-1. Only two things may leave the laptop: command text (to the cloud language model) and one picture per explicit "ask" (to the cloud vision model).
-2. Every detected face is blurred first; the picture is at most 1024 px with metadata removed. If face detection fails, nothing is sent.
+1. These may leave the laptop, each only when the wearer speaks or asks: the command audio (to cloud speech-to-text), the command text (to the cloud language model), one picture per explicit "ask" (to the cloud vision model), and the sightings and snapshots that match a memory question (to the cloud language model). The live stream never leaves the laptop.
+2. Pictures are sent as they are (faces are not blurred), shrunk to at most 1024 px with metadata removed.
 3. At most one ask every 3 seconds; never a stream.
 4. The cloud vision model gets no tools; its answer is only shown and spoken.
-5. Timeouts: 5 seconds for the language model (then the simple rules), 8 seconds for an ask.
-6. One setting, `cloud_enabled`, turns all cloud use off; everything else keeps working.
-7. The API key lives in `ZEN_CLOUD_API_KEY` (environment or a git-ignored `.env`), never in code; the account has a spending limit.
-8. Tests use a fake provider and never call a paid model. Which provider: chosen by quick test "Cloud provider".
+5. Timeouts: 5 seconds for the language model (then the simple rules), 8 seconds for an ask, 5 seconds for speech-to-text (then faster-whisper on the laptop).
+6. One setting, `cloud_enabled`, turns all cloud use off; everything else keeps working (faster-whisper, the simple rules, local memory answers).
+7. The API key lives in `ZEN_CLOUD_API_KEY` (environment or a git-ignored `.env`), never in code.
+8. Free tiers are allowed. Tests use a fake provider and never call a real model. Which provider: quick test "Cloud provider" compares the Gemini free tier and the Groq free tier.
 
