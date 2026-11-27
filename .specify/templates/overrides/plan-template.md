@@ -145,7 +145,7 @@ tests/
 ├── unit/
 ├── pipeline/          # end-to-end smoke tests on fake data
 └── api/
-web/                   # Next.js headset and audience screens (when built)
+src/zen_glasses/api/static/  # plain HTML/CSS/JS pages served by the brain (when built)
 ```
 
 **Structure Decision**: [Document the selected structure and reference the real

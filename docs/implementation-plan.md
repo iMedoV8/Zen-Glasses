@@ -79,7 +79,7 @@ We are three. The team lead takes the two biggest parts, the training ladder and
 |---|---|---|---|---|
 | **Team lead** | The person who maintains the repository | The training ladder (rungs 0 to 8), the settings search, the finished model (phases 1.x); and the laptop app, "the brain": recognition, memory, reminders, faces, voice and the cloud "ask" (phases 3.x) | `src/zen_glasses/models/`, `train/`, `export/`, `configs/`, `perception/`, `memory/`, `enrolment/`, `reminders/`, `assistant/`, `api/` | Building models, tuning, cross-validation (40%); the working system |
 | **Data worker** | One teammate | The datasets, the data splits, our own recordings and their cleaning, the evaluation code, the result tables, video search (phases 2.x) | `src/zen_glasses/data/`, `evaluate/`, `video/`, `docs/datasheets/`, `results/` | Data and preparation (20%), evaluation (20%) |
-| **Screens worker** | The other teammate | The web pages, the headset, the backup video, the slides, rehearsals, and editing the report (phases 4.x) | `web/`, the headset, the demo material | The demo, presentation and report (10%) |
+| **Screens worker** | The other teammate | The web pages, the headset, the backup video, the slides, rehearsals, and editing the report (phases 4.x) | `src/zen_glasses/api/static/` (the pages), the headset, the demo material | The demo, presentation and report (10%) |
 
 **Phase numbers name the part of the project, not a person:** 1.x training, 2.x data, 3.x the brain, 4.x screens. The team lead does both 1.x and 3.x.
 
@@ -97,11 +97,11 @@ The work is split into **stages**, done in order. A stage is finished when every
 |---|---|---|---|---|
 | 1 | Phase 0 · 1.1 Quick test "Training time" · 3.1 Quick tests "Cloud provider", "Voice fallback" | Phase 0 · 2.1 Pick items, read licences | Phase 0 · 4.1 Quick test "Phone streaming", rough headset | Proposal |
 | 2 | 1.2 Move the prototype in · 3.1 Quick test "Live speed" | 2.2 SOP download and splits · quick test "Lookalike difficulty" | 4.1 continued | Docs approved |
-| 3 | 1.3 Shared model parts, rungs 1–2 · 3.2 Brain skeleton | 2.3 Evaluation toolkit · record sessions s1–s3 | 4.2 Design pictures, approval | |
+| 3 | 1.3 Shared model parts, quick test "Backbone", rungs 1–2 · 3.2 Brain skeleton | 2.3 Evaluation toolkit · record sessions s1–s3 | 4.2 Design pictures, approval | |
 | 4 | 1.4 Rung 0 and rung 3 · 3.3 Recognition pipeline | 2.4 Cleaning pipeline, data report · record s4 | 4.3 Web project, pairing and headset pages | Data ready |
 | 5 | 1.5 Rung 4, settings search · 3.4 Memory, teach a new item | 2.5 Headset clips, voice set | 4.3 continued · 4.4 Talking and typing | |
 | 6 | 1.6 Rung 5: losses · 3.5 Reminders, forget | 2.6 Trial kits | 4.5 Audience page | |
-| 7 | 1.7 Rung 6: fine-tuning styles · 3.6 Faces with consent | 2.7 Video search, dataset release | 4.6 Memory page, final headset | |
+| 7 | 1.7 Rung 6: fine-tuning styles · 3.6 Faces | 2.7 Video search, dataset release | 4.6 Memory page, final headset | |
 | 8 | 1.8 Rung 7: head-camera augmentation · 3.7 Voice assistant, ask about what I see | 2.7 continued · practice run of the tables | 4.7 Screenshots and checklist | |
 | 9 | 1.9 Rung 8, threshold, model package · 3.8 Did-I rule, speed, trained model in | 2.8 Final evaluation (test sets used once) | 4.8 Backup video parts | Ladder done |
 | 10 | 1.10 Training chapter, animation · 3.9 Live trials, fixes | 2.8 Tables, figures, mistakes · live trials | 4.8 Slides, rehearsal 1 | Evaluation done |
@@ -277,7 +277,7 @@ git status
 | **JSON** | The text format for data sent between programs: `{"label": "Sara's bottle", "confidence": 0.93}`. |
 | **WebSocket** | A connection that stays open, so the phone can send pictures and get labels back many times a second. |
 | **FastAPI** | The Python library we use to build the brain's server. |
-| **Next.js** | The library we use to build the web pages (written in TypeScript, a version of JavaScript with types). |
+| **Plain pages** | Our web pages are plain HTML, CSS and JavaScript files that the brain serves itself, with no build step ([Decision 16](design.md#decisions)). |
 | **HTTPS and certificate** | HTTPS is the secure version of a web address. Phones only allow the camera on HTTPS pages. A *certificate* proves the page is genuine; we make our own with **mkcert**. |
 
 ### 4.7 Claude Code and spec-kit
@@ -327,7 +327,6 @@ You already know Spring Boot, so most ideas here are familiar under a different 
 | SLF4J `Logger` | `logging.getLogger(__name__)` | |
 | Checkstyle / Spotless | `ruff` | |
 | `double[][]` with loops | NumPy array: whole-array maths, no loops | |
-| npm and `package.json` (web side) | Same as Maven and `pom.xml`, for JavaScript | |
 
 The same small idea in both languages:
 
@@ -387,10 +386,10 @@ Three Python habits that surprise Java developers:
    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
    ```
 
-3. Install git, the GitHub tool, the secret scanner and Node.js (for the web pages):
+3. Install git, the GitHub tool, the secret scanner and mkcert (for the HTTPS certificate):
 
    ```bash
-   brew install git gh gitleaks node
+   brew install git gh gitleaks mkcert
    ```
 
 4. Install **uv**:
@@ -629,7 +628,7 @@ You build the **training ladder**, the heart of the grade. Each rung adds one tr
 
 ### Phase 1.1: Quick test "Training time" (no code)
 
-**Goal:** we know how long one training epoch takes on each machine we could use, so the team lead can decide [Decision 11 (where training runs)](design.md#decisions).
+**Goal:** we know how long one training epoch takes in Kaggle and in Colab, where the ladder runs ([Decision 11 (where training runs)](design.md#decisions)), and on the demo laptop for comparison.
 
 **New ideas:**
 - **Notebook (Kaggle, Colab):** a web page that runs Python on a free cloud GPU for a few hours. Good for speed, but sessions end and quotas apply.
@@ -642,11 +641,10 @@ You build the **training ladder**, the heart of the grade. Each rung adds one tr
 1. Download **Stanford Online Products (SOP)** once from its official page, the Stanford CVGL "lifted structured feature embedding" project page: <https://cvgl.stanford.edu/projects/lifted_struct/>. Read its terms first. Keep it outside the repository, for example in `~/datasets/sop/`. (the data worker scripts this properly in Phase 2.2.)
 2. In a throwaway folder, ask Claude Code: *"Write a throwaway script that times 50 training steps of the prototype's DINOv2 triplet model on SOP pictures, with batches of 32 items × 4 pictures, on the fastest device available (CUDA, MPS or CPU). Print seconds per step and the device. Do the same for a ResNet-18 trained from scratch."*
 3. Run it on your laptop. Work out: minutes per epoch = seconds per step × 465 ÷ 60.
-4. Run the same script on a free cloud notebook (Kaggle or Colab). Upload **only SOP**: never faces, voices or headset clips (privacy rule).
-5. If the university has a lab GPU you can use, run it there too.
+4. Run the same script in Kaggle and in Colab. Upload **only SOP**: never faces, voices or headset clips (privacy rule).
 6. Use the parts list in [training and data §3.3](training-and-data.md#33-time-budget-estimates-checked-in-quick-test-training-time) to estimate the whole ladder on each machine.
-7. Write `docs/quick-tests/training-time.md` with a table: machine, device, seconds per step, minutes per epoch, estimated hours for the ladder.
-8. As team lead, decide where training runs, and change Decision 11 from "Proposed" to "Accepted" in the Decisions table of [the design](design.md#decisions), in the same pull request.
+7. Write `docs/quick-tests/training-time.md` with a table: machine, device, seconds per step, minutes per epoch, estimated hours for the ladder, and how many GPU hours a week each service gives.
+8. Write down how a run works in a notebook: clone the repository at one commit, run one config, save `metadata.json` with the outputs, download the run folder into `runs/` ([training and data §7](training-and-data.md#7-storage-release-and-deletion)).
 
 **Code to start from** (throwaway timing script; it times full fine-tuning, the slowest case):
 
@@ -679,7 +677,7 @@ For rung 0, swap the model line for `timm.create_model("resnet18", pretrained=Fa
 
 **Done when:**
 - [ ] The quick test note is merged, with real measured numbers
-- [ ] Decision 11 is accepted
+- [ ] The notebook steps are written down
 
 **Rules it touches:** privacy (only SOP leaves the laptop); speed target "one rung trains in under 3 hours" (`speed-rung-training`).
 
@@ -757,6 +755,8 @@ smoke:
 **Ask Claude Code** (task 102, short name `baselines`):
 
 > Rungs 1 and 2 (`train-ladder`): frozen DINOv2 fingerprints cached once, nearest-neighbour search, and a logistic-regression probe, scored on SOP **validation** with the evaluation functions in `src/zen_glasses/evaluate/`. Configs `configs/rung1.yaml` and `configs/rung2.yaml`. Export the frozen model as `artifacts/dinov2-frozen/` with a `manifest.json` as in `docs/system.md` §3.5 (`trained_by: "pretrained"`, sha256 of the weights). Add `artifacts/` to `.gitignore` and to the hygiene test. The test split is never read (`train-tune-on-validation`). Also: `screen-audience-mirror`, `security-upload-checks`.
+
+**Quick test "Backbone"** (no spec-kit, after task 101 and before task 102's final runs): read the DINOv3 licence and accept its terms on Hugging Face, then ask Claude Code for a throwaway script that caches frozen fingerprints of SOP **validation** for DINOv2-small and DINOv3-small and compares nearest-neighbour Recall@1 with a paired bootstrap interval ([training and data §2.5](training-and-data.md#25-quick-test-backbone)). Write `docs/quick-tests/backbone.md`. If DINOv3 clearly wins, update Decision 2 and use it for rungs 1–8; otherwise keep DINOv2-small.
 
 **Steps after merging:**
 1. Run rung 1 and rung 2 on SOP validation.
@@ -884,7 +884,7 @@ def write_manifest(
 - **One-batch check:** before a long run, train on one single batch. The loss should fall close to zero. If it does not, there is a bug.
 - **Running in the background:** long runs keep going after you close the terminal. On a Mac, `caffeinate -i` in front of a command stops the laptop from sleeping.
 
-**You need first:** Phase 1.3; Decision 11 says where long runs happen.
+**You need first:** Phase 1.3; the notebook steps from Phase 1.1 (long runs happen in Kaggle or Colab, Decision 11).
 
 **Ask Claude Code** (task 103, short name `rung0-scratch`):
 
@@ -1824,7 +1824,7 @@ print(jiwer.wer("where are my keys", "where are my keeps"))  # 0.25: one word in
 - [ ] The voice set is committed, with hostile and no-command sentences; recordings exist on each laptop
 - [ ] Tasks 205 and 206 merged
 
-**Rules it touches:** consent first; nothing personal in git.
+**Rules it touches:** written consent for recordings; nothing personal in git.
 
 ### Phase 2.6: Trial kits for the live features (code, task 207)
 
@@ -2090,30 +2090,30 @@ def ms_per_picture(model: torch.nn.Module, device: str, n: int = 200) -> float:
 
 ## 9. Team lead, part 2: the brain
 
-You build **the brain**: the program on the laptop that receives the phone's pictures, finds and names objects and people, remembers what it saw, fires reminders, understands commands and, only when asked, sends one face-blurred picture to a cloud AI. The design is in the [design description](system.md), the [database design](system.md#4-what-the-brain-stores) and the [API](system.md#3-how-the-pages-talk-to-the-brain).
+You build **the brain**: the program on the laptop that receives the phone's pictures, finds and names objects and people, remembers what it saw, fires reminders, understands commands and, only when asked, sends command audio and text, one picture, or the matching memory records to a cloud AI. The design is in the [design description](system.md), the [database design](system.md#4-what-the-brain-stores) and the [API](system.md#3-how-the-pages-talk-to-the-brain).
 
 **Your three golden rules:**
 1. **Never block the live view.** Slow work (files, models, the internet) never stops pictures from flowing; if the brain is busy, it skips a frame.
 2. **A wrong name is worse than no name.** Below the threshold, say "not sure".
-3. **Only people who agreed are recognised**, and "forget" removes every trace.
+3. **Strangers stay "unknown"** (only faces the wearer names are learned), and "forget" removes every trace.
 
 ### Phase 3.1: Quick tests "Cloud provider", "Voice fallback" and "Live speed" (no code)
 
-**Goal:** we know which cloud company to use, whether simple rules understand every demo command, and whether the laptop can process 4 pictures a second.
+**Goal:** we know which free cloud service to use (Gemini or Groq), whether simple rules understand every demo command, and whether the laptop can keep processing 4 pictures a second for a demo-length session.
 
 **New ideas:**
-- **Cloud language model / vision model:** an AI service on the internet that answers text questions (language) or questions about a picture (vision).
+- **Cloud speech-to-text / language model / vision model:** an AI service on the internet that turns speech into text, answers text questions (language) or answers questions about a picture (vision).
 - **Tool calling:** the language model answers with "call the command `add_reminder` with these details" instead of free text. We only allow our fixed list of commands.
 - **API key:** the password a program uses to call a cloud service. It lives in a `.env` file that git ignores, never in code.
-- **Spend cap:** a monthly money limit set on the provider's website, so a bug cannot run up a bill.
+- **Free tier and rate limit:** both services are used for free; a free tier allows only so many requests a minute or a day, which is why we never stream to it.
 - **Frames per second (FPS):** how many pictures the brain handles each second. Our target is 4 or more.
 
 **Steps, "Cloud provider":**
-1. Pick 2 or 3 providers that offer both a language model with tool calling and a vision model.
-2. For each, **read the terms before the first request**: is our data used for training? How long is it kept? Write it down ([RULES.md](../RULES.md)).
-3. Create a key on your own account with a small spend cap. Put it in `.env` as `ZEN_CLOUD_API_KEY=...`. Never paste it anywhere else.
-4. Ask Claude Code for a throwaway script that sends 10 test photos *with no people in them* plus a question, and measures the answer time; and sends 10 demo commands with our tool list and checks the chosen command.
-5. Write `docs/quick-tests/cloud-provider.md`: answer time (middle and slowest), price per 1,000 asks, data terms, tool-calling accuracy. The team lead chooses.
+1. Compare two free tiers ([Decision 13](design.md#decisions)): **Gemini** (Google) and **Groq**. Both offer speech-to-text, a language model with tool calling and a vision model.
+2. For each, **read the terms before the first request** and write down what they do with the data and the free limits ([RULES.md](../RULES.md)).
+3. Create a free key on your own account. Put it in `.env` as `ZEN_CLOUD_API_KEY=...`. Never paste it anywhere else.
+4. Ask Claude Code for a throwaway script that sends 10 test photos plus a question and measures the answer time; sends 10 demo commands with our tool list and checks the chosen command; and sends 10 recorded demo commands to speech-to-text and checks the words.
+5. Write `docs/quick-tests/cloud-provider.md`: answer time (middle and slowest), tool-calling accuracy, speech-to-text mistakes, free limits per minute and per day, data terms. The team lead chooses.
 
 **Steps, "Voice fallback":**
 1. Collect every phrase the demo uses from the [demo script](demo-and-report.md#1-the-demo).
@@ -2121,8 +2121,8 @@ You build **the brain**: the program on the laptop that receives the phone's pic
 3. Write `docs/quick-tests/voice-fallback.md` with the phrases that fail.
 
 **Steps, "Live speed" (after Phase 1.2):**
-1. On the demo laptop, ask Claude Code for a throwaway script that runs YOLO-World and DINOv2 on 640-pixel frames of a recorded clip (no people) and prints frames per second and time per step.
-2. Write `docs/quick-tests/live-speed.md`. If below 4 FPS, list what could help (smaller pictures, fewer frames, a smaller detector).
+1. On the demo laptop (a fanless M5 MacBook Air), ask Claude Code for a throwaway script that runs YOLO-World and DINOv2 on 640-pixel frames of a recorded clip (no people), looping it for **10 minutes straight**, and prints frames per second and time per step for the first and the last minute. The Air has no fan and slows itself down under constant load, so a short burst would look better than a real demo.
+2. Write `docs/quick-tests/live-speed.md`. If below 4 FPS by the last minute, list what could help (smaller pictures, fewer frames, a smaller detector); 2–3 pictures a second is the planned backup.
 
 **Code to start from.**
 
@@ -2146,7 +2146,7 @@ import statistics
 import time
 
 times = []
-for photo in test_photos_without_people:
+for photo in test_photos:
     start = time.perf_counter()
     answer = ask_provider(
         photo, "What is this?", api_key
@@ -2187,7 +2187,7 @@ assert parse("Where are my keys?") == ("where_last_seen", {"name": "keys"})
 - [ ] Three quick test notes merged with measured numbers
 - [ ] The team lead has chosen the provider; the "Cloud" row in AGENTS.md is updated
 
-**Rules it touches:** cloud only on request; secrets never in git; provider terms read before the first request; speed target "4 or more frames per second".
+**Rules it touches:** cloud on request; secrets never in git; provider terms read before the first request; speed target "4 or more frames per second".
 
 ### Phase 3.2: The brain skeleton (code, task 301)
 
@@ -2617,23 +2617,23 @@ def test_forget_delete_all(tmp_path):
 
 **Rules it touches:** "forget means forget"; speed target `speed-reminder`.
 
-### Phase 3.6: Faces with consent (code, task 307, second review)
+### Phase 3.6: Faces (code, task 307, second review)
 
-**Goal:** the glasses can learn a person who said yes, show their name, fire person reminders and answer "who did I see today?"; strangers always stay "unknown".
+**Goal:** the glasses can learn a person when the wearer names them, show their name, fire person reminders and answer "who did I see today?"; strangers always stay "unknown".
 
 **New ideas:**
 - **Face detection vs face recognition:** detection finds *where* faces are (YuNet); recognition says *whose* face it is by comparing face fingerprints (SFace). Both are pretrained models from OpenCV, not trained by us.
-- **Consent step:** before any face data is stored, the person must say "yes" aloud, and a signed form must exist. Without a "yes", nothing is stored.
+- **Learning on naming:** "this is Dr. X" learns the face straight away; there is no consent step ([Decision 18](design.md#decisions)).
 - **Stranger:** anyone not enrolled. Never named, never stored.
 
-**You need first:** Phase 3.5; signed consent forms from teammates you will test with ([training and data §6](training-and-data.md#6-consent)).
+**You need first:** Phase 3.5.
 
 **Ask Claude Code** (task 307, short name `faces`, **second review**):
 
-> Faces with consent (`faces-name-if-sure`, `faces-consent-first`, `faces-strangers-unknown`, `faces-who-today`, `remind-on-person`): YuNet and SFace from the OpenCV model zoo (official source, checksums recorded); person enrolment with the consent step (`POST /api/enrolments/{id}/consent`, the `awaiting_consent` message), following `docs/system.md`; names only above the face threshold; strangers stay "unknown" and nothing about them is stored; person reminders; `GET /api/people/seen`; forget works for people too. Tests use synthetic images, never real faces.
+> Faces (`faces-name-if-sure`, `faces-learn-on-naming`, `faces-strangers-unknown`, `faces-who-today`, `remind-on-person`): YuNet and SFace from the OpenCV model zoo (official source, checksums recorded); person enrolment when the wearer names a face (`name_this` with `type: person`, no consent step), following `docs/system.md`; names only above the face threshold; strangers stay "unknown" and nothing about them is stored; person reminders; `GET /api/people/seen`; forget works for people too. Tests use synthetic images, never real faces.
 
 **Steps:**
-1. Test only with teammates who signed the form.
+1. Test with teammates.
 2. Test that a stranger walking through stays "unknown" and leaves nothing in the database.
 
 **Code to start from.** Face fingerprints with the two pretrained OpenCV models:
@@ -2654,29 +2654,6 @@ def face_fingerprints(frame) -> list:
     return [(face[:4], recognizer.feature(recognizer.alignCrop(frame, face))) for face in faces]
 ```
 
-Consent is checked in the code **and** in the database (fail closed):
-
-```python
-def add_face_example(conn, entity_id: int, vector) -> None:
-    has_consent = conn.execute("SELECT 1 FROM consent_record WHERE entity_id = ?", (entity_id,)).fetchone()
-    if has_consent is None:
-        raise PermissionError("No consent recorded, so nothing is stored.")
-    with conn:
-        conn.execute(
-            "INSERT INTO example (entity_id, model_name, embedding) VALUES (?, 'sface', ?)",
-            (entity_id, vector.tobytes()),
-        )
-```
-
-```sql
-CREATE TRIGGER face_needs_consent BEFORE INSERT ON example
-WHEN NEW.model_name = 'sface'
-  AND NOT EXISTS (SELECT 1 FROM consent_record WHERE entity_id = NEW.entity_id)
-BEGIN
-  SELECT RAISE(ABORT, 'consent required');
-END;
-```
-
 Strangers: a face below the threshold gets no name and **no** row, snapshot or fingerprint.
 
 ```python
@@ -2687,46 +2664,47 @@ else:
     label = person_names[entity_id]
 ```
 
-**If you know Spring Boot:** `PermissionError` plays the role of Spring Security's `AccessDeniedException`. The database trigger is a second lock behind the first one, so a bug in the code still cannot store a face without consent.
+**If you know Spring Boot:** `person_gallery.best_match` is like a repository lookup that returns an empty `Optional` when nothing is close enough.
 
 **Done when:**
 - [ ] Task merged after the second review
-- [ ] A consenting teammate is recognised; a stranger is not; forget removes the teammate completely
+- [ ] A named teammate is recognised; a stranger is not; forget removes the teammate completely
 
-**Rules it touches:** consent first; strangers never named; forget means forget; faces never leave the laptop.
+**Rules it touches:** strangers never named; forget means forget; face fingerprints never leave the laptop.
 
 ### Phase 3.7: The voice assistant and "ask about what I see" (code, tasks 308 and 309, second review)
 
-**Goal:** spoken or typed commands work, with simple rules as the backup when the cloud is not available; "Zen, what is this?" sends one face-blurred picture to the cloud vision model and reads the answer aloud.
+**Goal:** spoken or typed commands work, with simple rules as the backup when the cloud is not available; "Zen, what is this?" sends one picture to the cloud vision model and reads the answer aloud; memory questions are answered by the cloud language model from the matching sightings.
 
 **New ideas:**
-- **Speech to text (faster-whisper):** turns the recorded voice into text, on the laptop. The audio is deleted right after.
+- **Speech to text:** turns the recorded voice into text. The cloud speech-to-text service does it first; faster-whisper does it on the laptop when the cloud is off or slow. The audio on the laptop is deleted right after.
 - **Backup rules (fallback parser):** simple patterns that understand the demo commands with no AI at all.
 - **Prompt injection:** text (spoken, or written on a sign in view) that tries to trick the AI into doing something else. Our defence: AI output is only ever *data*; it can only pick from our fixed commands, and deleting needs a confirmation.
-- **Face blur and metadata:** before a picture goes to the cloud, every detected face is blurred, the picture is shrunk to at most 1024 pixels, and hidden information (*metadata*, such as location) is removed. If face detection fails, the picture is not sent.
+- **Shrinking and metadata:** before a picture goes to the cloud, it is shrunk to at most 1024 pixels and hidden information (*metadata*, such as location) is removed. Faces are not blurred ([Decision 13](design.md#decisions)).
+- **Memory as context:** for "where are my keys?" or "who did I see today?", the brain looks up the matching sightings itself and sends only those (with their snapshots) to the language model, which writes the answer.
 - **Timeout and rate limit:** give up after 8 seconds; at most one ask every 3 seconds.
 
 **You need first:** Phase 3.6; the provider chosen in Phase 3.1; the voice command set (Phase 2.5).
 
 **Steps before building:**
-1. Put the team's key in `.env` and check the provider spend cap.
+1. Put the team's free key in `.env`.
 
 **Ask Claude Code** (task 308, short name `voice-assistant`, **second review**):
 
-> The voice assistant in `src/zen_glasses/assistant/` following `docs/system.md` §3.3 and Decision 13 (cloud only on request): faster-whisper speech to text on the laptop, audio deleted right after, even on failure (`voice-speech-to-text-local`); the fixed command list with argument checks, the cloud language model given only the command text and the command list, 5 seconds per step, and a "yes" before any deletion (`voice-fixed-commands`); then the simple fixed-phrase rules (`voice-fallback-parser`); typing always works and replies are shown and spoken (`voice-push-to-talk`); the API key only from `.env` (`privacy-nothing-in-git`); `speed-command`. Endpoints `POST /api/assistant/chat` and `POST /api/assistant/voice`. Tests use a fake cloud provider, never a paid or real model.
+> The voice assistant in `src/zen_glasses/assistant/` following `docs/system.md` §3.3 and Decision 13 (cloud on request): cloud speech to text with faster-whisper on the laptop as the backup (5 seconds, then the backup), audio on the laptop deleted right after, even on failure (`voice-speech-to-text`); the fixed command list with argument checks, the cloud language model given the command text and the command list, 5 seconds per step, and a "yes" before any deletion (`voice-fixed-commands`); memory questions answered by the language model from the matching sightings and snapshots only, with a fixed local answer when the cloud is off (`ask-memory-context`); then the simple fixed-phrase rules (`voice-fallback-parser`); typing always works and replies are shown and spoken (`voice-push-to-talk`); the API key only from `.env` (`privacy-nothing-in-git`); `speed-command`. Endpoints `POST /api/assistant/chat` and `POST /api/assistant/voice`. Tests use a fake cloud provider, never a real model.
 
 **Ask Claude Code** (task 309, short name `ask-about-view`, **second review**):
 
-> Ask about what I see (`ask-question`, `ask-blur-faces`, `ask-cloud-switch`, `privacy-stays-on-laptop`, `speed-ask`) in `src/zen_glasses/assistant/ask.py` and `cloud.py`, the only module that talks to the cloud: one frame, at most 1024 pixels, every detected face blurred, metadata removed; nothing sent if face detection fails; at most one ask every 3 seconds; 8-second timeout; the vision model gets no tools and its answer is only shown and spoken, labelled "cloud model (pretrained)"; the `cloud` sending/idle/unavailable messages; `PUT /api/settings/cloud` turns all cloud use off; nothing is stored. Tests use the fake provider and synthetic faces.
+> Ask about what I see (`ask-question`, `ask-one-picture`, `ask-cloud-switch`, `privacy-stays-on-laptop`, `speed-ask`) in `src/zen_glasses/assistant/ask.py` and `cloud.py`, the only module that talks to the cloud: one frame, at most 1024 pixels, metadata removed, faces not blurred; at most one ask every 3 seconds; 8-second timeout; the vision model gets no tools and its answer is only shown and spoken, labelled "cloud model (pretrained)"; the `cloud` sending/idle/unavailable messages; `PUT /api/settings/cloud` turns all cloud use off; nothing is stored. Tests use the fake provider.
 
-**Code to start from.** Speech to text, deleting the audio even if it fails:
+**Code to start from.** The laptop backup for speech to text, deleting the audio even if it fails:
 
 ```python
 from pathlib import Path
 
 from faster_whisper import WhisperModel
 
-speech = WhisperModel("small", device="cpu", compute_type="int8")  # pretrained, runs on the laptop
+speech = WhisperModel("small", device="cpu", compute_type="int8")  # pretrained, runs on the laptop (backup)
 
 
 def transcribe(audio_path: Path) -> str:
@@ -2783,7 +2761,7 @@ class FakeCloud:
         return {"tool": "where_last_seen", "name": "keys"}
 
     def describe(self, jpeg: bytes, question: str, timeout: float) -> str:
-        self.sent_pictures.append(jpeg)  # tests check every sent picture had its faces blurred
+        self.sent_pictures.append(jpeg)  # tests check every sent picture is one shrunk frame
         return "It looks like a multimeter."
 ```
 
@@ -2793,16 +2771,8 @@ Preparing the one picture for "ask about what I see":
 import cv2
 
 
-def prepare_for_cloud(frame, faces) -> bytes:
-    if faces is None:
-        raise RuntimeError("The face check did not run, so nothing is sent.")  # fail closed
+def prepare_for_cloud(frame) -> bytes:
     image = frame.copy()
-    for x, y, w, h in (face[:4].astype(int) for face in faces):
-        m = int(0.2 * max(w, h))  # blur a margin around each face too
-        x0, y0 = max(0, x - m), max(0, y - m)
-        image[y0 : y + h + m, x0 : x + w + m] = cv2.GaussianBlur(
-            image[y0 : y + h + m, x0 : x + w + m], (51, 51), 0
-        )
     scale = 1024 / max(image.shape[:2])
     if scale < 1:
         image = cv2.resize(image, None, fx=scale, fy=scale)
@@ -2832,9 +2802,10 @@ class RateLimit:
 **Done when:**
 - [ ] Both tasks merged after the second review
 - [ ] Every demo phrase works by voice; with the internet cut, they still work through the simple rules
-- [ ] An ask with a teammate in view sends a picture with their face blurred, and the audience page can show it
+- [ ] An ask sends one shrunk picture, and the audience page can show exactly that picture
+- [ ] "Where are my keys?" gets a cloud-written answer from the matching sightings, and a fixed local answer with the cloud off
 
-**Rules it touches:** cloud only on request; commands are data; secrets; speed targets `speed-command`, `speed-ask`.
+**Rules it touches:** cloud on request; commands are data; secrets; speed targets `speed-command`, `speed-ask`.
 
 ### Phase 3.8: The "did I do it?" rule, speed, and the trained model (code, tasks 310 and 312)
 
@@ -2939,7 +2910,7 @@ You build what people **see**: the headset page on the phone, the audience page 
 
 ### Phase 4.1: Quick test "Phone streaming" and a rough headset (no code)
 
-**Goal:** we know the phone can stream its camera to the laptop from inside the VR box, at what speed, and how warm it gets.
+**Goal:** we know the iPhone can stream its camera to the laptop from inside the VR box as a Home Screen web app, at what speed, and how warm it gets ([Decision 17](design.md#decisions)).
 
 **New ideas:**
 - **Certificate authority (CA):** the "stamp" that makes a certificate trusted. **mkcert** makes a private CA on your laptop; you install it on the phone once, and then the phone trusts our local pages.
@@ -2977,13 +2948,13 @@ You build what people **see**: the headset page on the phone, the audience page 
    mkcert -CAROOT
    ```
 
-5. Install it on the phone. **iPhone:** send the file to the phone (AirDrop or email), install the profile in *Settings → General → VPN & Device Management*, then turn on full trust in *Settings → General → About → Certificate Trust Settings*. **Android:** *Settings → Security → Encryption & credentials → Install a certificate → CA certificate*. (Menu names vary a little by phone.)
+5. Install it on the iPhone: send the file to the phone (AirDrop or email), install the profile in *Settings → General → VPN & Device Management*, then turn on full trust in *Settings → General → About → Certificate Trust Settings*. (Menu names vary a little between iOS versions.)
 6. In a throwaway folder, ask Claude Code: *"Write a throwaway HTML page and a tiny Python WebSocket server, served over HTTPS with the certificate files in ~/zen-certs. The page opens the phone's rear camera at 640 pixels wide, sends a JPEG picture every 250 ms, and shows the round-trip time and pictures per second. The server answers each picture with its number."*
-7. Open the page on the phone, first in your hand, then inside the VR box.
+7. Open the page in Safari on the iPhone, then use *Share → Add to Home Screen* and open it from the Home Screen icon. Ask Claude Code to add a small web manifest (`"display": "standalone"` or `"fullscreen"`) and the Apple web-app meta tags, so no browser bars show (Safari on iPhone can't make a normal page fullscreen). Check that the camera still opens there. Try it first in your hand, then inside the VR box.
 8. **Rough headset:** open or remove the VR box's front cover so the rear camera can see ([the headset build appendix](#a1-building-the-headset)). Cut nothing yet.
 9. Stream for 10 minutes, **starting with a cool phone that is not charging** (charging heats the battery, so the numbers would be wrong). Note the speed, the round-trip time, and the minute the phone gets warm, dims its screen or sends fewer pictures.
 10. **Comfort check in the box** (it decides whether we need lens correction later). Look for 5 minutes with the picture stretched to fill each half, then 5 minutes with a smaller picture centred on each lens (ask Claude Code to add a slider that moves the two pictures apart or together until they merge into one). Write down any double image, eye strain or dizziness. Also press the box's button, if it has one: does the page see a tap?
-11. Write `docs/quick-tests/phone-streaming.md`: phone model, browser, pictures per second, round-trip time (middle and slowest), the minute it got warm, comfort with "fill" and with "centred", whether the box's button taps the screen, problems found.
+11. Write `docs/quick-tests/phone-streaming.md`: iPhone model and iOS version, whether the Home Screen web app hides the bars and keeps the camera, pictures per second, round-trip time (middle and slowest), the minute it got warm, comfort with "fill" and with "centred", whether the box's button taps the screen, problems found.
 
 **Code to start from.** The throwaway test page: rear camera → JPEG every 250 ms → WebSocket.
 
@@ -3061,7 +3032,7 @@ async def echo(websocket: WebSocket):
 
 **Steps:**
 1. Read the "System" section of the [design](design.md#system) and the whole [screens document](system.md#5-screens).
-2. In Claude Code, ask: *"Use the impeccable skill to make stills of the /headset, /audience, /memory and /pair screens, following §5 of docs/system.md and the System section of docs/design.md. Include the states: confirmed label, not sure, reminder card, consent question, sending to cloud, and no connection."*
+2. In Claude Code, ask: *"Use the impeccable skill to make stills of the /headset, /audience, /memory and /pair screens, following §5 of docs/system.md and the System section of docs/design.md. Include the states: confirmed label, not sure, reminder card, learning a new face, sending to cloud, and no connection."*
 3. Show the stills to the team lead. Change them until approved. Record the approval in the phase's GitHub issue.
 
 **Code to start from.** Once the stills are approved, their look becomes CSS variables that every page uses (the values here are the proposal; the stills decide):
@@ -3093,14 +3064,15 @@ async def echo(websocket: WebSocket):
 **Done when:**
 - [ ] Stills of all four screens and their main states are approved by the team lead
 
-### Phase 4.3: The web project, the pairing page and the headset page (code, tasks 402 and 403)
+### Phase 4.3: The pages, the pairing page and the headset page (code, tasks 402 and 403)
 
-**Goal:** on the phone, the headset page shows the camera in stereo, streams pictures to the brain, and shows glass cards on the objects.
+**Goal:** on the iPhone, the headset page runs as a Home Screen web app, shows the camera in stereo, streams pictures to the brain, and shows glass cards on the objects.
 
 **New ideas:**
-- **Node.js and npm:** Node runs JavaScript outside the browser; npm installs JavaScript libraries (like uv does for Python). `package.json` and its lock file list them.
-- **React component:** a reusable piece of a page, such as a `GlassCard`. Next.js pages are made of components.
-- **TypeScript:** JavaScript with types, so mistakes are caught before the page runs.
+- **Plain pages:** each page is an HTML file, a CSS file and a few JavaScript files in `src/zen_glasses/api/static/`. The brain serves them itself, so there is nothing to install or build, and the phone trusts one address and one certificate ([Decision 16](design.md#decisions)).
+- **JavaScript module:** a `.js` file that exports functions, loaded with `<script type="module">`. The browser runs it as it is.
+- **JSDoc types:** comments such as `/** @param {number} x */` that describe types. Editors use them to catch mistakes, with no build step.
+- **Home Screen web app:** Safari on iPhone can't make a normal page fullscreen. *Share → Add to Home Screen* plus a small web manifest (`"display": "standalone"`) opens the page with no browser bars ([Decision 17](design.md#decisions)).
 - **Wake lock:** asks the phone not to turn its screen off.
 - **Reconnect:** if the connection drops, the page tries again by itself and shows that it is reconnecting.
 - **Eye spacing:** the box's two lenses are about 60 mm apart, which is not the middle of each half of the screen. Each eye's picture must sit right under its lens, or the wearer sees double. A slider on a set-up screen sets the gap once; the phone remembers it (`localStorage`, a small store inside the browser).
@@ -3114,55 +3086,80 @@ These choices come from the open-source CardboardXR project and Google's Cardboa
 
 **Ask Claude Code** (task 402, short name `web-setup`):
 
-> Set up the Next.js project in `web/` (pin the version; check every licence), with the pairing page `/pair` (`security-pairing-code`) and shared code for talking to the brain: the WebSocket messages in `docs/system.md` §3.2 and the requests in the endpoint table in `docs/system.md` §3.1. Add the web lint, type check and build to `make check` and to `checks.yml`. Follow the approved stills.
+> Set up the plain pages in `src/zen_glasses/api/static/` (HTML, CSS and JavaScript modules, no build step; Decision 16), served by the brain's FastAPI app on the same address, with the pairing page `/pair` (`security-pairing-code`) and shared code for talking to the brain: the WebSocket messages in `docs/system.md` §3.2 (described with JSDoc types) and the requests in the endpoint table in `docs/system.md` §3.1, always on the brain's own address. Add a test that each page is served and that the shared message shapes match §3.2. Follow the approved stills.
 
 **Ask Claude Code** (task 403, short name `headset-page`):
 
-> The headset page `/headset` following the approved stills and `docs/system.md` §5.1 (`screen-stereo-view`, `screen-cards-steady`, `screen-reconnect`, `easy-readable-cards`): the rear camera in a stereo view with a "camera on" sign, the same picture in both eyes, each centred on its lens at about true size, with a set-up screen for the eye spacing (saved on the phone), a centre dot, and `?mono=1` for one full-screen view; sending pictures with one frame in flight; glass cards that follow the objects, smoothed with a One Euro filter and hidden while the head turns fast, with "not sure" shown as grey; reconnecting by itself; keeping the screen awake; working in Chrome on Android and Safari on iPhone. Screenshots of the page in each state go in the pull request.
+> The headset page `/headset` following the approved stills and `docs/system.md` §5.1 (`screen-stereo-view`, `screen-cards-steady`, `screen-reconnect`, `easy-readable-cards`): a Home Screen web app on iPhone (web manifest with `"display": "standalone"` and the Apple web-app meta tags; Decision 17); the rear camera in a stereo view with a "camera on" sign, the same picture in both eyes, each centred on its lens at about true size, with a set-up screen for the eye spacing (saved on the phone), a centre dot, and `?mono=1` for one full-screen view; sending pictures with one frame in flight; glass cards that follow the objects, smoothed with a One Euro filter and hidden while the head turns fast, with "not sure" shown as grey; reconnecting by itself; keeping the screen awake; working in Safari and as a Home Screen app on iPhone. Screenshots of the page in each state go in the pull request.
 
 **Steps:**
-1. Run the pages on your laptop (the exact command is in `web/README.md` after task 402; usually `npm run dev` inside `web/`).
-2. Open the headset page on the phone over HTTPS, pair it with the brain, and check cards appear on the fake (later real) detections.
+1. Start the brain (`make brain` after task 301). It serves the pages at `https://<laptop-ip>:8000/headset` and so on.
+2. On the iPhone, open the headset page in Safari, add it to the Home Screen, open it from the icon, pair it with the brain, and check cards appear on the fake (later real) detections.
 
-**Code to start from.** Create the project and answer its questions (TypeScript: yes; App Router: yes):
+**Code to start from.** The brain serves the pages from one folder:
 
-```bash
-npx create-next-app@latest web
+```python
+from pathlib import Path
+
+from fastapi.staticfiles import StaticFiles
+
+STATIC = Path(__file__).parent / "static"
+# /headset/ serves static/headset/index.html
+app.mount("/", StaticFiles(directory=STATIC, html=True), name="pages")
 ```
 
-The live message shapes, copied from [system §3.2](system.md#32-live-messages-websocket), so TypeScript checks them:
+The headset page's head, so it opens as a Home Screen web app with no browser bars:
 
-```ts
-// web/lib/messages.ts
-export type Detection = {
-  track_id: number;
-  entity_id: number | null;
-  label: string | null;
-  type: "person" | "item";
-  confidence: number;
-  state: "confirmed" | "unsure" | "unknown";
-  box: [number, number, number, number]; // x1, y1, x2, y2, scaled 0–1
-};
+```html
+<!-- src/zen_glasses/api/static/headset/index.html -->
+<!doctype html>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<link rel="manifest" href="manifest.webmanifest" />
+<link rel="stylesheet" href="/css/glass.css" />
+<main id="view"></main>
+<script type="module" src="headset.js"></script>
+```
 
-export type ServerMessage =
-  | { type: "detections"; frame_id: number; latency_ms: number; items: Detection[] }
-  | { type: "reminder"; reminder_id: number; text: string; speak: boolean }
-  | { type: "enrolment"; id: string; status: string; message: string }
-  | { type: "assistant"; reply: string; speak: boolean; source?: string }
-  | { type: "cloud"; state: "sending" | "idle" | "unavailable" }
-  | { type: "error"; code: string; message: string };
+```json
+{ "name": "Zen Glasses", "start_url": "/headset/", "display": "standalone", "background_color": "#000000" }
+```
+
+The live message shapes, copied from [system §3.2](system.md#32-live-messages-websocket) as JSDoc, so editors check them:
+
+```js
+// static/js/messages.js
+/**
+ * @typedef {object} Detection
+ * @property {number} track_id
+ * @property {number | null} entity_id
+ * @property {string | null} label
+ * @property {"person" | "item"} type
+ * @property {number} confidence
+ * @property {"confirmed" | "unsure" | "unknown"} state
+ * @property {[number, number, number, number]} box  x1, y1, x2, y2, scaled 0–1
+ */
+
+/**
+ * One message from the brain. `type` says which: "detections", "reminder", "enrolment",
+ * "assistant", "cloud" (state "sending" | "idle" | "unavailable") or "error".
+ * @typedef {{type: string} & Record<string, any>} ServerMessage
+ */
+export {};
 ```
 
 Sending pictures with one in flight:
 
-```ts
-// web/lib/stream.ts
-export function startStreaming(video: HTMLVideoElement, socket: WebSocket): () => void {
+```js
+// static/js/stream.js
+/** @param {HTMLVideoElement} video @param {WebSocket} socket @returns {() => void} stop */
+export function startStreaming(video, socket) {
   const canvas = document.createElement("canvas");
   let frameId = 0;
   let waiting = false;
 
-  const onMessage = (event: MessageEvent) => {
+  const onMessage = (event) => {
     if (JSON.parse(event.data).type === "detections") waiting = false; // answer arrived: next picture may go
   };
   socket.addEventListener("message", onMessage);
@@ -3171,7 +3168,7 @@ export function startStreaming(video: HTMLVideoElement, socket: WebSocket): () =
     if (waiting || socket.readyState !== WebSocket.OPEN || !video.videoWidth) return;
     canvas.width = 640;
     canvas.height = Math.round((640 * video.videoHeight) / video.videoWidth);
-    canvas.getContext("2d")!.drawImage(video, 0, 0, canvas.width, canvas.height);
+    canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
     const jpeg_b64 = canvas.toDataURL("image/jpeg", 0.7).split(",")[1];
     waiting = true;
     socket.send(JSON.stringify({ type: "frame", frame_id: ++frameId, ts: Date.now(), jpeg_b64 }));
@@ -3184,31 +3181,34 @@ export function startStreaming(video: HTMLVideoElement, socket: WebSocket): () =
 }
 ```
 
-A glass card, and the stereo view (the same content twice, side by side):
+A glass card:
 
-```tsx
-// web/components/GlassCard.tsx
-export function GlassCard({ label, box }: { label: string; box: [number, number, number, number] }) {
+```js
+// static/js/glass-card.js
+/** @param {string} label @param {[number, number, number, number]} box */
+export function glassCard(label, box) {
   const [x1, y1, x2] = box;
-  return (
-    <div
-      className="glass-card"
-      style={{ position: "absolute", left: `${((x1 + x2) / 2) * 100}%`, top: `${y1 * 100}%`, transform: "translate(-50%, -110%)" }}
-    >
-      {label}
-    </div>
-  );
+  const card = document.createElement("div");
+  card.className = "glass-card";
+  card.textContent = label; // textContent, never innerHTML: a label can't inject code
+  Object.assign(card.style, {
+    position: "absolute",
+    left: `${((x1 + x2) / 2) * 100}%`,
+    top: `${y1 * 100}%`,
+    transform: "translate(-50%, -110%)",
+  });
+  return card;
 }
 ```
 
 Where each eye's picture goes, the eye spacing, and the one-view test mode:
 
-```ts
-// web/lib/eyes.ts (Decision 15: like a Cardboard viewer)
+```js
+// static/js/eyes.js (Decision 15: like a Cardboard viewer)
 const GAP_KEY = "zen.eyeGapPx";
 
-/** The gap between the two pictures' centres, in screen pixels. */
-export function loadEyeGap(screenWidth: number): number {
+/** The gap between the two pictures' centres, in screen pixels. @param {number} screenWidth */
+export function loadEyeGap(screenWidth) {
   try {
     const saved = Number(localStorage.getItem(GAP_KEY));
     if (saved > 0) return saved;
@@ -3218,7 +3218,8 @@ export function loadEyeGap(screenWidth: number): number {
   return Math.round(screenWidth * 0.4); // about 60 mm on a phone about 150 mm wide
 }
 
-export function saveEyeGap(px: number) {
+/** @param {number} px */
+export function saveEyeGap(px) {
   try {
     localStorage.setItem(GAP_KEY, String(Math.round(px)));
   } catch {
@@ -3226,71 +3227,59 @@ export function saveEyeGap(px: number) {
   }
 }
 
-/** `/headset?mono=1`: one full-screen view, for testing in the hand or with the laptop webcam. */
-export function isMono(): boolean {
+/** `/headset/?mono=1`: one full-screen view, for testing in the hand or with the laptop webcam. */
+export function isMono() {
   return new URLSearchParams(window.location.search).get("mono") === "1";
+}
+
+/** Where each eye's picture sits: its centre and width, in screen pixels. */
+export function eyeLayout() {
+  const w = window.innerWidth;
+  if (isMono()) return [{ centreX: w / 2, width: w }];
+  const gap = loadEyeGap(w);
+  const width = Math.min(gap, w * 0.4) * 0.95; // about true size, never overlapping the other eye
+  return [{ centreX: w / 2 - gap / 2, width }, { centreX: w / 2 + gap / 2, width }];
 }
 ```
 
 The stereo view: the same picture twice, each centred on its lens, with a centre dot:
 
-```tsx
-// web/app/headset/page.tsx (the important part)
-"use client";
-import { useEffect, useState } from "react";
-import type { Detection } from "@/lib/messages";
-import { GlassCard } from "@/components/GlassCard";
-import { isMono, loadEyeGap } from "@/lib/eyes";
-import { headIsTurning } from "@/lib/headMotion";
+```js
+// static/headset/headset.js (the important part)
+import { glassCard } from "/js/glass-card.js";
+import { eyeLayout } from "/js/eyes.js";
+import { headIsTurning } from "/js/head-motion.js";
 
-type Eye = { centreX: number; width: number }; // in screen pixels
+const view = document.getElementById("view");
+const eyes = eyeLayout().map((eye) => {
+  const box = document.createElement("div");
+  Object.assign(box.style, {
+    position: "absolute", top: "50%", left: `${eye.centreX}px`, width: `${eye.width}px`,
+    transform: "translate(-50%, -50%)",
+  });
+  const video = Object.assign(document.createElement("video"), { autoplay: true, playsInline: true, muted: true });
+  video.style.cssText = "width: 100%; display: block";
+  const cards = document.createElement("div");
+  const dot = Object.assign(document.createElement("div"), { className: "centre-dot" });
+  box.append(video, dot, cards);
+  view.append(box);
+  return { video, cards };
+});
 
-function EyeView({ eye, stream, items }: { eye: Eye; stream: MediaStream | null; items: Detection[] }) {
-  return (
-    <div
-      style={{ position: "absolute", top: "50%", left: eye.centreX, width: eye.width, transform: "translate(-50%, -50%)" }}
-    >
-      <video
-        autoPlay
-        playsInline
-        muted
-        style={{ width: "100%", display: "block" }}
-        ref={(v) => { if (v && stream && v.srcObject !== stream) v.srcObject = stream; }}
-      />
-      <div className="centre-dot" />
-      {items.filter((d) => d.label).map((d) => <GlassCard key={d.track_id} label={d.label!} box={d.box} />)}
-    </div>
-  );
+/** Show the camera stream in both eyes. @param {MediaStream} stream */
+export function showStream(stream) {
+  for (const eye of eyes) eye.video.srcObject = stream;
 }
 
-export default function Headset() {
-  const [stream, setStream] = useState<MediaStream | null>(null);
-  const [items, setItems] = useState<Detection[]>([]);
-  const [eyes, setEyes] = useState<Eye[]>([]);
-
-  useEffect(() => {
-    const w = window.innerWidth;
-    if (isMono()) {
-      setEyes([{ centreX: w / 2, width: w }]);
-      return;
-    }
-    const gap = loadEyeGap(w);
-    const width = Math.min(gap, w * 0.4) * 0.95; // about true size, never overlapping the other eye
-    setEyes([{ centreX: w / 2 - gap / 2, width }, { centreX: w / 2 + gap / 2, width }]);
-  }, []);
-
-  // on start: getUserMedia -> setStream; socket messages of type "detections" -> setItems(message.items)
-  const shown = headIsTurning() ? [] : items; // a card in the wrong place is a wrong label
-  return (
-    <main style={{ position: "relative", height: "100vh", background: "black", overflow: "hidden" }}>
-      {eyes.map((eye, i) => <EyeView key={i} eye={eye} stream={stream} items={shown} />)}
-    </main>
-  );
+/** Redraw the cards in both eyes. @param {import("/js/messages.js").Detection[]} items */
+export function showDetections(items) {
+  const shown = headIsTurning() ? [] : items.filter((d) => d.label); // a card in the wrong place is a wrong label
+  for (const eye of eyes) eye.cards.replaceChildren(...shown.map((d) => glassCard(d.label, d.box)));
 }
 ```
 
 ```css
-/* web/app/globals.css, next to .glass-card */
+/* static/css/glass.css, next to .glass-card */
 .centre-dot {
   position: absolute;
   left: 50%;
@@ -3310,18 +3299,17 @@ The set-up screen shows the same cross in both eyes and a slider; the wearer mov
 
 Steady cards: a One Euro filter per box edge, so a still card stops shaking:
 
-```ts
-// web/lib/oneEuro.ts (Casiez, Roussel and Vogel, 2012)
+```js
+// static/js/one-euro.js (Casiez, Roussel and Vogel, 2012)
 export class OneEuro {
-  private value: number | null = null;
-  private speed = 0;
-  private lastMs = 0;
-
   // Tune in the box: with beta = 0, lower minCutoff until still cards stop shaking;
   // then raise beta until moving cards stop lagging behind.
-  constructor(private minCutoff = 1.0, private beta = 0.5, private speedCutoff = 1.0) {}
+  constructor(minCutoff = 1.0, beta = 0.5, speedCutoff = 1.0) {
+    Object.assign(this, { minCutoff, beta, speedCutoff, value: null, speed: 0, lastMs: 0 });
+  }
 
-  filter(x: number, nowMs: number): number {
+  /** @param {number} x @param {number} nowMs */
+  filter(x, nowMs) {
     if (this.value === null) {
       this.value = x;
       this.lastMs = nowMs;
@@ -3337,43 +3325,37 @@ export class OneEuro {
   }
 }
 
-function alpha(cutoffHz: number, dt: number): number {
+function alpha(cutoffHz, dt) {
   const tau = 1 / (2 * Math.PI * cutoffHz);
   return 1 / (1 + tau / dt);
 }
 
-type Box = [number, number, number, number];
-const filters = new Map<number, OneEuro[]>();
+const filters = new Map(); // track id -> four OneEuro filters, one per box edge
 
 /** Smooth one tracked thing's box (x1, y1, x2, y2 as fractions of the picture). */
-export function smoothBox(trackId: number, box: Box, nowMs: number): Box {
-  let edges = filters.get(trackId);
-  if (!edges) {
-    edges = box.map(() => new OneEuro());
-    filters.set(trackId, edges);
-  }
-  const f = edges;
-  return box.map((v, i) => f[i].filter(v, nowMs)) as Box;
+export function smoothBox(trackId, box, nowMs) {
+  if (!filters.has(trackId)) filters.set(trackId, box.map(() => new OneEuro()));
+  const edges = filters.get(trackId);
+  return box.map((v, i) => edges[i].filter(v, nowMs));
 }
 
 /** Forget a thing that left the view, so its next appearance starts fresh. */
-export function dropTrack(trackId: number) {
+export function dropTrack(trackId) {
   filters.delete(trackId);
 }
 ```
 
 Hiding cards while the head turns fast:
 
-```ts
-// web/lib/headMotion.ts (screen-cards-steady)
+```js
+// static/js/head-motion.js (screen-cards-steady)
 const FAST_DEG_PER_S = 60; // tune in the box
 const HOLD_MS = 400; // about one answer's round trip: the next answer shows the new place
 let lastFastMs = -Infinity;
 
 /** Call from a tap (the set-up screen's Start button): iPhone only asks for permission after a tap. */
-export async function watchHeadTurns(): Promise<void> {
-  const motion = DeviceMotionEvent as unknown as { requestPermission?: () => Promise<string> };
-  if (motion.requestPermission && (await motion.requestPermission()) !== "granted") return;
+export async function watchHeadTurns() {
+  if (DeviceMotionEvent.requestPermission && (await DeviceMotionEvent.requestPermission()) !== "granted") return;
   window.addEventListener("devicemotion", (event) => {
     const r = event.rotationRate;
     if (!r) return;
@@ -3382,7 +3364,7 @@ export async function watchHeadTurns(): Promise<void> {
   });
 }
 
-export function headIsTurning(): boolean {
+export function headIsTurning() {
   return performance.now() - lastFastMs < HOLD_MS;
 }
 ```
@@ -3391,7 +3373,8 @@ If the motion sensor is refused, cards simply stay on: the smoothing still works
 
 Keeping the screen awake, and reconnecting by itself:
 
-```ts
+```js
+// static/js/connect.js
 export async function keepAwake() {
   try {
     await navigator.wakeLock.request("screen");
@@ -3400,37 +3383,32 @@ export async function keepAwake() {
   }
 }
 
-export function connect(url: string, onMessage: (m: ServerMessage) => void, attempt = 0): WebSocket {
-  const socket = new WebSocket(url);
+/** @param {string} path e.g. "/ws/headset?token=…" (same address as the page) */
+export function connect(path, onMessage, attempt = 0) {
+  const socket = new WebSocket(`wss://${location.host}${path}`);
   socket.onopen = () => (attempt = 0);
   socket.onmessage = (event) => onMessage(JSON.parse(event.data));
-  socket.onclose = () => setTimeout(() => connect(url, onMessage, attempt + 1), Math.min(1000 * 2 ** attempt, 5000));
+  socket.onclose = () => setTimeout(() => connect(path, onMessage, attempt + 1), Math.min(1000 * 2 ** attempt, 5000));
   return socket;
 }
 ```
 
-Run the pages:
-
-```bash
-cd web && npm install && npm run dev
-```
-
 **If you know Spring Boot:**
-- `package.json` and npm are the `pom.xml` and Maven of JavaScript; `npm run dev` is like `mvn spring-boot:run`.
-- A React component is a function that returns what to draw; when its state changes (`setItems(...)`), React redraws it. Think of a Thymeleaf template that re-renders itself.
-- A TypeScript union such as `ServerMessage` is like a Java `sealed interface` with one `record` per message type.
-- `OneEuro` is a small class with state, like a Java class with private fields; the `Map<number, OneEuro[]>` is a `HashMap<Integer, OneEuro[]>` keyed by track id. `localStorage` is a tiny key-value store that survives reloads, like a properties file kept by the browser.
+- Serving `static/` from FastAPI is like Spring Boot serving `src/main/resources/static/`: the files go out as they are.
+- A JavaScript module is like a Java class file with `public` functions; `import` works like Java's `import`.
+- JSDoc types are like Javadoc with types that the editor checks; nothing is compiled.
+- `OneEuro` is a small class with state, like a Java class with private fields; the `Map` is a `HashMap<Integer, OneEuro[]>` keyed by track id. `localStorage` is a tiny key-value store that survives reloads, like a properties file kept by the browser.
 
 **Done when:**
 - [ ] Both tasks merged with screenshots
-- [ ] The headset page streams from inside the VR box and shows cards
+- [ ] The headset page opens from the iPhone's Home Screen with no browser bars, streams from inside the VR box and shows cards
 - [ ] Eye spacing set; in the box the picture looks single and comfortable, and cards hide while turning fast
 
 **Rules it touches:** HTTPS; pairing; speed target `speed-4-fps`.
 
 ### Phase 4.4: Talking and typing (code, task 404)
 
-**Goal:** the wearer can hold a button to speak, or type, and sees and hears the replies, reminders and consent questions.
+**Goal:** the wearer can hold a button to speak, or type, and sees and hears the replies and reminders.
 
 **New ideas:**
 - **Push to talk:** recording happens only while a button is held down. Inside the box that button is the box's own lever, which touches the screen, so holding anywhere on the screen talks; a Bluetooth clicker is the backup for boxes without one. The page records with the browser's built-in recorder.
@@ -3438,21 +3416,22 @@ cd web && npm install && npm run dev
 
 **Ask Claude Code** (task 404, short name `talk-and-type`):
 
-> Talking and typing on the headset page (`voice-push-to-talk`, `screen-stereo-view`, `remind-fire`, `easy-readable-cards`): hold-to-talk recording (the on-screen button, a hold anywhere on the headset screen for the box's lever, or a clicker key) sent to `POST /api/assistant/voice`; a typing box sending to `POST /api/assistant/chat`; reply cards and reminder cards that are shown and read aloud; the consent question card during enrolment; the "sending to cloud" sign driven by the `cloud` messages (`ask-question`). Follow the approved stills and the wording in `docs/system.md` §5.4.
+> Talking and typing on the headset page (`voice-push-to-talk`, `screen-stereo-view`, `remind-fire`, `easy-readable-cards`): hold-to-talk recording (the on-screen button, a hold anywhere on the headset screen for the box's lever, or a clicker key) sent to `POST /api/assistant/voice`; a typing box sending to `POST /api/assistant/chat`; reply cards and reminder cards that are shown and read aloud; the "learning" card during enrolment; the "sending to cloud" sign driven by the `cloud` messages (`ask-question`). Follow the approved stills and the wording in `docs/system.md` §5.4.
 
 **Code to start from.** Hold to talk (up to 15 seconds), then upload:
 
-```ts
-export async function setUpPushToTalk(button: HTMLElement, token: string, onReply: (text: string) => void) {
+```js
+// static/js/talk.js
+export async function setUpPushToTalk(button, token, onReply) {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   const recorder = new MediaRecorder(stream);
-  let chunks: Blob[] = [];
+  let chunks = [];
 
   recorder.ondataavailable = (event) => chunks.push(event.data);
   recorder.onstop = async () => {
     const form = new FormData();
-    form.append("audio", new Blob(chunks, { type: recorder.mimeType }), "command.webm");
-    const response = await fetch(`${BRAIN}/api/assistant/voice`, {
+    form.append("audio", new Blob(chunks, { type: recorder.mimeType }), "command.m4a"); // Safari records mp4/m4a
+    const response = await fetch("/api/assistant/voice", {
       method: "POST",
       headers: { Authorization: `Bearer ${token}` },
       body: form,
@@ -3471,8 +3450,8 @@ export async function setUpPushToTalk(button: HTMLElement, token: string, onRepl
 
 Reading a reply aloud (and always showing it as text too):
 
-```ts
-export function say(text: string) {
+```js
+export function say(text) {
   window.speechSynthesis.cancel(); // stop an older reply first
   window.speechSynthesis.speak(new SpeechSynthesisUtterance(text));
 }
@@ -3480,13 +3459,15 @@ export function say(text: string) {
 
 Inside the box, the box's lever touches the screen, so on the headset page the whole screen is the button:
 
-```ts
+```js
 setUpPushToTalk(document.body, token, onReply); // hold the box's lever to talk
 ```
 
+On iPhone, speech is only allowed after a tap, so the first tap on the set-up screen also says a short "Ready".
+
 Many Bluetooth clickers act like a keyboard key, so the page can also listen for a key:
 
-```ts
+```js
 window.addEventListener("keydown", (event) => {
   if (event.key === "Enter" || event.key === "AudioVolumeUp") startRecording();
 });
@@ -3504,13 +3485,14 @@ window.addEventListener("keydown", (event) => {
 
 **Ask Claude Code** (task 405, short name `audience-page`):
 
-> The audience page `/audience` following the approved stills and `docs/system.md` §5.2 (`screen-audience-mirror`, `mine-model-switch`): the mirrored view with labels and confidence; the live log and speed from `/ws/audience`; the switch between our trained model and the untrained one, clearly labelled "trained by us" and "pretrained"; the exact picture sent to the cloud during an ask, with faces blurred; and a chart of the training ladder from `GET /api/training/summary`.
+> The audience page `/audience` following the approved stills and `docs/system.md` §5.2 (`screen-audience-mirror`, `mine-model-switch`): the mirrored view with labels and confidence; the live log and speed from `/ws/audience`; the switch between our trained model and the untrained one, clearly labelled "trained by us" and "pretrained"; the exact picture sent to the cloud during an ask; and a chart of the training ladder from `GET /api/training/summary`.
 
 **Code to start from.** The model switch:
 
-```ts
-export async function switchModel(mode: "trained" | "untrained", token: string) {
-  const response = await fetch(`${BRAIN}/api/settings/object-model`, {
+```js
+/** @param {"trained" | "untrained"} mode @param {string} token */
+export async function switchModel(mode, token) {
+  const response = await fetch("/api/settings/object-model", {
     method: "PUT",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     body: JSON.stringify({ mode }),
@@ -3521,31 +3503,28 @@ export async function switchModel(mode: "trained" | "untrained", token: string) 
 
 The ladder chart, with plain bars (no chart library needed):
 
-```tsx
-type Row = { rung: number; recall_at_1: number; ci: [number, number] };
-
-export function LadderChart({ rows }: { rows: Row[] }) {
-  return (
-    <div style={{ display: "flex", alignItems: "flex-end", gap: 8, height: 160 }}>
-      {rows.map((r) => (
-        <div key={r.rung} title={`rung ${r.rung}: ${r.recall_at_1.toFixed(2)} (${r.ci[0].toFixed(2)}–${r.ci[1].toFixed(2)})`}>
-          <div style={{ height: `${r.recall_at_1 * 150}px`, width: 24, background: "var(--accent-confirmed)" }} />
-          <small>{r.rung}</small>
-        </div>
-      ))}
-    </div>
+```js
+/** @param {HTMLElement} el @param {{rung: number, recall_at_1: number, ci: [number, number]}[]} rows */
+export function drawLadderChart(el, rows) {
+  el.style.cssText = "display: flex; align-items: flex-end; gap: 8px; height: 160px";
+  el.replaceChildren(
+    ...rows.map((r) => {
+      const column = document.createElement("div");
+      column.title = `rung ${r.rung}: ${r.recall_at_1.toFixed(2)} (${r.ci[0].toFixed(2)}–${r.ci[1].toFixed(2)})`;
+      const bar = document.createElement("div");
+      bar.style.cssText = `height: ${r.recall_at_1 * 150}px; width: 24px; background: var(--accent-confirmed)`;
+      const label = document.createElement("small");
+      label.textContent = String(r.rung);
+      column.append(bar, label);
+      return column;
+    }),
   );
 }
 ```
 
-The brain's address comes from one setting, so it is never typed in many places:
+The pages come from the brain itself, so every request uses a path like `/api/...` on the same address: there is no brain address to set anywhere.
 
-```ts
-// web/lib/brain.ts — set NEXT_PUBLIC_BRAIN_URL in web/.env.local, e.g. https://192.168.1.20:8000
-export const BRAIN = process.env.NEXT_PUBLIC_BRAIN_URL ?? "https://localhost:8000";
-```
-
-**If you know Spring Boot:** `process.env.NEXT_PUBLIC_BRAIN_URL` is like `@Value("${brain.url}")`, read from an env file.
+**If you know Spring Boot:** it is like a Thymeleaf page calling its own controller with a relative URL.
 
 **Done when:**
 - [ ] Task merged with screenshots
@@ -3595,38 +3574,38 @@ Because the camera's view goes into `cameraHalf`, the picture also comes out at 
 
 Forget, with a clear confirmation and the report afterwards:
 
-```tsx
-"use client";
-import { useState } from "react";
-import { BRAIN } from "@/lib/brain";
+```js
+// static/memory/forget.js
+/** @param {HTMLElement} el @param {number} id @param {string} name @param {string} token */
+export function forgetButton(el, id, name, token) {
+  const button = (text, onClick, style = "") =>
+    Object.assign(document.createElement("button"), { textContent: text, onclick: onClick, style });
+  const say = (text) => Object.assign(document.createElement("p"), { textContent: text }); // never innerHTML
 
-export function ForgetButton({ id, name, token }: { id: number; name: string; token: string }) {
-  const [asking, setAsking] = useState(false);
-  const [report, setReport] = useState<string | null>(null);
+  const ask = () => {
+    const dialog = Object.assign(document.createElement("div"), { role: "dialog" });
+    dialog.append(
+      say(`Delete everything about ${name}? This can't be undone.`),
+      button("Delete", forget, "background: crimson; color: white"),
+      button("Cancel", () => el.replaceChildren(button("Forget", ask))),
+    );
+    el.replaceChildren(dialog);
+  };
 
   async function forget() {
-    const response = await fetch(`${BRAIN}/api/entities/${id}?confirm=true`, {
+    const response = await fetch(`/api/entities/${id}?confirm=true`, {
       method: "DELETE",
       headers: { Authorization: `Bearer ${token}` },
     });
     const counts = await response.json();
-    setReport(`Deleted ${counts.sightings} sightings, ${counts.reminders} reminders and ${counts.files} files.`);
-    setAsking(false);
+    el.replaceChildren(say(`Deleted ${counts.sightings} sightings, ${counts.reminders} reminders and ${counts.files} files.`));
   }
 
-  if (report) return <p>{report}</p>;
-  if (!asking) return <button onClick={() => setAsking(true)}>Forget</button>;
-  return (
-    <div role="dialog">
-      <p>Delete everything about {name}? This can&apos;t be undone.</p>
-      <button onClick={forget} style={{ background: "crimson", color: "white" }}>Delete</button>
-      <button onClick={() => setAsking(false)}>Cancel</button>
-    </div>
-  );
+  el.replaceChildren(button("Forget", ask));
 }
 ```
 
-**If you know Spring Boot:** `useState` holds a value that, when changed, redraws the component; it is the page's small model, like a form-backing object. A shader is a tiny function the phone's graphics chip runs once per pixel, in parallel, like a `stream().parallel().map(...)` over every pixel of the screen.
+**If you know Spring Boot:** `el.replaceChildren(...)` swaps what part of the page shows, like re-rendering one fragment of a Thymeleaf template. A shader is a tiny function the phone's graphics chip runs once per pixel, in parallel, like a `stream().parallel().map(...)` over every pixel of the screen.
 
 **Done when:**
 - [ ] Task merged with screenshots
@@ -3788,9 +3767,9 @@ Tick these together at the very end. When every box is ticked, the project is do
 **Privacy and honesty**
 - [ ] The forget test passes; strangers stay unknown
 - [ ] No face, voice, recording, dataset, weights or key is in git (`make check` and `make security` pass)
-- [ ] Every picture sent to the cloud had its faces blurred (trial count: 0 unblurred)
+- [ ] Every picture sent to the cloud was one shrunk frame on an explicit ask; the live stream never left the laptop
 - [ ] Every model, table and screen says what is pretrained and what we trained
-- [ ] Consent forms exist for everyone enrolled or recorded
+- [ ] Consent forms exist for everyone recorded in headset clips or the voice set
 
 **Report and presentation (10%)**
 - [ ] The report is complete, plain, and every number is traceable
@@ -3829,14 +3808,14 @@ Tick these together at the very end. When every box is ticked, the project is do
 | Phone cannot reach the laptop | Different networks, or the Wi-Fi blocks devices from talking to each other | Use the laptop's hotspot |
 | `make check` fails on formatting | Code not formatted | Run `make format`, then `make check` again |
 | Very low frames per second | The models are running on the CPU | Check the device in `/api/health`; close other apps |
-| "I can't reach the cloud right now" | No internet, no `ZEN_CLOUD_API_KEY`, or the spending limit was reached | Check the network and the key; everything else keeps working |
+| "I can't reach the cloud right now" | No internet, no `ZEN_CLOUD_API_KEY`, or the free limit was reached | Check the network and the key; everything else keeps working |
 | Training does not learn | A bug in the code, usually | Check the model can learn one single batch by heart (Phase 1.4); use the `diagnosing-bugs` skill |
 
 ### A3. Top risks and what we do about them
 
 | Risk | What we do before | If it happens |
 |---|---|---|
-| Training is too slow for the ladder to finish in time | Quick test "Training time"; cache frozen features; search on a subset | Move long runs to a cloud notebook or lab GPU (Decision 11); fewer search trials, never fewer rungs |
+| Training is too slow for the ladder to finish in time | Quick test "Training time"; cache frozen features; search on a subset | Spread long runs over Kaggle and Colab (Decision 11); fewer search trials, never fewer rungs |
 | Our lookalikes are too easy, so training shows no gain | Quick test "Lookalike difficulty" | Pick harder items before recording |
 | Too little own data by the data milestone | Book the recording sessions early (stages 2–3) | Record extra sessions; SOP stays the main dataset |
 | Phone streaming lags | Quick test "Phone streaming"; private hotspot | 2–3 pictures a second, or the laptop webcam as the "glasses" |

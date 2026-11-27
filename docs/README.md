@@ -13,7 +13,7 @@ There are only a few. Each starts with an "In short" box.
 | **This page** | The whole project in a few minutes |
 | [Build plan](implementation-plan.md) | **What you do, in order**: three roles, each with phases and checklists, from installing the tools to the final demo |
 | [Design](design.md) | The approved design and the list of decisions |
-| [Requirements](requirements.md) | Exactly what each feature must do, with tags like `ask-blur-faces` |
+| [Requirements](requirements.md) | Exactly what each feature must do, with tags like `ask-one-picture` |
 | [Training and data](training-and-data.md) | The training ladder, the datasets, recording and consent, how we measure |
 | [System](system.md) | How the brain and pages are built: folders, requests, live messages, database, screens, privacy measures |
 | [Demo and report](demo-and-report.md) | The demo script, the 15 demo checks, rehearsals, the report chapters |
@@ -44,9 +44,9 @@ The instructor cares most about **training and training techniques**, so the tra
 | **Where did I leave it?** | "Where are my keys?" → "Last seen on the shelf at 14:28" + a photo | A log of what the glasses saw, using our model |
 | **Teach a new item** | "This is my charger" → recognised after about 10 pictures, no retraining | Our model |
 | **Item reminders** | Look at your bag → "Pack the charger" pops up and is read aloud | Our model + saved reminders |
-| **People** | Learn a person's face (only if they agree), "who did I see today?", reminders about people | Ready-made face models (not trained by us) |
-| **Voice assistant** | "Remind me to ask Omar about the deadline" | Speech becomes text on the laptop; a cloud AI picks the command; simple rules are the backup. Typing always works |
-| **Ask about what I see** | "What is this?", "Read this sign", "Translate this menu" | A cloud AI that understands pictures. One picture per question, with faces blurred first |
+| **People** | Learn a person's face when you name them, "who did I see today?", reminders about people | Ready-made face models (not trained by us) |
+| **Voice assistant** | "Remind me to ask Omar about the deadline" | A cloud service turns speech into text (the laptop does it when offline); a cloud AI picks the command; simple rules are the backup. Typing always works |
+| **Ask about what I see** | "What is this?", "Read this sign", "Translate this menu" | A cloud AI that understands pictures. One picture per question |
 | **Did I do it today?** | "Did I take my medicine?" → "Seen held up close at 08:14" | Rule: the item was held close to the camera for 2 seconds or more |
 | **Forget** | "Forget Omar" → every trace deleted | The memory database |
 | **Video search** | Upload a walk-through video and ask where something was | Our model on the video |
@@ -87,21 +87,21 @@ We measure **Recall@1** (how often the right item comes first), Recall@5 and MAP
 ## 6. How the system works
 
 ```text
-Phone in VR box (/headset page)            Laptop "brain" (the app on the laptop)
+iPhone in VR box (/headset web app)        Laptop "brain" (the app on the laptop)
 camera ── about 4 pictures a second ──▶    object detector finds things ─▶ our model says which one
-                                           face models (only people who agreed)
+                                           face models (only people you named)
 labels, reminders, replies ◀────────────   memory database: sightings, reminders, people
-spoken replies                             speech turned into text (stays on the laptop)
-                                                   │ only when you ask:
+spoken replies                                     │ only when you speak or ask:
                                                    ▼
-                                           Cloud AI: command text → language model
-                                                     one face-blurred picture → vision model
+                                           Cloud AI: command audio → speech to text
+                                                     command text, memory records → language model
+                                                     one picture → vision model
 
 Projector (/audience page) ◀── what the wearer sees + scores, live log, trained/untrained switch
 Laptop browser (/memory page) ◀── items, people, timeline, reminders, forget, video search
 ```
 
-**What leaves the laptop:** only two things, and only when you ask: the text of a command, and one picture (every face blurred) for "ask about what I see". The live camera stream, faces, voice recordings and memory never leave. Without internet, everything we trained still works ([Decision 13 (cloud only on request)](design.md#decisions)).
+**What leaves the laptop**, only when you speak or ask: the command audio and text, one picture (not blurred) for "ask about what I see", and the sightings that match a memory question. The live camera stream, face fingerprints and the memory database never leave. Training runs in Kaggle or Colab notebooks; the trained model runs on the laptop. Without internet, everything we trained still works ([Decision 13 (cloud on request)](design.md#decisions), [Decision 11](design.md#decisions)).
 
 ## 7. Tools
 
@@ -110,17 +110,17 @@ Laptop browser (/memory page) ◀── items, people, timeline, reminders, forg
 | Language | Python 3.12, `uv` | `uv` installs and runs Python and its libraries |
 | Training | PyTorch, timm, DINOv2-small, Optuna | PyTorch trains models; timm gives ready-made ones; Optuna tunes settings |
 | Seeing | YOLO-World, OpenCV YuNet + SFace | A ready-made object detector; ready-made face models |
-| Voice | faster-whisper, a cloud language model, simple rules | Speech to text on the laptop; the cloud AI picks commands; the rules are the backup |
-| Cloud | A cloud language model and vision model | Used only on request; the company is chosen by a quick test |
+| Voice | Cloud speech-to-text, faster-whisper, a cloud language model, simple rules | Speech to text in the cloud, with the laptop as the backup; the cloud AI picks commands; the rules are the backup |
+| Cloud | Cloud speech-to-text, language model and vision model, free tiers | Used only on request; Gemini or Groq, chosen by a quick test |
 | Laptop app | FastAPI, WebSockets, SQLite | A web server; a live connection to the phone; a small database file |
-| Pages | Next.js; Streamlit for experiments | Builds the web pages; Streamlit is a quick app for trying experiments |
+| Pages | Plain HTML, CSS and JavaScript served by the brain; Streamlit for experiments | The pages need no build step; the iPhone opens the headset page as a Home Screen web app; Streamlit is a quick app for trying experiments |
 | Quality | ruff, pytest, gitleaks, GitHub Actions | Style checks, tests, a secret scanner, automatic checks on every pull request |
 
-Still open: **which cloud company** (quick test "Cloud provider") and **where training runs** (Decision 11), decided after the first quick tests.
+Still open: **which cloud company** (quick test "Cloud provider": Gemini or Groq) and **which backbone** (quick test "Backbone": DINOv2-small or DINOv3-small). Training runs in Kaggle or Colab notebooks ([Decision 11](design.md#decisions)).
 
 ## 8. Rules everyone follows
 
-- **Privacy:** only people who agree are recognised; strangers stay "unknown"; "forget" deletes everything; the cloud gets only command text and face-blurred pictures when asked; the API key (the password for the cloud service) lives in a `.env` file, never in git; no face, voice, recording or dataset is ever put in git.
+- **Privacy:** only people you named are recognised; strangers stay "unknown"; "forget" deletes everything; the cloud gets command audio and text, one picture per ask and matching memory records, only when you speak or ask; the live stream never leaves the laptop; the API key (the password for the cloud service) lives in a `.env` file, never in git; no face, voice, recording or dataset is ever put in git.
 - **Honest experiments:** fixed data splits; test data used once; every number can be reproduced (config file, seed, code version); always say what is pretrained and what we trained; report failures too.
 - **A wrong name is worse than no name:** when unsure, the glasses say "not sure".
 - **Write plain:** short sentences, names instead of codes, every new term explained.

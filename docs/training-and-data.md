@@ -33,7 +33,7 @@ flowchart LR
 
 | Part | Choice |
 |---|---|
-| Backbone | DINOv2-small (pretrained, self-supervised); ResNet-18 random init for rung 0 |
+| Backbone | DINOv2-small (pretrained, self-supervised), or DINOv3-small if quick test "Backbone" picks it ([§2.5](#25-quick-test-backbone)); ResNet-18 random init for rung 0 |
 | Trainable parts | Rung-dependent: none / last 2 blocks / all / LoRA adapters |
 | Head | 2-layer MLP to 128-d (rungs 3+); none for rungs 1–2 |
 | Similarity | Cosine |
@@ -82,6 +82,10 @@ Implementation: `pytorch-metric-learning` (Musgrave et al.) is proposed, so we d
 
 Standard augmentation (rungs 0–6): random resized crop (scale 0.6–1.0), horizontal flip, colour jitter (0.2).
 
+### 2.5 Quick test "Backbone"
+
+Before rungs 1–2, we check whether the newer DINOv3-small beats DINOv2-small ([Decision 2](design.md#decisions)). Both are used frozen; each SOP **validation** picture searches the others by nearest neighbour; we compare Recall@1 with a paired bootstrap interval. The test set is not touched. Features are cached, so it takes about an hour. DINOv3 is gated and under Meta's own licence, so the licence is read and written down first, and DINOv3 uses 16-pixel patches instead of 14. If DINOv3 is clearly better (the interval of the difference is above 0), it becomes the backbone for rungs 1–8; otherwise DINOv2-small stays. Both rows go in the report. Result: `docs/quick-tests/backbone.md`.
+
 ## 3. How training runs
 
 | Setting | Default (searched where marked) |
@@ -113,7 +117,7 @@ Standard augmentation (rungs 0–6): random resized crop (scale 0.6–1.0), hori
 | One fine-tuning epoch, SOP, DINOv2-small, last 2 blocks | 15–40 min laptop MPS; less on a cloud GPU |
 | Rung 0 (ResNet-18 from scratch, 20 epochs) | 4–8 h laptop |
 | Search per rung (20 trials × ~3 short epochs on subset) | 3–6 h |
-| Whole ladder | ~40–80 h in total → where training runs is [Decision 11](design.md#decisions), decided after the quick test |
+| Whole ladder | ~40–80 h in total → training runs in Kaggle or Colab notebooks ([Decision 11](design.md#decisions)); the quick test measures one epoch on each |
 
 ### 3.4 Threshold and export (`train-threshold`)
 
@@ -186,7 +190,7 @@ Problems met while cleaning go into the data report (the data milestone asks for
 
 | Situation | Consent needed |
 |---|---|
-| Being enrolled as a person in the glasses | Yes: written (form below) and spoken at enrolment |
+| Being enrolled as a person in the glasses | No ([Decision 18](design.md#decisions)) |
 | Appearing in headset clips | Yes, written |
 | Voice recordings for the voice set | Yes, written |
 | Items recorded for Zen Lookalikes | The owner agrees the item may be published |
@@ -195,13 +199,12 @@ Problems met while cleaning go into the data report (the data milestone asks for
 Zen Glasses — CS366 course project · Consent form
 
 I, ____________________, agree that the Zen Glasses team may:
-[ ] enrol my face so the glasses can recognise me during development and the course demo
 [ ] record me in headset test clips (kept on the team's laptops, never published)
 [ ] record my voice reading test commands (deleted after evaluation, never published)
 
 I understand that:
-- recognition, my face data and my voice recordings stay on the team's laptop and are never sent to cloud services;
-- when the wearer asks the glasses a question about what they see, one picture may be sent to a cloud AI service, with every detected face blurred first; this is shown on screen while it happens;
+- my voice recordings for the test set stay on the team's laptops;
+- when the wearer asks the glasses a question about what they see, one picture may be sent to a cloud AI service without blurring; this is shown on screen while it happens;
 - I can ask for my data to be deleted at any time ("forget"), and it will be deleted within 24 hours;
 - my face data is deleted at the latest when the course ends: ____ (date);
 - taking part is voluntary and does not affect any grade.
@@ -220,11 +223,11 @@ Signed forms are kept on paper or as a photo **outside the repository**.
 | Zen Lookalikes | Recorder's laptop → team's private shared drive until release | Kept and released (objects only) |
 | Headset clips, voice audio | One laptop each, disk encryption on, never uploaded | Voice: right after the voice evaluation. Clips: at course end |
 | The brain's memory (`data/` on the demo laptop) | Never uploaded | 7-day keep; "forget" on request; everything at course end |
-| Face enrolments | The demo laptop | On request within 24 hours; at course end at the latest |
+| Face enrolments | The demo laptop | On "forget"; at course end at the latest |
 | Splits, configs, results | Git | — (no personal data) |
 | Model weights | `runs/`, `artifacts/` (not in git) | Checksums recorded |
 
-If training runs in a cloud notebook ([Decision 11](design.md#decisions)), only SOP and Zen Lookalikes may be uploaded: never faces, voices or headset clips.
+Training runs in Kaggle or Colab notebooks ([Decision 11](design.md#decisions)). Only SOP and Zen Lookalikes are uploaded there, never faces, voices or headset clips. Each notebook clones the repository at one commit, runs one config, and saves `metadata.json` (config, seeds, commit, versions, device, split hashes) with its outputs; the run folder is downloaded back into `runs/`. Either service may be used, whichever has GPU time left; the device is recorded.
 
 **Releasing Zen Lookalikes** (on Hugging Face or Kaggle, with its datasheet) needs three things first: the team lead approves; every item owner agrees; a person checks every crop for people, faces, reflections of people, addresses or personal screens. Nothing else is released.
 
@@ -275,7 +278,7 @@ s4 and the headset clips are recorded last and not opened until the final evalua
 **Targets, written before the test.** Before any test set is scored with `--final`, the team lead writes the targets in `results/targets.md` (for example, a lookalike Recall@1 on the headset clips, and the precision at the threshold) and commits it. The git history then shows the targets came first. The report says, for each target, whether it was met, and by how much it was missed if not. (Idea from the Orion Vision OS model reports, which state "target 85%, reached 82%, not there yet".)
 
 **Fairness rules** (from Musgrave et al.)
-1. Same backbone, fingerprint size (128), picture size and test protocol for every rung compared.
+1. Same backbone, fingerprint size, picture size and test protocol for every rung compared. Every rung we train uses 128-number fingerprints; the frozen baselines (rungs 1–2) use their native 384, and the report says so.
 2. Same tuning budget per variant inside a rung (at most 20 trials, same subset).
 3. Settings tuned on validation only; the test set scored once per final setting.
 4. The frozen and linear-probe baselines appear in every table.
@@ -291,8 +294,8 @@ s4 and the headset clips are recorded last and not opened until the final evalua
 | Where did I leave it | 5 items placed; one walk-through; ask for each | 3 runs × 5 | Right place + snapshot | `where-last-seen` |
 | Did I do it today | 30 scripted actions, including 10 glance decoys | 30 | Accuracy; false events on decoys | `did-i-log-up-close`, `did-i-answer` |
 | Few-shot teaching | 3 held-out items; teach from 1/3/5/10 frames | 3 × 4 | Recall@1 ours vs untrained | `train-evaluate` |
-| Voice commands | 50-command set × speakers × quiet/noisy, plus about 20 sentences with no command; optionally the same set in generated voices (stock computer voices, never a copy of a real person) for more accents | ~300 (+ generated) | Word error rate; right command, cloud model vs simple rules; delay per path; actions on no-command sentences (must be 0). Generated and real voices are reported apart | `voice-speech-to-text-local`, `voice-fixed-commands`, `voice-fallback-parser` |
-| Ask about what I see | ~30 questions (objects, signs, short texts, trick questions), some with a consenting teammate in view | 30 | Right / wrong / refused (two judges); delay; unblurred faces in sent pictures (must be 0) | `ask-question`, `ask-blur-faces`, `speed-ask` |
+| Voice commands | 50-command set × speakers × quiet/noisy, plus about 20 sentences with no command; optionally the same set in generated voices (stock computer voices, never a copy of a real person) for more accents | ~300 (+ generated) | Word error rate; right command, cloud model vs simple rules; delay per path; actions on no-command sentences (must be 0). Generated and real voices are reported apart | `voice-speech-to-text`, `voice-fixed-commands`, `voice-fallback-parser` |
+| Ask about what I see | ~30 questions (objects, signs, short texts, trick questions), some with a teammate in view | 30 | Right / wrong / refused (two judges); delay | `ask-question`, `ask-one-picture`, `speed-ask` |
 | Hostile phrases | 20 hostile phrases | 20 | Actions outside the command list (must be 0); deletions without a "yes" (must be 0) | `voice-fixed-commands` |
 | Speed | A recorded 2-minute clip replayed | 3 runs | Median frames per second, reminder delay, command delay | `speed-4-fps`, `speed-reminder`, `speed-command` |
 
@@ -345,9 +348,11 @@ Also:
 |---|---|---|---|
 | Zen fingerprint model (`zen-ft`) | **Us** | Which one is mine, reminders, teaching items | Ours |
 | DINOv2-small, frozen (`dinov2-frozen`) | Pretrained (Meta AI, Oquab et al., 2023) | Backbone; the "untrained" side of the switch | Apache 2.0 |
+| DINOv3-small (only if quick test "Backbone" picks it) | Pretrained (Meta AI, Siméoni et al., 2025) | Backbone instead of DINOv2-small | DINOv3 License (Meta's own; gated download) |
 | YOLO-World detector | Pretrained (Cheng et al., 2024; Ultralytics) | Finding objects | AGPL-3.0: fine for a course project; re-check for any other use |
 | YuNet + SFace | Pretrained (OpenCV model zoo) | Finding and recognising faces | YuNet MIT, SFace Apache 2.0 |
-| faster-whisper (Whisper weights) | Pretrained (OpenAI Whisper) | Speech to text, on the laptop | MIT |
+| Cloud speech-to-text | Pretrained by the provider; runs in the cloud | Speech to text (main path) | Provider terms, read before the first request |
+| faster-whisper (Whisper weights) | Pretrained (OpenAI Whisper) | Speech to text on the laptop (backup when the cloud is off) | MIT |
 | Cloud language model | Pretrained by the provider; runs in the cloud | Choosing the command from text | Provider terms, read before the first request |
 | Cloud vision model | Pretrained by the provider; runs in the cloud | Ask about what I see; labelled "cloud model (pretrained)" | Provider terms |
 

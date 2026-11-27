@@ -10,15 +10,15 @@ These principles bind every spec, plan and task list made with spec-kit in this 
 
 ### II. Tests first (NON-NEGOTIABLE)
 
-Tests are written before the code and seen to fail. Training is checked by a smoke test on fake data. No existing test is deleted, weakened or skipped. Tests never hold a real person's face or voice, and never call a paid or cloud model.
+Tests are written before the code and seen to fail. Training is checked by a smoke test on fake data. No existing test is deleted, weakened or skipped. Tests never hold a real person's face or voice, and never call a real cloud model (use the fake provider).
 
 ### III. Honest experiments (NON-NEGOTIABLE)
 
 Every reported number comes from a repeatable run (config, seeds, commit). Splits are by product (public data) or session (our data), checked by a test. Test sets are used only for the final number. Each rung is compared with the one before on the same splits. Pretrained vs trained by us is always said. Failures are reported.
 
-### IV. Privacy and consent (NON-NEGOTIABLE)
+### IV. Privacy (NON-NEGOTIABLE)
 
-Only people who agreed are enrolled; "forget" deletes everything. The live stream, audio, faces and memory stay on the laptop; the cloud gets only command text or one face-blurred picture, and only on request ([Decision 13](../../docs/design.md#decisions)). Text from speech or a model is data, acting only through the fixed commands. Nothing personal or secret is committed. When a check cannot run, deny.
+Strangers stay "unknown": only faces the wearer names are learned (no consent step, [Decision 18](../../docs/design.md#decisions)); "forget" deletes everything. The live stream, face fingerprints and the memory database stay on the laptop; the cloud gets only, on request, the command audio and text, one picture per explicit "ask" (not blurred), and the records that match a memory question ([Decision 13](../../docs/design.md#decisions), changed). Text from speech or a model is data, acting only through the fixed commands. Nothing personal or secret is committed. When a check cannot run, deny.
 
 ### V. The training ladder comes first
 
@@ -43,4 +43,4 @@ Build only what the task covers, the simplest way that works; add no abstraction
 
 This constitution governs all spec-kit work here. Where it and the design differ, the design wins and this file is corrected. It changes only with the team lead's approval, and the version is raised each time.
 
-**Version**: 0.4.0 | **Drafted**: 2026-11-23 | **Amended**: 2026-11-25 (simplified: Decision 14; lighter workflow; principles merged) | **Ratified**: not yet
+**Version**: 0.5.0 | **Drafted**: 2026-11-23 | **Amended**: 2026-11-27 (Decisions 11, 13, 16–18 after the team lead's review) | **Ratified**: not yet

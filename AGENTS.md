@@ -15,7 +15,7 @@ The rules that gate every change are in [RULES.md](RULES.md).
 | `docs/README.md` | **Start here**: the project in a few minutes, and links to everything |
 | `docs/implementation-plan.md` | The build plan: three roles, their phases, setup, how a task is built |
 | `docs/design.md` | The approved design and the Decisions table |
-| `docs/requirements.md` | Every requirement, with a readable tag (like `ask-blur-faces`); specs and tests link to these tags |
+| `docs/requirements.md` | Every requirement, with a readable tag (like `ask-one-picture`); specs and tests link to these tags |
 | `docs/training-and-data.md` | The training ladder, datasets, consent, the evaluation protocol |
 | `docs/system.md` | Code folders, requests and live messages, database, screens, privacy measures |
 | `docs/demo-and-report.md` | The demo script, the 15 demo checks, the report outline |
@@ -31,16 +31,16 @@ The rules that gate every change are in [RULES.md](RULES.md).
 | Part | Choice | Status |
 |---|---|---|
 | Language and runner | Python 3.12, `uv` | In use |
-| Training | PyTorch + timm; DINOv2-small; the training ladder rungs 0–8 ([training and data §2](docs/training-and-data.md#2-the-training-ladder)); Optuna; cross-validation | Decided |
+| Training | PyTorch + timm; DINOv2-small (or DINOv3-small if quick test "Backbone" says so); the training ladder rungs 0–8 ([training and data §2](docs/training-and-data.md#2-the-training-ladder)); Optuna; cross-validation | Decided |
 | Datasets | Stanford Online Products; our own Zen Lookalikes (released with a datasheet); headset clips; voice command set | Decided |
 | Seeing | YOLO-World (objects); OpenCV YuNet + SFace (faces); all pretrained | Decided |
-| Voice | faster-whisper on the laptop → cloud language model with tool calling → simple fixed-phrase rules; typing always works | Decided (Decision 13, Decision 14) |
-| Cloud | A cloud language model and a cloud vision model, only on request, faces blurred first | Decided (Decision 13); provider Open (quick test "Cloud provider") |
+| Voice | Cloud speech-to-text (faster-whisper on the laptop as the backup) → cloud language model with tool calling → simple fixed-phrase rules; typing always works | Decided (Decision 13, Decision 14) |
+| Cloud | Cloud speech-to-text, a cloud language model and a cloud vision model, only on request; free tiers allowed | Decided (Decision 13); provider Open (quick test "Cloud provider": Gemini free tier vs Groq free tier) |
 | Brain | FastAPI, WebSockets, SQLite | Decided |
-| Pages | Next.js: `/headset`, `/audience`, `/memory`, `/pair`; Streamlit lab app | Decided |
+| Pages | Plain HTML, CSS and JavaScript served by the FastAPI brain: `/headset` (an iPhone Home Screen web app), `/audience`, `/memory`, `/pair`; HTTPS with a mkcert certificate; Streamlit lab app for training only | Decided (Decision 16, Decision 17) |
 | Quality | ruff, pytest, gitleaks, GitHub Actions (`checks.yml`, `release.yml`) | In use |
 | Package layout | `src/zen_glasses/`, `configs/`, `tests/`, `web/` ([system §2](docs/system.md#2-code-folders)) | Proposed; settled by the first task |
-| Where training runs | Laptop, free cloud notebook or lab GPU | Open (Decision 11) |
+| Where training runs | Kaggle or Colab notebooks; the trained model runs on the demo laptop (M5 MacBook Air) | Decided (Decision 11) |
 | Hand tracking, Ollama, LFW check | Not used | Cut (Decisions 9 and 14) |
 
 ## Build order
@@ -50,7 +50,7 @@ The training ladder is never cut.
 1. **Move the prototype here**, with its tests and the fake-data smoke test passing.
 2. **Training ladder** (data first, then the models).
 3. **Sightings log** → where did I leave it, teach a new item, item reminders, forget.
-4. **Faces**: naming with consent, who did I see, person reminders.
+4. **Faces**: naming, who did I see, person reminders.
 5. **Voice assistant** (typing always works) and ask about what I see.
 6. **"Did I do it today?"** rule and video search.
 7. **Screens and headset** polish, backup video, two full rehearsals.
@@ -91,8 +91,8 @@ A spec links to the requirement tags it covers; it never restates them. A change
 - **Pretrained vs trained by us is always labelled**, in code, in the app and in the report.
 - **No data, weights, recordings or secrets in git.** Small result tables (`results/*.csv`) and report figures are allowed. A test checks this.
 - **No face or voice of a person in the repository, ever.**
-- **Only people who agreed are enrolled**, and "forget" removes every trace.
-- **Cloud only on request** ([Decision 13](docs/design.md#decisions)). The live stream, audio, faces and memory never leave the laptop. Only command text and one face-blurred picture per explicit "ask" go to the cloud, and one setting turns cloud use off.
+- **Strangers stay "unknown"** (only faces the wearer names are learned), and "forget" removes every trace.
+- **Cloud on request** ([Decision 13](docs/design.md#decisions)). The live stream, face fingerprints and the memory database never leave the laptop. Only command audio and text, one picture per explicit "ask" (not blurred), and the records that match a memory question go to the cloud, and one setting turns cloud use off.
 - **A wrong label is worse than no label.** Below the threshold, say "not sure".
 - **"Last seen" is never "it is there now".**
 

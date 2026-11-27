@@ -14,7 +14,7 @@
 **The setting**
 - The laptop runs the brain; the projector shows the audience page; the headset phone uses the laptop's private Wi-Fi hotspot.
 - On the table: **four identical bottles**, keys, a bag, a medicine box.
-- A teammate wears the headset. A TA volunteers (we ask for consent before the session and they sign the form), or a teammate plays the part.
+- A teammate wears the headset. A TA volunteers, or a teammate plays the part.
 
 **The script (about 8.5 minutes)**
 
@@ -23,13 +23,13 @@
 | 1 | 0:00 | Hook | "Four identical bottles. Which one is yours?" | The problem | — |
 | 2 | 0:30 | Watch it learn | Animation: the lookalikes' fingerprints move apart as training goes on; the ladder chart with error ranges | The training ladder | `train-evaluate`, `train-learning-animation` |
 | 3 | 1:30 | Which one is mine | The TA marks their bottle and shuffles; the wearer looks → only the TA's bottle gets a label. The presenter switches to the **untrained** model → wrong or no label. Switch back | Trained vs untrained | `mine-name-only-if-sure`, `mine-model-switch` |
-| 4 | 2:45 | Meet the TA | Wearer: "this is Dr. X" → the glasses ask for consent → the TA says "yes" → the name follows the face | Learning a person, with consent | `faces-consent-first`, `faces-name-if-sure`, `teach-start` |
+| 4 | 2:45 | Meet the TA | Wearer: "this is Dr. X" → the glasses learn the face → the name follows the face | Learning a person | `faces-learn-on-naming`, `faces-name-if-sure`, `teach-start` |
 | 5 | 3:30 | Person reminder | "Remind me to ask Dr. X about the deadline" → the TA steps out and back in → the reminder pops up and is read aloud | Person reminder | `remind-on-person`, `remind-fire` |
 | 6 | 4:15 | Reminder on a lookalike | A reminder on the TA's bottle ("refill me") → only that bottle triggers it | The right lookalike | `remind-right-lookalike` |
 | 7 | 5:00 | Teach a new item | "This is my charger" → learned in seconds → labelled | Learning from a few pictures | `teach-start`, `teach-no-retraining` |
 | 8 | 5:30 | Did I do it today? | Earlier the wearer held the medicine up close; now asks → "seen held up close at …" + snapshot | The up-close rule | `did-i-log-up-close`, `did-i-answer` |
-| 9 | 6:00 | Where and who | "Where are my keys?" → last seen + snapshot; "Who did I see today?" → Dr. X and the time | Memory | `where-last-seen`, `faces-who-today` |
-| 10 | 6:45 | Ask anything | The wearer holds an unfamiliar object or a menu in another language: "Zen, what is this?" → an answer card labelled "cloud model (pretrained)". The audience page shows the exact picture that was sent, with the TA's face blurred | Cloud only when asked, privacy | `ask-question`, `ask-blur-faces` |
+| 9 | 6:00 | Where and who | "Where are my keys?" → last seen + snapshot; "Who did I see today?" → Dr. X and the time (the cloud language model writes the answer from the matching sightings) | Memory | `where-last-seen`, `faces-who-today`, `ask-memory-context` |
+| 10 | 6:45 | Ask anything | The wearer holds an unfamiliar object or a menu in another language: "Zen, what is this?" → an answer card labelled "cloud model (pretrained)". The audience page shows the exact picture that was sent | Cloud only when asked | `ask-question`, `ask-one-picture` |
 | 11 | 7:15 | Forget | "Forget Dr. X" → confirm → the name disappears; the deleted counts are shown | Privacy | `forget-by-name`, `forget-delete-all` |
 | 12 | 7:45 | Honesty slide | Table of trained by us / pretrained / cloud; failure cases; privacy measures | Honesty | `screen-audience-mirror` |
 | 13 | 8:15 | Close | "Ask it anything, and it knows **your** things" + results summary | — | — |
@@ -42,7 +42,7 @@ The demo is **ready** when all 15 checks pass in two rehearsals in a row.
 |---|---|---|
 | Which one is mine | The right bottle gets the label in at least 8 of 10 shuffles, with the trained model | `mine-name-only-if-sure` |
 | Model switch | The switch takes effect within 1 second, and the audience page shows which model is active | `mine-model-switch` |
-| Enrol a person with consent | Learned in 10 seconds or less; without a "yes", nothing is stored | `faces-consent-first`, `teach-no-retraining` |
+| Enrol a person | Learned in 10 seconds or less after "this is Dr. X" | `faces-learn-on-naming`, `teach-no-retraining` |
 | Person reminder | Fires within 1.5 seconds of the person coming back, and is read aloud | `remind-fire`, `speed-reminder` |
 | Lookalike item reminder | Fires only on the right bottle, 5 times out of 5 | `remind-right-lookalike` |
 | Teach a new item | Recognised from the next frames after "Learned" | `teach-no-retraining` |
@@ -52,7 +52,7 @@ The demo is **ready** when all 15 checks pass in two rehearsals in a row.
 | Voice works without the cloud | Every demo phrase works by voice; with the cloud off, they still work through the simple rules | `voice-fallback-parser` |
 | Runs twice | The whole script runs twice without restarting the brain | `reliable-demo-twice` |
 | Stranger stays unknown | A stranger walks through the view: no name, nothing stored | `faces-strangers-unknown` |
-| Ask with a person in view | Answer in under 5 seconds; every face in the sent picture is blurred; the sending sign shows; nothing stored | `ask-question`, `ask-blur-faces`, `speed-ask` |
+| Ask with a person in view | Answer in under 5 seconds; one shrunk picture is sent; the sending sign shows; nothing stored | `ask-question`, `ask-one-picture`, `speed-ask` |
 | Cards stay on the right thing | Turning the head fast hides every card; they come back on the right things with the next answer; the wearer sees one picture, not two | `screen-cards-steady`, `screen-stereo-view` |
 | No internet | With the internet cut: "ask" says "I can't reach the cloud right now", and every other demo command still works | `ask-cloud-switch`, `voice-fallback-parser` |
 
@@ -71,10 +71,9 @@ The demo is **ready** when all 15 checks pass in two rehearsals in a row.
 
 - [ ] Rehearse in the presentation room (lighting, Wi-Fi, projector)
 - [ ] Models downloaded; offline test passed (internet cut, cloud features fall back)
-- [ ] Cloud API key set on the demo laptop; provider spending limit checked; internet on the hotspot tested in the room
+- [ ] Cloud API key set on the demo laptop; free limits checked; internet on the hotspot tested in the room
 - [ ] Phone cool and charged before each run (charge between runs, not while streaming), power bank ready for breaks, Do Not Disturb on
 - [ ] Eye spacing set for the wearer in the box (the two crosses merge)
-- [ ] Consent form signed by the TA volunteer (or use a teammate)
 - [ ] Memory reset to the demo state (taught items, a keys sighting, a medicine event)
 - [ ] Backup video on the laptop and on a USB stick
 - [ ] Slides ready: ladder results, honesty slide, privacy slide
@@ -101,12 +100,12 @@ The demo is **ready** when all 15 checks pass in two rehearsals in a row.
 | 2 | Background (1.5 pages) | Instance retrieval and metric learning (contrastive, triplet, batch-hard, multi-similarity, ArcFace, SupCon); DINOv2; LoRA; fair evaluation (Musgrave et al. 2020); memory-aid glasses; phone-in-a-viewer headsets (Google Cardboard; the open-source CardboardXR project our headset view learned from; Orion Vision OS, whose fine-tuned head-camera hand model beat a general one, the same story as our ladder) | Team lead |
 | 3 | Data (3 pages) | SOP; Zen Lookalikes (rules, sessions, groups); headset clips; voice set; the cleaning pipeline with counts; splits and leak prevention; problems met; the datasheet | Data worker |
 | 4 | The training ladder (5 pages) | The problem as metric learning; the model; rungs 0–8, one section each (what, why, settings, search space, cross-checks); the threshold; compute used. Code snippets: loss, sampler, mining, LoRA | Team lead |
-| 5 | The system (3 pages) | The big picture, recognition, memory and forget, reminders, teaching, faces with consent, voice with backup rules, ask with face blur, the screens; trained by us vs pretrained vs cloud | Team lead and screens worker |
+| 5 | The system (3 pages) | The big picture, recognition, memory and forget, reminders, teaching, faces, voice with backup rules, ask and memory answers through the cloud, the screens; trained by us vs pretrained vs cloud | Team lead and screens worker |
 | 6 | Evaluation and results (5 pages) | Opens with the headline comparison (untrained vs final on the headset clips); the targets and whether each was met; the protocol; ladder tables on the three test sets with intervals, paired differences, trained weights and time per picture; results by condition (group, session, small or cut-off items); the threshold table; losses and styles; the domain gap; the few-shot curve; live trials; voice word error rate and right-command rate (cloud vs simple rules); ask answers; speed | Data worker |
 | 7 | Discussion (2 pages) | Answers to the research questions; mistakes; limitations (small own data, one team, pretrained and cloud parts); ethics and privacy, including what goes to the cloud | Everyone |
 | 8 | Conclusion (0.5 page) | Summary; future work | Screens worker |
 
-**Appendices:** requirements summary; configs and settings per rung; extra results; the consent form; the Zen Lookalikes datasheet; the models table ([training and data §11](training-and-data.md#11-models-we-use-and-who-trained-them)); a statement of AI-assistant use and who did what.
+**Appendices:** requirements summary; configs and settings per rung; extra results; the consent form for recordings; the Zen Lookalikes datasheet; the models table ([training and data §11](training-and-data.md#11-models-we-use-and-who-trained-them)); a statement of AI-assistant use and who did what.
 
 ### 5.2 Figures and tables checklist
 
