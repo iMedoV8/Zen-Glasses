@@ -1,0 +1,47 @@
+# ---------------------------------------------------------------
+# Project settings. Edit this file when you add objects or sessions.
+# ---------------------------------------------------------------
+
+data_dir: data          # raw videos go in data/raw/<session>/<object_id>/
+run_name: main          # trained models are saved in runs/<run_name>/
+
+# A "session" is one recording round (a room + lighting setup).
+# Never put the same session in two lists: the test session must stay unseen.
+splits:
+  train: [s1, s2]
+  val: [s3]
+  test: [s4]
+
+frames_per_second: 5    # how many frames to keep per second of video
+image_size: 224
+backbone:
+  name: vit_small_patch14_dinov2.lvd142m
+  pretrained: true
+
+# Every physical object the system should know.
+#   id:     folder name used in data/raw/<session>/<id>/
+#   name:   what the app shows
+#   group:  objects that look alike share a group (this is where training matters)
+#   prompt: what the detector should look for (plain English)
+objects:
+  - {id: bottle_ahmed, name: "Ahmed's bottle", group: bottles, prompt: water bottle}
+  - {id: bottle_sara,  name: "Sara's bottle",  group: bottles, prompt: water bottle}
+  - {id: bottle_omar,  name: "Omar's bottle",  group: bottles, prompt: water bottle}
+  - {id: bottle_lina,  name: "Lina's bottle",  group: bottles, prompt: water bottle}
+  - {id: charger_1,    name: "Charger 1",      group: chargers, prompt: phone charger}
+  - {id: charger_2,    name: "Charger 2",      group: chargers, prompt: phone charger}
+  - {id: charger_3,    name: "Charger 3",      group: chargers, prompt: phone charger}
+  - {id: calculator,   name: "Calculator",     group: calculator, prompt: calculator}
+  - {id: keys,         name: "Keys",           group: keys, prompt: keys}
+
+training:
+  epochs: 20
+  batches_per_epoch: 40
+  objects_per_batch: 8      # P in "P x K" sampling
+  images_per_object: 8      # K in "P x K" sampling
+  learning_rate: 0.0003
+  backbone_learning_rate: 0.00001
+  unfreeze_blocks: 2        # how many of the last transformer blocks to fine-tune
+  embed_dim: 128
+  margin: 0.2
+  seed: 42

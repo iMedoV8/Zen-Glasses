@@ -39,7 +39,7 @@ The rules that gate every change are in [RULES.md](RULES.md).
 | Brain | FastAPI, WebSockets, SQLite | Decided |
 | Pages | Plain HTML, CSS and JavaScript served by the FastAPI brain: `/headset` (an iPhone Home Screen web app), `/audience`, `/memory`, `/pair`; HTTPS with a mkcert certificate; Streamlit lab app for training only | Decided (Decision 16, Decision 17) |
 | Quality | ruff, pytest, gitleaks, GitHub Actions (`checks.yml`, `release.yml`) | In use |
-| Package layout | `src/zen_glasses/`, `configs/`, `tests/`, `web/` ([system §2](docs/system.md#2-code-folders)) | Proposed; settled by the first task |
+| Package layout | `src/zen_glasses/`, `configs/`, `tests/`, `web/` ([system §2](docs/system.md#2-code-folders)) | Decided |
 | Where training runs | Kaggle or Colab notebooks; the trained model runs on the demo laptop (M5 MacBook Air) | Decided (Decision 11) |
 | Hand tracking, Ollama, LFW check | Not used | Cut (Decisions 9 and 14) |
 
@@ -112,10 +112,11 @@ Claude Code is the main coding assistant. Codex may help through the `codex-dele
 
 - `make setup`: install the environment with `uv sync`
 - `make check`: lint, formatting and tests (what the pipeline runs)
+- `make smoke`: run the fake-data pipeline on CPU
 - `make security`: secret scan of the repository history (`gitleaks`)
 - `make format`: apply formatting
 
-Not built yet: `make smoke` (the fake-data pipeline test, added by the first task), `make brain`, `make bench` and the web checks. Each is added by the task that first needs it, and joins `make check` and `checks.yml` there.
+Not built yet: `make brain`, `make bench` and the web checks. Each is added by the task that first needs it, and joins `make check` and `checks.yml` there.
 
 ## When you finish
 
