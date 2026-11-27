@@ -7,7 +7,7 @@ __pycache__/
 *.egg-info/
 
 # Data, recordings, weights and run outputs never go in git (RULES.md §3).
-data/
+/data/
 data_fake/
 datasets/
 runs/

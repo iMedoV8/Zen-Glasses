@@ -118,6 +118,32 @@ Laptop browser (/memory page) ◀── items, people, timeline, reminders, forg
 
 Still open: **which cloud company** (quick test "Cloud provider": Gemini or Groq) and **which backbone** (quick test "Backbone": DINOv2-small or DINOv3-small). Training runs in Kaggle or Colab notebooks ([Decision 11](design.md#decisions)).
 
+## Run the pipeline
+
+From the repository root, run `make setup` once. Then run `make smoke` to generate fake recordings, take centre crops, train a tiny model on CPU, and score it on validation. Smoke needs no downloaded model weights. Its scores only show that the pipeline runs.
+
+To generate just the recordings and walk-through video, run `uv run python scripts/make_fake_data.py`. Use `--out DIR` to put the recordings in another folder. The video goes next to that folder.
+
+After smoke, make the animation and open the lab app.
+
+```sh
+uv run python -m zen_glasses.train.animation --config configs/fake.yaml
+uv run streamlit run app/app.py
+```
+
+Open [the lab app on the fake run](http://localhost:8501/?config=configs/fake.yaml). The animation and scores are saved in `runs/fake/`.
+
+For real recordings, put one item per folder under `data/raw/<session>/<object_id>/`, using the sessions and item IDs in `configs/prototype.yaml`. Run the crop, train and evaluate steps in order.
+
+```sh
+uv run python -m zen_glasses.data.crop --config configs/prototype.yaml
+uv run python -m zen_glasses.train --config configs/prototype.yaml
+uv run python -m zen_glasses.evaluate --config configs/prototype.yaml
+uv run python -m zen_glasses.perception.video_memory VIDEO OBJECT_ID --config configs/prototype.yaml
+```
+
+The crop command uses YOLO-World by default. Add `--no-detect` to take centre crops or `--min-conf F` to change the detection threshold from `0.05`. The video search command also uses the detector. Replace `VIDEO` and `OBJECT_ID` with a video path and an item ID. Evaluation uses validation by default. Pass `--split test` once, for the final score.
+
 ## 8. Rules everyone follows
 
 - **Privacy:** only people you named are recognised; strangers stay "unknown"; "forget" deletes everything; the cloud gets command audio and text, one picture per ask and matching memory records, only when you speak or ask; the live stream never leaves the laptop; the API key (the password for the cloud service) lives in a `.env` file, never in git; no face, voice, recording or dataset is ever put in git.

@@ -1,0 +1,63 @@
+data_dir: data_fake
+run_name: fake
+splits:
+  train:
+  - s1
+  - s2
+  val:
+  - s3
+  test:
+  - s4
+frames_per_second: 5
+image_size: 64
+backbone:
+  name: vit_tiny_patch16_224
+  pretrained: false
+objects:
+- id: bottle_ahmed
+  name: Ahmed's bottle
+  group: bottles
+  prompt: water bottle
+- id: bottle_sara
+  name: Sara's bottle
+  group: bottles
+  prompt: water bottle
+- id: bottle_omar
+  name: Omar's bottle
+  group: bottles
+  prompt: water bottle
+- id: bottle_lina
+  name: Lina's bottle
+  group: bottles
+  prompt: water bottle
+- id: charger_1
+  name: Charger 1
+  group: chargers
+  prompt: phone charger
+- id: charger_2
+  name: Charger 2
+  group: chargers
+  prompt: phone charger
+- id: charger_3
+  name: Charger 3
+  group: chargers
+  prompt: phone charger
+- id: calculator
+  name: Calculator
+  group: calculator
+  prompt: calculator
+- id: keys
+  name: Keys
+  group: keys
+  prompt: keys
+training:
+  epochs: 2
+  batches_per_epoch: 2
+  objects_per_batch: 4
+  images_per_object: 2
+  learning_rate: 0.0003
+  backbone_learning_rate: 1.0e-05
+  unfreeze_blocks: 2
+  embed_dim: 128
+  margin: 0.2
+  seed: 42

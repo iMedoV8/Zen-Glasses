@@ -24,8 +24,10 @@ MAX_TRACKED_BYTES = 5 * 1024 * 1024
 MUST_BE_IGNORED = [
     "data/raw/s1/bottle/clip1.mov",
     "data_fake/crops/s1/item.jpg",
+    "data_fake/walkthrough.mp4",
     "datasets/stanford_online_products/image.jpg",
     "weights/clip/ViT-B-32.pt",
+    "weights/yolov8s-worldv2.pt",
     "runs/main/best.pt",
     "snapshots/2026-11-23/keys.jpg",
     "memory.db",
