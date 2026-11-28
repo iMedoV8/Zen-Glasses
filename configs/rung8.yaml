@@ -1,0 +1,48 @@
+# Rung 8: stage 2 on our own lookalike items (task 110). Starts from rung 7's best checkpoint
+# and fine-tunes on Zen Lookalikes s1-s2 with learning rates ten times lower than rung 7's
+# ("lower" has no number in the docs). Settings are compared with leave-one-session-out over
+# s1, s2 and s3 (`--mode loso`); session s4 is the test session and is never read. SOP
+# validation is scored before and after (extra_val) to show any forgetting. No item list:
+# every item folder in the crops is one of our items.
+data_dir: datasets/zen_lookalikes
+run_name: rung8
+rung: 8
+method: fine_tune
+init_from: runs/rung7
+splits:
+  train: [s1, s2]
+  val: [s3]
+  test: [s4]
+eval_protocol: gallery
+image_size: 224
+backbone: {name: dinov2_small, pretrained: true}
+model: {unfreeze_blocks: 2, embed_dim: 128}
+training:
+  loss: triplet
+  margin: 0.2
+  miner: batch_hard
+  augment: head_camera
+  batch: {p: 8, k: 4}
+  batches_per_epoch: null
+  epochs: 10
+  patience: 3
+  lr: {head: 1.0e-4, backbone: 1.0e-6}
+  weight_decay: 0.05
+  schedule: {kind: cosine, warmup_epochs: 1}
+  mixed_precision: bf16
+  seed: 0
+extra_val:
+  name: sop_val
+  data_dir: datasets/sop
+  splits: {val: splits/sop_v1/val.txt}
+  eval_protocol: leave_one_out
+  label_rule: sop_product
+search:
+  trials: 20
+  epochs: 3
+  seed: 0
+  split: val
+  loso_sessions: [s1, s2, s3]
+  space:
+    lr.backbone: {type: log_float, low: 1.0e-7, high: 1.0e-5}
+    lr.head: {type: log_float, low: 1.0e-5, high: 1.0e-3}

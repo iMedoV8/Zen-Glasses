@@ -10,7 +10,7 @@ from statistics import mean, stdev
 import optuna
 import yaml
 
-from zen_glasses.common import ROOT, ConfigError, check_config, list_split, load_config
+from zen_glasses.common import ROOT, ConfigError, check_config, list_crops, list_split, load_config
 from zen_glasses.data.folds import product_folds, product_subset
 from zen_glasses.train.runner import train
 
@@ -190,6 +190,28 @@ def _cross_check(cfg, out, mode):
     )
 
 
+def _leave_one_session_out(cfg, out):
+    """Rung 8: train on all but one of our sessions, validate on the one left out, for each."""
+    sessions = cfg.get("search", {}).get("loso_sessions")
+    if not sessions:
+        raise ConfigError(
+            "search.loso_sessions: list the sessions to hold out in turn (for example s1, s2, s3)"
+        )
+    test = cfg["splits"].get("test")
+    if isinstance(test, list) and set(sessions) & set(test):
+        raise ConfigError("train-tune-on-validation: search.loso_sessions may not include a test session")
+    folds = []
+    for held_out in sessions:
+        crops = {
+            "train": list_crops(cfg, [s for s in sessions if s != held_out]),
+            "val": list_crops(cfg, [held_out]),
+        }
+        run_dir, score = _train_and_score(cfg, out / f"held_out_{held_out}", crops)
+        folds.append({"held_out": held_out, "recall_at_1": score, "run_dir": str(run_dir)})
+    scores = [fold["recall_at_1"] for fold in folds]
+    _write_json(out / "loso.json", {"folds": folds, "mean": mean(scores), "std": stdev(scores)})
+
+
 def run_mode(cfg: dict, mode: str) -> Path:
     """Run one validation-only experiment from a loaded config."""
     check_config(_config_settings(cfg))
@@ -204,15 +226,17 @@ def run_mode(cfg: dict, mode: str) -> Path:
         _search(cfg, out)
     elif mode in ("folds", "seeds"):
         _cross_check(cfg, out, mode)
+    elif mode == "loso":
+        _leave_one_session_out(cfg, out)
     else:
-        raise ConfigError("Mode must be search, folds or seeds")
+        raise ConfigError("Mode must be search, folds, seeds or loso")
     return out
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True)
-    parser.add_argument("--mode", required=True, choices=("search", "folds", "seeds"))
+    parser.add_argument("--mode", required=True, choices=("search", "folds", "seeds", "loso"))
     args = parser.parse_args()
     try:
         out = run_mode(load_config(args.config), args.mode)

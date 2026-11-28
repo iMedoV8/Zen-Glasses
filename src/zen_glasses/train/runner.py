@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import random
 import time
@@ -27,6 +28,7 @@ import numpy as np
 import torch
 
 from zen_glasses.common import (
+    ROOT,
     ConfigError,
     Crop,
     embed_images,
@@ -61,6 +63,52 @@ def should_stop(history: list[float], patience: int | None) -> bool:
         and len(history) > patience
         and max(history[-patience:]) <= max(history[:-patience])
     )
+
+
+def _model_from_checkpoint(cfg, device):
+    """Rung 8: start from an earlier run's best.pt. Its model must match this config."""
+    path = Path(cfg["init_from"])
+    path = path if path.is_absolute() else ROOT / path
+    if path.is_dir():
+        path = path / "best.pt"
+    if path.name != "best.pt" or not path.is_file():
+        raise ConfigError(f"init_from: expected a run folder or its best.pt, found nothing at {path}")
+    model, ckpt = load_trained(path.parent, device)
+    wanted = {
+        "backbone_name": cfg["backbone"]["name"],
+        "embed_dim": cfg["model"]["embed_dim"],
+        "unfreeze_blocks": cfg["model"]["unfreeze_blocks"],
+        "lora": cfg["model"].get("lora"),
+        "image_size": cfg["image_size"],
+    }
+    for key, value in wanted.items():
+        if ckpt.get(key) != value:
+            raise ConfigError(
+                f"init_from: the checkpoint's {key} is {ckpt.get(key)!r}, the config says {value!r}"
+            )
+    record = {"init_from": str(path), "init_from_sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+    return model.to(device), record
+
+
+def _save_fine_tune_scores(run_dir, cfg, log_rows, best_epoch, best_score):
+    """scores.json: the best epoch and, with an extra validation set, its score before and after.
+
+    For rung 8 the extra set is SOP validation, so before/after shows any forgetting.
+    """
+    best_row = next((row for row in log_rows if row["epoch"] == best_epoch), log_rows[0])
+    scores = {
+        "best_epoch": best_epoch,
+        "selection_score": best_score,
+        "recall_at_1": best_row["val_recall_at_1"],
+        "recall_at_5": best_row["val_recall_at_5"],
+    }
+    if "extra_val_recall_at_1" in log_rows[0]:
+        scores.update(
+            extra_val_name=cfg["extra_val"]["name"],
+            extra_val_before=log_rows[0]["extra_val_recall_at_1"],
+            extra_val_after=best_row["extra_val_recall_at_1"],
+        )
+    (Path(run_dir) / "scores.json").write_text(json.dumps(scores, indent=2) + "\n")
 
 
 def _update_metadata(run_dir, **fields):
@@ -149,7 +197,11 @@ def train(
         f"| objects: {len(object_ids)}"
     )
 
-    model = EmbeddingModel(image_size=size, **model_cfg, **backbone).to(device)
+    if cfg.get("init_from"):
+        model, init_record = _model_from_checkpoint(cfg, device)
+        _update_metadata(run_dir, **init_record)
+    else:
+        model = EmbeddingModel(image_size=size, **model_cfg, **backbone).to(device)
     # Create ArcFace's class centres on the model's device before making the optimiser.
     with torch.device(device):
         loss_bundle = make_loss(cfg, len(object_ids), model_cfg["embed_dim"])
@@ -294,6 +346,7 @@ def train(
         w.writeheader()
         w.writerows(log_rows)
     _save_curves(run_dir, log_rows)
+    _save_fine_tune_scores(run_dir, cfg, log_rows, best_epoch, best_r1)
     np.savez_compressed(run_dir / "snapshots.npz", **snapshots)
 
     if validation_protocol(cfg) != "gallery":

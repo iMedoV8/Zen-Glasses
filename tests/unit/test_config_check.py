@@ -476,3 +476,42 @@ def test_check_config_needs_extra_validation_for_mean_selection(config):
     config["selection"] = "mean"
     with pytest.raises(ConfigError, match=r"selection"):
         check_config(config)
+
+
+def test_check_config_accepts_session_data_without_an_item_list(config):
+    del config["objects"]
+    check_config(config)
+
+
+def test_check_config_accepts_init_from(config):
+    config["init_from"] = "runs/rung7"
+    check_config(config)
+
+
+@pytest.mark.parametrize("value", ["", 3, None])
+def test_check_config_refuses_bad_init_from(config, value):
+    config["init_from"] = value
+    with pytest.raises(ConfigError, match=r"init_from"):
+        check_config(config)
+
+
+def _with_search(config, **search):
+    config["search"] = {
+        "trials": 2,
+        "epochs": 1,
+        "seed": 0,
+        "split": "val",
+        "space": {"training.weight_decay": {"type": "float", "low": 0.01, "high": 0.1}},
+        **search,
+    }
+    return config
+
+
+def test_check_config_accepts_loso_sessions(config):
+    check_config(_with_search(config, loso_sessions=["s1", "s2", "s3"]))
+
+
+@pytest.mark.parametrize("sessions", [["s1"], ["s1", "s4"], "s1", ["s1", ""]])
+def test_check_config_refuses_bad_loso_sessions(config, sessions):
+    with pytest.raises(ConfigError, match=r"search\.loso_sessions"):
+        check_config(_with_search(config, loso_sessions=sessions))
