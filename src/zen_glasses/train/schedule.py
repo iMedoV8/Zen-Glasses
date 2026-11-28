@@ -28,6 +28,6 @@ def make_scheduler(optimizer, schedule_cfg, batches_per_epoch, epochs) -> Lambda
 
 def autocast_context(device: torch.device, mode: str):
     """Return the precision context and whether requested bf16 was skipped."""
-    if mode == "bf16" and device.type == "cuda":
+    if mode == "bf16" and device.type == "cuda" and torch.cuda.is_bf16_supported(including_emulation=False):
         return torch.autocast("cuda", dtype=torch.bfloat16), False
     return nullcontext(), mode == "bf16"

@@ -227,7 +227,7 @@ Signed forms are kept on paper or as a photo **outside the repository**.
 | Splits, configs, results | Git | — (no personal data) |
 | Model weights | `runs/`, `artifacts/` (not in git) | Checksums recorded |
 
-Training runs in Kaggle or Colab notebooks ([Decision 11](design.md#decisions)). Only SOP and Zen Lookalikes are uploaded there, never faces, voices or headset clips. Each notebook clones the repository at one commit, runs one config, and saves `metadata.json` (config, seeds, commit, versions, device, split hashes) with its outputs; the run folder is downloaded back into `runs/`. Either service may be used, whichever has GPU time left; the device is recorded.
+Training runs in Kaggle or Colab notebooks, or on the team lead's Legion laptop for the rungs that fit ([Decision 11](design.md#decisions); [how](README.md#training-in-a-notebook-kaggle-or-colab)). Only SOP and Zen Lookalikes are uploaded there, never faces, voices or headset clips. Each notebook clones the repository at one commit, runs one config, and saves `metadata.json` (config, seeds, commit, versions, device, split hashes) with its outputs; the run folder is downloaded back into `runs/`. Either service may be used, whichever has GPU time left; the device is recorded.
 
 **Releasing Zen Lookalikes** (on Hugging Face or Kaggle, with its datasheet) needs three things first: the team lead approves; every item owner agrees; a person checks every crop for people, faces, reflections of people, addresses or personal screens. Nothing else is released.
 
