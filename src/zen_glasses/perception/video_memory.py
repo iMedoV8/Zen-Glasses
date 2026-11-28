@@ -24,7 +24,8 @@ class Memory:
     def __init__(self, cfg: dict, device=None):
         self.cfg = cfg
         self.device = device or pick_device()
-        self.model, ckpt = load_trained(cfg["run_dir"], self.device, **cfg["backbone"])
+        self.model, ckpt = load_trained(cfg["run_dir"], self.device)
+        self.image_size = ckpt["image_size"]
         self.object_ids = ckpt["object_ids"]
         self.threshold = ckpt.get("threshold", 0.5)
         g = np.load(Path(cfg["run_dir"]) / "gallery_ours.npz")
@@ -35,7 +36,7 @@ class Memory:
         """For each crop (PIL image): best object, its score, and whether we're confident."""
         if not crops:
             return []
-        emb = embed_images(self.model, crops, self.cfg["image_size"], self.device)
+        emb = embed_images(self.model, crops, self.image_size, self.device)
         scores = object_scores(emb, self.gallery, self.gallery_labels, self.object_ids)
         out = []
         for row in scores:

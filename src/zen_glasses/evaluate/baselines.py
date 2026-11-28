@@ -25,7 +25,8 @@ from zen_glasses.common import (
     set_seed,
 )
 from zen_glasses.evaluate.metrics import recall_at_k
-from zen_glasses.models.embedding import load_backbone, load_trained
+from zen_glasses.models.backbones import build_backbone
+from zen_glasses.models.embedding import load_trained
 
 
 def summarize(method, scores, true_idx, lookalike_mask, threshold=None):
@@ -63,7 +64,7 @@ def main():
     if not queries:
         raise SystemExit(f"No {args.split} crops found. Check splits.{args.split} in {args.config}.")
 
-    model, ckpt = load_trained(cfg["run_dir"], device, **backbone)
+    model, ckpt = load_trained(cfg["run_dir"], device)
     object_ids = ckpt["object_ids"]
     queries = [c for c in queries if c.object_id in object_ids]
     true_idx = np.array([object_ids.index(c.object_id) for c in queries])
@@ -75,7 +76,7 @@ def main():
     # Baseline A: no training.
     if not backbone["pretrained"]:
         set_seed(cfg["training"]["seed"])
-    frozen = load_backbone(image_size=size, **backbone).to(device).eval()
+    frozen = build_backbone(image_size=size, **backbone).to(device).eval()
     g_frozen = embed_images(frozen, [c.path for c in memory], size, device)
     q_frozen = embed_images(frozen, [c.path for c in queries], size, device)
     scores_a = object_scores(q_frozen, g_frozen, mem_labels, object_ids)
@@ -87,8 +88,8 @@ def main():
     scores_b[:, clf.classes_] = clf.predict_proba(q_frozen)
 
     # Ours.
-    g_ours = embed_images(model, [c.path for c in memory], size, device)
-    q_ours = embed_images(model, [c.path for c in queries], size, device)
+    g_ours = embed_images(model, [c.path for c in memory], ckpt["image_size"], device)
+    q_ours = embed_images(model, [c.path for c in queries], ckpt["image_size"], device)
     scores_c = object_scores(q_ours, g_ours, mem_labels, object_ids)
 
     rows = [

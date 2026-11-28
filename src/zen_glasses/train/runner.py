@@ -4,6 +4,7 @@ Usage:
     uv run python -m zen_glasses.train
 
 Saves to runs/<run_name>/:
+    metadata.json      config, seed, software versions and crop fingerprints
     best.pt            trained weights (best validation score)
     log.csv            loss and validation accuracy per epoch
     snapshots.npz      embeddings of validation images after every epoch (for the animation)
@@ -15,22 +16,15 @@ from __future__ import annotations
 
 import argparse
 import csv
-import json
-import platform
 import random
-import shutil
-import subprocess
 import time
-from contextlib import suppress
-from datetime import UTC, datetime
-from importlib.metadata import version
 from pathlib import Path
 
 import numpy as np
 import torch
 
 from zen_glasses.common import (
-    ROOT,
+    ConfigError,
     embed_images,
     gallery_sessions,
     list_crops,
@@ -43,10 +37,16 @@ from zen_glasses.common import (
 )
 from zen_glasses.data.sampler import pk_batches
 from zen_glasses.evaluate.metrics import recall_at_k
-from zen_glasses.models.embedding import EmbeddingModel, load_backbone, load_trained
+from zen_glasses.models.backbones import build_backbone
+from zen_glasses.models.embedding import EmbeddingModel, load_trained
 from zen_glasses.models.losses import batch_hard_triplet_loss
+from zen_glasses.train.records import write_run_metadata
 
 MAX_SNAPSHOT_IMAGES = 400
+
+
+class _NoCropsError(ValueError):
+    """The training or validation split is empty."""
 
 
 def evaluate_split(embed_fn, train_crops, val_crops, object_ids, size, device):
@@ -57,63 +57,39 @@ def evaluate_split(embed_fn, train_crops, val_crops, object_ids, size, device):
     return recall_at_k(scores, true_idx, 1), scores, true_idx
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--config", default="configs/prototype.yaml")
-    args = ap.parse_args()
-
-    started_at = datetime.now(UTC)
-    cfg = load_config(args.config)
+def train(cfg: dict, run_dir: Path | None = None) -> Path:
+    """Train from a loaded config and return the run folder."""
     tcfg, size = cfg["training"], cfg["image_size"]
     backbone = cfg["backbone"]
+    model_cfg = cfg["model"]
     set_seed(tcfg["seed"])
     rng = random.Random(tcfg["seed"])  # noqa: S311 - Reproducible crop sampling.
     device = pick_device()
-    run_dir = Path(cfg["run_dir"])
+    run_dir = Path(cfg["run_dir"]) if run_dir is None else run_dir
     run_dir.mkdir(parents=True, exist_ok=True)
-    commit = "unknown"
-    if git := shutil.which("git"):
-        with suppress(OSError, subprocess.CalledProcessError):
-            commit = subprocess.run(  # noqa: S603 - Resolved Git executable and fixed arguments.
-                [git, "rev-parse", "HEAD"], cwd=ROOT, check=True, capture_output=True, text=True
-            ).stdout.strip()
-    metadata = {
-        "config": cfg,
-        "seed": tcfg["seed"],
-        "git_commit": commit,
-        "python_version": platform.python_version(),
-        "torch_version": str(torch.__version__),
-        "timm_version": version("timm"),
-        "numpy_version": np.__version__,
-        "device": str(device),
-        "started_at": started_at.isoformat(),
-    }
-    (run_dir / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
-
-    train_crops = list_crops(cfg, cfg["splits"]["train"])
-    val_crops = list_crops(cfg, cfg["splits"]["val"])
+    splits = {name: list_crops(cfg, cfg["splits"][name]) for name in ("train", "val", "test")}
+    write_run_metadata(
+        run_dir, cfg, device, {name: [c.path for c in crops] for name, crops in splits.items()}
+    )
+    train_crops, val_crops = splits["train"], splits["val"]
     if not train_crops or not val_crops:
-        raise SystemExit(
-            f"No crops found. Run zen_glasses.data.crop first and check the splits in {args.config}."
-        )
+        raise _NoCropsError("No crops found. Run zen_glasses.data.crop first and check the splits")
     object_ids = sorted({c.object_id for c in train_crops})
     print(
         f"Device: {device} | train crops: {len(train_crops)} | val crops: {len(val_crops)} "
         f"| objects: {len(object_ids)}"
     )
 
-    model = EmbeddingModel(
-        image_size=size, embed_dim=tcfg["embed_dim"], unfreeze_blocks=tcfg["unfreeze_blocks"], **backbone
-    ).to(device)
+    model = EmbeddingModel(image_size=size, **model_cfg, **backbone).to(device)
     optimizer = torch.optim.AdamW(
         [
-            {"params": model.head.parameters(), "lr": tcfg["learning_rate"]},
+            {"params": model.head.parameters(), "lr": tcfg["lr"]["head"]},
             {
                 "params": [p for p in model.backbone.parameters() if p.requires_grad],
-                "lr": tcfg["backbone_learning_rate"],
+                "lr": tcfg["lr"]["backbone"],
             },
         ],
-        weight_decay=1e-4,
+        weight_decay=tcfg["weight_decay"],
     )
     tf = train_transform(size)
 
@@ -136,7 +112,7 @@ def main():
         model.train()
         t0, losses = time.time(), []
         for batch in pk_batches(
-            train_crops, tcfg["objects_per_batch"], tcfg["images_per_object"], tcfg["batches_per_epoch"], rng
+            train_crops, tcfg["batch"]["p"], tcfg["batch"]["k"], tcfg["batches_per_epoch"], rng
         ):
             x = torch.stack([tf(load_image(c.path)) for c in batch]).to(device)
             y = torch.tensor([object_ids.index(c.object_id) for c in batch], device=device)
@@ -157,11 +133,14 @@ def main():
             torch.save(
                 {
                     "state_dict": model.state_dict(),
-                    "embed_dim": tcfg["embed_dim"],
-                    "unfreeze_blocks": tcfg["unfreeze_blocks"],
+                    "backbone_name": backbone["name"],
+                    "pretrained": backbone["pretrained"],
+                    "embed_dim": model_cfg["embed_dim"],
+                    "unfreeze_blocks": model_cfg["unfreeze_blocks"],
                     "image_size": size,
                     "object_ids": object_ids,
                     "epoch": epoch,
+                    "threshold": 0.5,
                 },
                 run_dir / "best.pt",
             )
@@ -177,7 +156,7 @@ def main():
     np.savez_compressed(run_dir / "snapshots.npz", **snapshots)
 
     # Reload the best model, pick a "not sure" threshold, and build the memory galleries.
-    best, ckpt = load_trained(str(run_dir), device, **backbone)
+    best, ckpt = load_trained(run_dir, device)
     _, scores, true_idx = evaluate_split(best, train_crops, val_crops, object_ids, size, device)
     correct = scores.argmax(1) == true_idx
     best_scores = scores.max(1)
@@ -193,10 +172,23 @@ def main():
     )
     if not backbone["pretrained"]:
         set_seed(tcfg["seed"])
-    frozen = load_backbone(image_size=size, **backbone).to(device).eval()
+    frozen = build_backbone(image_size=size, **backbone).to(device).eval()
     np.savez_compressed(
         run_dir / "gallery_frozen.npz", emb=embed_images(frozen, paths, size, device), labels=labels
     )
 
     print(f"\nBest epoch {best_epoch} (val Recall@1 {best_r1:.3f}). 'Not sure' threshold: {threshold:.3f}")
     print(f"Saved model and galleries to {run_dir}")
+    return run_dir
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--config", default="configs/prototype.yaml")
+    args = ap.parse_args()
+    try:
+        train(load_config(args.config))
+    except ConfigError as error:
+        raise SystemExit(str(error)) from None
+    except _NoCropsError as error:
+        raise SystemExit(f"{error} in {args.config}.") from None

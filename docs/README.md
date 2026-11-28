@@ -122,6 +122,8 @@ Still open: **which cloud company** (quick test "Cloud provider": Gemini or Groq
 
 From the repository root, run `make setup` once. Then run `make smoke` to generate fake recordings, take centre crops, train a tiny model on CPU, and score it on validation. Smoke needs no downloaded model weights. Its scores only show that the pipeline runs.
 
+The [task 101 data model](../specs/101-model-parts/data-model.md#config-configsyaml) shows how to write a training config. A wrong config stops the command at once, with a message naming the setting to fix.
+
 To generate just the recordings and walk-through video, run `uv run python scripts/make_fake_data.py`. Use `--out DIR` to put the recordings in another folder. The video goes next to that folder.
 
 After smoke, make the animation and open the lab app.
