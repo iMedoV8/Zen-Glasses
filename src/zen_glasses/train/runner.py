@@ -19,6 +19,7 @@ import argparse
 import csv
 import random
 import time
+from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 
@@ -27,6 +28,7 @@ import torch
 
 from zen_glasses.common import (
     ConfigError,
+    Crop,
     embed_images,
     list_split,
     load_config,
@@ -86,8 +88,14 @@ def _save_curves(run_dir, rows):
     figure.savefig(run_dir / "curves.png")
 
 
-def train(cfg: dict, run_dir: Path | None = None) -> Path:
-    """Train from a loaded config and return the run folder."""
+def train(
+    cfg: dict,
+    run_dir: Path | None = None,
+    *,
+    on_epoch: Callable[[int, float], bool] | None = None,
+    crops_override: dict[str, list[Crop]] | None = None,
+) -> Path:
+    """Train from a loaded config. A true callback result stops fine-tuning."""
     run_dir = Path(cfg["run_dir"]) if run_dir is None else run_dir
     method = cfg.get("method", "fine_tune")
     if method in ("frozen_knn", "linear_probe"):
@@ -104,12 +112,18 @@ def train(cfg: dict, run_dir: Path | None = None) -> Path:
     rng = random.Random(tcfg["seed"])  # noqa: S311 - Reproducible crop sampling.
     device = pick_device()
     run_dir.mkdir(parents=True, exist_ok=True)
-    splits = {name: list_split(cfg, name) for name in ("train", "val")}
+    splits = (
+        {name: list_split(cfg, name) for name in ("train", "val")}
+        if crops_override is None
+        else crops_override
+    )
     split_paths = {name: [c.path for c in crops] for name, crops in splits.items()}
-    if isinstance(cfg["splits"]["test"], list):
+    if crops_override is None and isinstance(cfg["splits"]["test"], list):
         split_paths["test"] = [c.path for c in list_split(cfg, "test")]
     recorded_cfg = {**cfg, "training": {**tcfg, "schedule": schedule_cfg, "mixed_precision": precision}}
-    write_run_metadata(run_dir, recorded_cfg, device, split_paths)
+    write_run_metadata(
+        run_dir, recorded_cfg, device, split_paths, fingerprint_crops=crops_override is not None
+    )
     train_crops, val_crops = splits["train"], splits["val"]
     if not train_crops or not val_crops:
         raise _NoCropsError("No crops found. Run zen_glasses.data.crop first and check the splits")
@@ -204,7 +218,8 @@ def train(cfg: dict, run_dir: Path | None = None) -> Path:
             f"epoch {epoch:2d} | loss {mean_loss:.4f} | {time.time() - t0:4.0f}s | "
             f"val Recall@1 {r1:.3f}{flag}"
         )
-        if should_stop(history, tcfg.get("patience")):
+        stop_requested = on_epoch is not None and on_epoch(epoch, r1)
+        if stop_requested or should_stop(history, tcfg.get("patience")):
             print(f"Early stopping after epoch {epoch}.")
             break
 

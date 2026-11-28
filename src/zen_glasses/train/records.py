@@ -36,11 +36,14 @@ def _git_commit() -> str:
     return "unknown"
 
 
-def write_run_metadata(run_dir: Path, cfg: dict, device, splits: dict[str, list[Path]]) -> dict:
+def write_run_metadata(
+    run_dir: Path, cfg: dict, device, splits: dict[str, list[Path]], *, fingerprint_crops: bool = False
+) -> dict:
     """Save the run metadata and return the record."""
     root = Path(cfg["data_dir"])
     split_records = {}
-    for name, source in cfg["splits"].items():
+    sources = splits if fingerprint_crops else cfg["splits"]
+    for name, source in sources.items():
         if isinstance(source, str):
             contents = (ROOT / source).read_bytes()
             count = sum(bool(line.strip()) for line in contents.splitlines())
