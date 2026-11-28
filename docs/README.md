@@ -122,6 +122,8 @@ Still open: **which cloud company** (quick test "Cloud provider": Gemini or Groq
 
 From the repository root, run `make setup` once. Then run `make smoke` to generate fake recordings, take centre crops, train a tiny model on CPU, and score it on validation. Smoke needs no downloaded model weights. Its scores only show that the pipeline runs.
 
+After smoke, try rung 0 with `ZEN_DEVICE=cpu uv run python -m zen_glasses.train --config configs/fake_rung0.yaml`. Use `configs/rung0.yaml` for training from scratch once the SOP pictures and split files are ready.
+
 After smoke, run rung 1 (frozen nearest neighbour) and rung 2 (linear probe) on the fake crops. Each writes validation scores to `scores.json` in its run folder. You can also export the frozen stand-in from the rung 1 run.
 
 ```sh

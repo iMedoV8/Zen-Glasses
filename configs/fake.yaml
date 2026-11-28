@@ -58,6 +58,7 @@ training:
   loss: triplet
   margin: 0.2
   miner: batch_hard
+  augment: standard
   batch: {p: 4, k: 2}
   batches_per_epoch: 2
   epochs: 2

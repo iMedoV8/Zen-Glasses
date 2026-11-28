@@ -6,10 +6,11 @@ Usage:
 Saves to runs/<run_name>/:
     metadata.json      config, seed, software versions and crop fingerprints
     best.pt            trained weights (best validation score)
-    log.csv            loss and validation accuracy per epoch
+    log.csv            loss and validation recall per epoch
+    curves.png         training loss and validation Recall@1
     snapshots.npz      embeddings of validation images after every epoch (for the animation)
-    gallery_ours.npz   remembered embeddings of all train+val crops, from the trained model
-    gallery_frozen.npz same, from the frozen backbone (baseline A, used by the app)
+    gallery_ours.npz   train and validation embeddings, for gallery runs only
+    gallery_frozen.npz same, from the frozen backbone (baseline A)
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ import argparse
 import csv
 import random
 import time
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -26,21 +28,18 @@ import torch
 from zen_glasses.common import (
     ConfigError,
     embed_images,
-    gallery_sessions,
-    list_crops,
+    list_split,
     load_config,
     load_image,
-    object_scores,
     pick_device,
     set_seed,
     train_transform,
 )
 from zen_glasses.data.sampler import pk_batches
-from zen_glasses.evaluate.metrics import recall_at_k
 from zen_glasses.models.backbones import build_backbone
 from zen_glasses.models.embedding import EmbeddingModel, load_trained
-from zen_glasses.models.losses import batch_hard_triplet_loss
-from zen_glasses.train.frozen import run_frozen_knn, run_linear_probe
+from zen_glasses.models.losses import batch_hard_triplet_loss, random_triplet_loss
+from zen_glasses.train.frozen import run_frozen_knn, run_linear_probe, score_validation, validation_protocol
 from zen_glasses.train.records import write_run_metadata
 
 MAX_SNAPSHOT_IMAGES = 400
@@ -50,12 +49,36 @@ class _NoCropsError(ValueError):
     """The training or validation split is empty."""
 
 
-def evaluate_split(embed_fn, train_crops, val_crops, object_ids, size, device):
-    g = embed_images(embed_fn, [c.path for c in train_crops], size, device)
-    q = embed_images(embed_fn, [c.path for c in val_crops], size, device)
-    scores = object_scores(q, g, [c.object_id for c in train_crops], object_ids)
-    true_idx = np.array([object_ids.index(c.object_id) for c in val_crops])
-    return recall_at_k(scores, true_idx, 1), scores, true_idx
+def should_stop(history: list[float], patience: int | None) -> bool:
+    """Stop once the last patience epochs have failed to improve the best score."""
+    return (
+        patience is not None
+        and len(history) > patience
+        and max(history[-patience:]) <= max(history[:-patience])
+    )
+
+
+def _log_row(epoch, loss, scores):
+    return {
+        "epoch": epoch,
+        "loss": loss,
+        "val_recall_at_1": round(scores["recall_at_1"], 4),
+        "val_recall_at_5": round(scores["recall_at_5"], 4),
+    }
+
+
+def _save_curves(run_dir, rows):
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+
+    figure = Figure(figsize=(8, 3), layout="constrained")
+    FigureCanvasAgg(figure)
+    loss, recall = figure.subplots(1, 2)
+    loss.plot([r["epoch"] for r in rows[1:]], [r["loss"] for r in rows[1:]], marker="o")
+    loss.set(xlabel="Epoch", ylabel="Training loss")
+    recall.plot([r["epoch"] for r in rows], [r["val_recall_at_1"] for r in rows], marker="o")
+    recall.set(xlabel="Epoch", ylabel="Validation Recall@1", ylim=(0, 1.02))
+    figure.savefig(run_dir / "curves.png")
 
 
 def train(cfg: dict, run_dir: Path | None = None) -> Path:
@@ -74,14 +97,16 @@ def train(cfg: dict, run_dir: Path | None = None) -> Path:
     rng = random.Random(tcfg["seed"])  # noqa: S311 - Reproducible crop sampling.
     device = pick_device()
     run_dir.mkdir(parents=True, exist_ok=True)
-    splits = {name: list_crops(cfg, cfg["splits"][name]) for name in ("train", "val", "test")}
-    write_run_metadata(
-        run_dir, cfg, device, {name: [c.path for c in crops] for name, crops in splits.items()}
-    )
+    splits = {name: list_split(cfg, name) for name in ("train", "val")}
+    split_paths = {name: [c.path for c in crops] for name, crops in splits.items()}
+    if isinstance(cfg["splits"]["test"], list):
+        split_paths["test"] = [c.path for c in list_split(cfg, "test")]
+    write_run_metadata(run_dir, cfg, device, split_paths)
     train_crops, val_crops = splits["train"], splits["val"]
     if not train_crops or not val_crops:
         raise _NoCropsError("No crops found. Run zen_glasses.data.crop first and check the splits")
     object_ids = sorted({c.object_id for c in train_crops})
+    object_index = {label: i for i, label in enumerate(object_ids)}
     print(
         f"Device: {device} | train crops: {len(train_crops)} | val crops: {len(val_crops)} "
         f"| objects: {len(object_ids)}"
@@ -98,42 +123,53 @@ def train(cfg: dict, run_dir: Path | None = None) -> Path:
         ],
         weight_decay=tcfg["weight_decay"],
     )
-    tf = train_transform(size)
+    tf = train_transform(size, tcfg.get("augment", "standard"))
+    miner = batch_hard_triplet_loss
+    if tcfg["miner"] == "random":
+        generator = torch.Generator().manual_seed(tcfg["seed"])
+        miner = partial(random_triplet_loss, generator=generator)
+
+    p, k = tcfg["batch"]["p"], tcfg["batch"]["k"]
+    batches = tcfg["batches_per_epoch"]
+    if batches is None:
+        batches = max(1, len(train_crops) // (p * k))
 
     # Fixed set of validation images to film the "watch it learn" animation.
     snap = rng.sample(val_crops, min(MAX_SNAPSHOT_IMAGES, len(val_crops)))
     snapshots = {"labels": np.array([c.object_id for c in snap])}
 
+    def embed_split(name):
+        return embed_images(model, split_paths[name], size, device)
+
     def snapshot(epoch):
-        model.eval()
         snapshots[f"epoch_{epoch:03d}"] = embed_images(model, [c.path for c in snap], size, device)
 
-    log_rows, best_r1, best_epoch = [], -1.0, 0
+    history, best_r1, best_epoch = [], -1.0, 0
     model.eval()
-    r1, _, _ = evaluate_split(model, train_crops, val_crops, object_ids, size, device)
+    scores = score_validation(embed_split, cfg, splits)
     snapshot(0)
-    log_rows.append({"epoch": 0, "loss": "", "val_recall_at_1": round(r1, 4)})
-    print(f"epoch  0 | before training      | val Recall@1 {r1:.3f}")
+    log_rows = [_log_row(0, "", scores)]
+    print(f"epoch  0 | before training      | val Recall@1 {scores['recall_at_1']:.3f}")
 
     for epoch in range(1, tcfg["epochs"] + 1):
         model.train()
         t0, losses = time.time(), []
-        for batch in pk_batches(
-            train_crops, tcfg["batch"]["p"], tcfg["batch"]["k"], tcfg["batches_per_epoch"], rng
-        ):
+        for batch in pk_batches(train_crops, p, k, batches, rng):
             x = torch.stack([tf(load_image(c.path)) for c in batch]).to(device)
-            y = torch.tensor([object_ids.index(c.object_id) for c in batch], device=device)
-            loss = batch_hard_triplet_loss(model(x), y, tcfg["margin"])
+            y = torch.tensor([object_index[c.object_id] for c in batch], device=device)
+            loss = miner(model(x), y, tcfg["margin"])
             optimizer.zero_grad()
             loss.backward()
             optimizer.step()
             losses.append(loss.item())
 
         model.eval()
-        r1, _, _ = evaluate_split(model, train_crops, val_crops, object_ids, size, device)
+        scores = score_validation(embed_split, cfg, splits)
+        r1 = scores["recall_at_1"]
+        history.append(r1)
         snapshot(epoch)
         mean_loss = float(np.mean(losses))
-        log_rows.append({"epoch": epoch, "loss": round(mean_loss, 4), "val_recall_at_1": round(r1, 4)})
+        log_rows.append(_log_row(epoch, round(mean_loss, 4), scores))
         flag = ""
         if r1 > best_r1:
             best_r1, best_epoch, flag = r1, epoch, "  <- best so far, saved"
@@ -147,7 +183,6 @@ def train(cfg: dict, run_dir: Path | None = None) -> Path:
                     "image_size": size,
                     "object_ids": object_ids,
                     "epoch": epoch,
-                    "threshold": 0.5,
                 },
                 run_dir / "best.pt",
             )
@@ -155,27 +190,33 @@ def train(cfg: dict, run_dir: Path | None = None) -> Path:
             f"epoch {epoch:2d} | loss {mean_loss:.4f} | {time.time() - t0:4.0f}s | "
             f"val Recall@1 {r1:.3f}{flag}"
         )
+        if should_stop(history, tcfg.get("patience")):
+            print(f"Early stopping after epoch {epoch}.")
+            break
 
     with open(run_dir / "log.csv", "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=["epoch", "loss", "val_recall_at_1"])
+        w = csv.DictWriter(f, fieldnames=list(log_rows[0]))
         w.writeheader()
         w.writerows(log_rows)
+    _save_curves(run_dir, log_rows)
     np.savez_compressed(run_dir / "snapshots.npz", **snapshots)
 
+    if validation_protocol(cfg) != "gallery":
+        print(f"\nBest epoch {best_epoch} (val Recall@1 {best_r1:.3f}).")
+        print("Skipping the 'not sure' threshold and memory galleries for leave-one-out validation.")
+        print(f"Saved model to {run_dir}")
+        return run_dir
+
     # Reload the best model, pick a "not sure" threshold, and build the memory galleries.
-    best, ckpt = load_trained(run_dir, device)
-    _, scores, true_idx = evaluate_split(best, train_crops, val_crops, object_ids, size, device)
-    correct = scores.argmax(1) == true_idx
-    best_scores = scores.max(1)
-    # Answer only when the score is at least as high as 95% of correct validation answers would be.
-    threshold = float(np.percentile(best_scores[correct], 5)) if correct.any() else 0.5
+    model, ckpt = load_trained(run_dir, device)
+    threshold = score_validation(embed_split, cfg, splits, calibrate=True)["threshold"]
     ckpt["threshold"] = threshold
     torch.save(ckpt, run_dir / "best.pt")
 
-    memory = list_crops(cfg, gallery_sessions(cfg))
+    memory = train_crops + val_crops
     paths, labels = [c.path for c in memory], np.array([c.object_id for c in memory])
     np.savez_compressed(
-        run_dir / "gallery_ours.npz", emb=embed_images(best, paths, size, device), labels=labels
+        run_dir / "gallery_ours.npz", emb=embed_images(model, paths, size, device), labels=labels
     )
     if not backbone["pretrained"]:
         set_seed(tcfg["seed"])

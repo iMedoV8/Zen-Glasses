@@ -162,22 +162,24 @@ def _check_fine_tune(cfg: dict) -> None:
         "weight_decay",
         "seed",
         section="training",
+        optional=("augment", "patience"),
     )
     if training["loss"] in ("contrastive", "multi_similarity", "arcface", "supcon"):
         raise ConfigError(f"training.loss: {training['loss']} is not built yet (task 107). Use triplet.")
     if training["loss"] != "triplet":
         raise ConfigError("training.loss: expected triplet")
-    if training["miner"] == "random":
-        raise ConfigError("training.miner: random is not built yet (task 103). Use batch_hard.")
-    if training["miner"] != "batch_hard":
-        raise ConfigError("training.miner: expected batch_hard")
+    if training["miner"] not in ("random", "batch_hard"):
+        raise ConfigError("training.miner: expected random or batch_hard")
+    _check_augment(training.get("augment", "standard"))
 
     batch, lr = training["batch"], training["lr"]
     _check_keys(batch, "p", "k", section="training.batch")
     _check_keys(lr, "head", "backbone", section="training.lr")
     _check_int(batch["p"], "training.batch.p", 2)
     _check_int(batch["k"], "training.batch.k", 1)
-    _check_int(training["batches_per_epoch"], "training.batches_per_epoch", 1)
+    for key in ("batches_per_epoch", "patience"):
+        if training.get(key) is not None:
+            _check_int(training[key], f"training.{key}", 1)
     _check_int(training["epochs"], "training.epochs", 1)
     if type(training["seed"]) is not int:
         raise ConfigError("training.seed: expected an integer")
@@ -261,13 +263,21 @@ def gallery_sessions(cfg: dict) -> list[str]:
 # ---------- transforms ----------
 
 
-def train_transform(size: int):
+def _check_augment(kind: str) -> None:
+    if kind == "head_camera":
+        raise ConfigError("training.augment: head_camera is not built yet (task 109)")
+    if kind != "standard":
+        raise ConfigError("training.augment: expected standard")
+
+
+def train_transform(size: int, kind: str = "standard"):
+    """Make the standard transform for training pictures."""
+    _check_augment(kind)
     return transforms.Compose(
         [
-            transforms.RandomResizedCrop(size, scale=(0.6, 1.0), ratio=(0.8, 1.25)),
+            transforms.RandomResizedCrop(size, scale=(0.6, 1.0)),
             transforms.RandomHorizontalFlip(),
-            transforms.RandomApply([transforms.ColorJitter(0.4, 0.4, 0.3, 0.03)], p=0.8),
-            transforms.RandomGrayscale(p=0.05),
+            transforms.ColorJitter(0.2, 0.2, 0.2),
             transforms.ToTensor(),
             transforms.Normalize(MEAN, STD),
         ]

@@ -53,7 +53,7 @@ def test_check_config_names_unknown_key(config, section):
         (("backbone", "name"), "unknown", r"backbone\.name"),
         (("backbone", "pretrained"), True, r"backbone\.pretrained"),
         (("backbone", "name"), "resnet18", r"model\.unfreeze_blocks"),
-        (("training", "miner"), "random", r"training\.miner.*not built yet.*103"),
+        (("training", "miner"), "semi_hard", r"training\.miner"),
         (("training", "loss"), "arcface", r"training\.loss.*not built yet.*107"),
     ],
 )
@@ -140,3 +140,52 @@ def test_fine_tune_still_requires_test_split(config):
     del config["splits"]["test"]
     with pytest.raises(ConfigError, match=r"splits\.test.*required"):
         check_config(config)
+
+
+def test_check_config_accepts_random_miner(config):
+    config["training"]["miner"] = "random"
+    check_config(config)
+
+
+def test_check_config_accepts_standard_augmentation(config):
+    config["training"]["augment"] = "standard"
+    check_config(config)
+
+
+def test_check_config_refuses_head_camera_augmentation(config):
+    config["training"]["augment"] = "head_camera"
+    with pytest.raises(ConfigError, match=r"training\.augment.*not built yet.*109"):
+        check_config(config)
+
+
+@pytest.mark.parametrize("key", ["patience", "batches_per_epoch"])
+@pytest.mark.parametrize("value", [None, 1])
+def test_check_config_accepts_null_or_positive_integer(config, key, value):
+    config["training"][key] = value
+    check_config(config)
+
+
+@pytest.mark.parametrize("key", ["patience", "batches_per_epoch"])
+@pytest.mark.parametrize("value", [0, -1, 1.5, True])
+def test_check_config_rejects_values_other_than_null_or_positive_integer(config, key, value):
+    config["training"][key] = value
+    with pytest.raises(ConfigError, match=rf"training\.{key}.*integer"):
+        check_config(config)
+
+
+def test_standard_transform_uses_the_documented_augmentation():
+    from torchvision import transforms
+
+    from zen_glasses.common import train_transform
+
+    crop, flip, jitter, tensor, normalize = train_transform(32, kind="standard").transforms
+
+    assert isinstance(crop, transforms.RandomResizedCrop)
+    assert crop.size == (32, 32)
+    assert crop.scale == (0.6, 1.0)
+    assert isinstance(flip, transforms.RandomHorizontalFlip)
+    assert isinstance(jitter, transforms.ColorJitter)
+    assert jitter.brightness == jitter.contrast == jitter.saturation == (0.8, 1.2)
+    assert jitter.hue is None
+    assert isinstance(tensor, transforms.ToTensor)
+    assert isinstance(normalize, transforms.Normalize)
