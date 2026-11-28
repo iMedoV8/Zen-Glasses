@@ -77,6 +77,7 @@ def check_config(cfg: dict) -> None:
             "probe",
             "eval_protocol",
             "label_rule",
+            "search",
         ),
     )
     method = cfg.get("method", "fine_tune")
@@ -120,6 +121,56 @@ def check_config(cfg: dict) -> None:
         _check_fine_tune(cfg)
     elif method == "linear_probe":
         _check_probe(cfg)
+    if "search" in cfg:
+        _check_search(cfg["search"])
+
+
+def _check_search(search) -> None:
+    _check_keys(search, "trials", "epochs", "seed", "split", "space", section="search", optional=("subset",))
+    trials = search["trials"]
+    if type(trials) is not int or not 1 <= trials <= 20:
+        raise ConfigError("search.trials: expected an integer from 1 to 20")
+    _check_int(search["epochs"], "search.epochs", 1)
+    seed = search["seed"]
+    if type(seed) is not int or not 0 <= seed < 2**32:
+        raise ConfigError("search.seed: expected an integer from 0 to 4294967295")
+    subset = search.get("subset", 0.3)
+    _check_number(subset, "search.subset")
+    if subset > 1:
+        raise ConfigError("search.subset: expected a fraction no greater than 1")
+    if search["split"] != "val":
+        raise ConfigError("train-tune-on-validation: search.split must be val")
+
+    space = search["space"]
+    if not isinstance(space, dict) or not space:
+        raise ConfigError("search.space: expected a non-empty map of dotted settings")
+    for name, entry in space.items():
+        if not isinstance(name, str) or not all(name.split(".")):
+            raise ConfigError("search.space: expected dotted setting keys")
+        _check_search_entry(entry, f"search.space.{name}")
+
+
+def _check_search_entry(entry, section) -> None:
+    kind = entry.get("type") if isinstance(entry, dict) else None
+    if kind == "choice":
+        _check_keys(entry, "type", "values", section=section)
+        if not isinstance(entry["values"], list) or not entry["values"]:
+            raise ConfigError(f"{section}.values: expected a non-empty list")
+        return
+    if kind not in ("log_float", "float", "int"):
+        raise ConfigError(f"{section}.type: expected log_float, float, int or choice")
+
+    _check_keys(entry, "type", "low", "high", section=section)
+    low, high = entry["low"], entry["high"]
+    for key, value in (("low", low), ("high", high)):
+        if kind == "int" and type(value) is not int:
+            raise ConfigError(f"{section}.{key}: expected an integer")
+        if type(value) not in (int, float) or (type(value) is float and not isfinite(value)):
+            raise ConfigError(f"{section}.{key}: expected a finite number")
+    if low >= high:
+        raise ConfigError(f"{section}: low must be less than high")
+    if kind == "log_float" and low <= 0:
+        raise ConfigError(f"{section}.low: log_float requires a positive bound")
 
 
 def _check_probe(cfg: dict) -> None:

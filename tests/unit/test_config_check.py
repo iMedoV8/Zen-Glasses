@@ -233,3 +233,67 @@ def test_check_config_rejects_invalid_mixed_precision(config, mode):
     config["training"]["mixed_precision"] = mode
     with pytest.raises(ConfigError, match=r"training\.mixed_precision.*none.*bf16"):
         check_config(config)
+
+
+@pytest.fixture
+def config_with_search(config):
+    config["search"] = {
+        "trials": 3,
+        "subset": 0.3,
+        "epochs": 1,
+        "seed": 0,
+        "split": "val",
+        "space": {"lr.backbone": {"type": "log_float", "low": 1e-6, "high": 1e-4}},
+    }
+    return config
+
+
+def test_check_config_accepts_search_ranges_and_choices(config_with_search):
+    config_with_search["search"].update(trials=20, subset=1, epochs=2)
+    config_with_search["search"]["space"].update(
+        {
+            "training.batch.p": {"type": "choice", "values": [2, 4]},
+            "training.batch.k": {"type": "int", "low": 1, "high": 4},
+            "training.weight_decay": {"type": "float", "low": 0.01, "high": 0.1},
+        }
+    )
+    check_config(config_with_search)
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("trials", 0),
+        ("trials", 21),
+        ("trials", True),
+        ("subset", 0),
+        ("subset", 1.1),
+        ("subset", float("nan")),
+        ("epochs", 0),
+        ("epochs", 1.5),
+        ("split", "test"),
+    ],
+)
+def test_check_config_rejects_invalid_search_settings(config_with_search, key, value):
+    config_with_search["search"][key] = value
+    with pytest.raises(ConfigError, match=rf"search\.{key}"):
+        check_config(config_with_search)
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"type": "unknown"},
+        {"type": "float", "low": 0.1, "high": 0.1},
+        {"type": "int", "low": 4, "high": 2},
+        {"type": "int", "low": 1.5, "high": 2},
+        {"type": "log_float", "low": 0, "high": 0.1},
+        {"type": "choice"},
+        {"type": "choice", "values": []},
+        {"type": "choice", "values": "small"},
+    ],
+)
+def test_check_config_rejects_invalid_search_space_entries(config_with_search, entry):
+    config_with_search["search"]["space"]["lr.backbone"] = entry
+    with pytest.raises(ConfigError, match=r"search\.space\.lr\.backbone"):
+        check_config(config_with_search)

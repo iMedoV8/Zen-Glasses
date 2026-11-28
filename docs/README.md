@@ -128,6 +128,14 @@ After smoke, try rung 3 with `ZEN_DEVICE=cpu uv run python -m zen_glasses.train 
 
 After smoke, try batch-hard mining with `ZEN_DEVICE=cpu uv run python -m zen_glasses.train --config configs/fake_rung4.yaml`. Use `configs/rung4.yaml` once the SOP pictures and split files are ready.
 
+After smoke, search for settings on validation data. Then check the chosen settings across three groups of training products and across seeds 0, 1 and 2.
+
+```sh
+ZEN_DEVICE=cpu uv run python -m zen_glasses.train.search --config configs/fake_rung4.yaml --mode search
+ZEN_DEVICE=cpu uv run python -m zen_glasses.train.search --config runs/fake_rung4-search/best_config.yaml --mode folds
+ZEN_DEVICE=cpu uv run python -m zen_glasses.train.search --config runs/fake_rung4-search/best_config.yaml --mode seeds
+```
+
 After smoke, run rung 1 (frozen nearest neighbour) and rung 2 (linear probe) on the fake crops. Each writes validation scores to `scores.json` in its run folder. You can also export the frozen stand-in from the rung 1 run.
 
 ```sh
