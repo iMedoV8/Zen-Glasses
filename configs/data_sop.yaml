@@ -1,6 +1,6 @@
 url: ftp://cs.stanford.edu/cs/cvgl/Stanford_Online_Products.zip
 size_bytes: 3083860082
-sha256: null
+sha256: b04fa78210e69fab050ce73939550e1cd0f96890bdd98ec9fee732c3b756ef48
 data_dir: datasets/sop
 download_dir: datasets
 splits_dir: splits
