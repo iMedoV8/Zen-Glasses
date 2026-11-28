@@ -142,6 +142,8 @@ Rung 6 compares how much of DINOv2 to fine-tune: the last 2 blocks, all of it, o
 
 Rung 7 adds head-camera augmentation (motion blur, low light, tilt, crop, JPEG, noise; [rung 7 config](../configs/rung7.yaml)) and scores our session s3 next to SOP validation, choosing settings by their mean. To see what the changed pictures look like, save a grid of one object crop: `uv run python -m zen_glasses.train.augment_grid --config configs/rung7.yaml --image <a crop inside datasets/zen_lookalikes> --out results/augmentation_grid.png`.
 
+Rung 8 adapts the model to our own items: it starts from rung 7's best checkpoint (`init_from` in the [rung 8 config](../configs/rung8.yaml)), trains on our sessions s1 and s2 with lower learning rates, and scores SOP validation before and after to show any forgetting (`extra_val_before` and `extra_val_after` in `scores.json`). Compare settings with leave-one-session-out over s1, s2 and s3: `uv run python -m zen_glasses.train.search --config configs/rung8.yaml --mode loso`. Session s4 is never read.
+
 After smoke, run rung 1 (frozen nearest neighbour) and rung 2 (linear probe) on the fake crops. Each writes validation scores to `scores.json` in its run folder. You can also export the frozen stand-in from the rung 1 run.
 
 ```sh

@@ -89,6 +89,7 @@ def check_config(cfg: dict) -> None:
             "search",
             "extra_val",
             "selection",
+            "init_from",
         ),
     )
     method = cfg.get("method", "fine_tune")
@@ -110,9 +111,11 @@ def check_config(cfg: dict) -> None:
     if "label_rule" in cfg or any(isinstance(split, str) for split in splits.values()):
         if cfg.get("label_rule") != "sop_product":
             raise ConfigError("label_rule: expected sop_product for split files")
-    if "objects" in cfg or any(isinstance(split, list) for split in splits.values()):
-        if not isinstance(cfg.get("objects"), list):
-            raise ConfigError("objects: a list is required for session splits")
+    # Session data may leave out the item list: then every item folder is an item (rung 8).
+    if "objects" in cfg and not isinstance(cfg["objects"], list):
+        raise ConfigError("objects: expected a list of items")
+    if "init_from" in cfg and (not isinstance(cfg["init_from"], str) or not cfg["init_from"].strip()):
+        raise ConfigError("init_from: expected a path to a run folder or a best.pt file")
 
     rung = cfg.get("rung")
     if rung is not None and (type(rung) is not int or not 0 <= rung <= 8):
@@ -133,7 +136,7 @@ def check_config(cfg: dict) -> None:
     elif method == "linear_probe":
         _check_probe(cfg)
     if "search" in cfg:
-        _check_search(cfg["search"])
+        _check_search(cfg["search"], splits.get("test"))
     if "extra_val" in cfg:
         _check_extra_val(cfg["extra_val"], splits.get("test"))
     if cfg.get("selection", "val") not in ("val", "mean"):
@@ -173,8 +176,27 @@ def _check_extra_val(extra, main_test) -> None:
         raise ConfigError(f"{section}.label_rule: expected sop_product for split files")
 
 
-def _check_search(search) -> None:
-    _check_keys(search, "trials", "epochs", "seed", "split", "space", section="search", optional=("subset",))
+def _check_search(search, test_split=None) -> None:
+    _check_keys(
+        search,
+        "trials",
+        "epochs",
+        "seed",
+        "split",
+        "space",
+        section="search",
+        optional=("subset", "loso_sessions"),
+    )
+    if "loso_sessions" in search:
+        sessions = search["loso_sessions"]
+        if (
+            not isinstance(sessions, list)
+            or len(sessions) < 2
+            or not all(isinstance(s, str) and s for s in sessions)
+        ):
+            raise ConfigError("search.loso_sessions: expected a list of at least two session names")
+        if isinstance(test_split, list) and set(sessions) & set(test_split):
+            raise ConfigError("train-tune-on-validation: search.loso_sessions may not include a test session")
     trials = search["trials"]
     if type(trials) is not int or not 1 <= trials <= 20:
         raise ConfigError("search.trials: expected an integer from 1 to 20")

@@ -1,0 +1,42 @@
+# Fake twin of rung 8 for tests and by-hand runs (stand-in model, fake data, no item list).
+# By hand: make smoke, train configs/fake_rung4.yaml, then train this config.
+data_dir: data_fake
+run_name: fake_rung8
+rung: 8
+method: fine_tune
+init_from: runs/fake_rung4
+splits:
+  train: [s1, s2]
+  val: [s3]
+  test: [s4]
+eval_protocol: gallery
+image_size: 32
+backbone: {name: stand_in, pretrained: false}
+model: {unfreeze_blocks: 2, embed_dim: 16}
+training:
+  loss: triplet
+  margin: 0.2
+  miner: batch_hard
+  augment: head_camera
+  batch: {p: 4, k: 2}
+  batches_per_epoch: 2
+  epochs: 3
+  patience: 3
+  lr: {head: 1.0e-4, backbone: 1.0e-6}
+  weight_decay: 0.05
+  schedule: {kind: cosine, warmup_epochs: 1}
+  mixed_precision: bf16
+  seed: 0
+extra_val:
+  name: fake_sop_val
+  data_dir: data_fake
+  splits: {val: [s3]}
+  eval_protocol: leave_one_out
+search:
+  trials: 2
+  epochs: 1
+  seed: 0
+  split: val
+  loso_sessions: [s1, s2, s3]
+  space:
+    lr.backbone: {type: log_float, low: 1.0e-7, high: 1.0e-5}

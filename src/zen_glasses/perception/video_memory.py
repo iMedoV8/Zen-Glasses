@@ -22,6 +22,10 @@ from zen_glasses.perception.detect import Detector, iter_video_frames, square_cr
 
 class Memory:
     def __init__(self, cfg: dict, device=None):
+        if not cfg.get("objects_by_id"):
+            raise ValueError(
+                "Video indexing needs the config's objects list: the detector uses each item's prompt."
+            )
         self.cfg = cfg
         self.device = device or pick_device()
         self.model, ckpt = load_trained(cfg["run_dir"], self.device)
