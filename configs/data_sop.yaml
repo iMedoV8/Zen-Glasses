@@ -1,0 +1,9 @@
+url: ftp://cs.stanford.edu/cs/cvgl/Stanford_Online_Products.zip
+size_bytes: 3083860082
+sha256: null
+data_dir: datasets/sop
+download_dir: datasets
+splits_dir: splits
+version: sop_v1
+val_share: 0.1
+seed: 0

@@ -164,6 +164,16 @@ uv run python -m zen_glasses.train --config configs/rung2.yaml
 uv run python -m zen_glasses.export --config configs/rung1.yaml
 ```
 
+### Getting SOP and its split files
+
+Run this once on the laptop (about 3.1 GB from Stanford's official FTP server; it needs internet and about 6 GB of free space while unpacking):
+
+```sh
+uv run python -m zen_glasses.data.sop --config configs/data_sop.yaml
+```
+
+It checks the download's size and sha256 against `configs/data_sop.yaml`, unpacks it safely into `datasets/sop/` (ignored by git), keeps SOP's official train and test split, takes 10% of the training products as validation (seed 0), and writes `splits/sop_v1/train.txt`, `val.txt` and `test.txt`. The split files are committed, so everyone uses the same split. `sop_v1` is frozen: a different split must be saved as `sop_v2`. Add `--keep-zip` to keep the zip (for uploading SOP to Kaggle or Google Drive).
+
 ### Training in a notebook (Kaggle or Colab)
 
 The real rungs run in a free GPU notebook ([Decision 11](design.md#decisions)). Upload one of these to Kaggle or open it in Colab, switch the GPU on, and run all cells:
