@@ -162,7 +162,7 @@ def _check_fine_tune(cfg: dict) -> None:
         "weight_decay",
         "seed",
         section="training",
-        optional=("augment", "patience"),
+        optional=("augment", "patience", "schedule", "mixed_precision"),
     )
     if training["loss"] in ("contrastive", "multi_similarity", "arcface", "supcon"):
         raise ConfigError(f"training.loss: {training['loss']} is not built yet (task 107). Use triplet.")
@@ -171,6 +171,10 @@ def _check_fine_tune(cfg: dict) -> None:
     if training["miner"] not in ("random", "batch_hard"):
         raise ConfigError("training.miner: expected random or batch_hard")
     _check_augment(training.get("augment", "standard"))
+    if "schedule" in training:
+        _check_schedule(training["schedule"])
+    if training.get("mixed_precision", "none") not in ("none", "bf16"):
+        raise ConfigError("training.mixed_precision: expected none or bf16")
 
     batch, lr = training["batch"], training["lr"]
     _check_keys(batch, "p", "k", section="training.batch")
@@ -187,6 +191,18 @@ def _check_fine_tune(cfg: dict) -> None:
     _check_number(lr["head"], "training.lr.head")
     _check_number(lr["backbone"], "training.lr.backbone")
     _check_number(training["weight_decay"], "training.weight_decay", allow_zero=True)
+
+
+def _check_schedule(schedule) -> None:
+    section = "training.schedule"
+    kind = schedule.get("kind") if isinstance(schedule, dict) else None
+    if kind == "cosine":
+        _check_keys(schedule, "kind", "warmup_epochs", section=section)
+        _check_int(schedule["warmup_epochs"], f"{section}.warmup_epochs", 0)
+    else:
+        _check_keys(schedule, "kind", section=section)
+        if kind != "constant":
+            raise ConfigError(f"{section}.kind: expected constant or cosine")
 
 
 def load_config(path: str | Path = "configs/prototype.yaml") -> dict:

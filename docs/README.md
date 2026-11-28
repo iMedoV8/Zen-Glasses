@@ -124,6 +124,8 @@ From the repository root, run `make setup` once. Then run `make smoke` to genera
 
 After smoke, try rung 0 with `ZEN_DEVICE=cpu uv run python -m zen_glasses.train --config configs/fake_rung0.yaml`. Use `configs/rung0.yaml` for training from scratch once the SOP pictures and split files are ready.
 
+After smoke, try rung 3 with `ZEN_DEVICE=cpu uv run python -m zen_glasses.train --config configs/fake_rung3.yaml`. Use `configs/rung3.yaml` to fine-tune pretrained DINOv2-small once the SOP pictures and split files are ready.
+
 After smoke, run rung 1 (frozen nearest neighbour) and rung 2 (linear probe) on the fake crops. Each writes validation scores to `scores.json` in its run folder. You can also export the frozen stand-in from the rung 1 run.
 
 ```sh

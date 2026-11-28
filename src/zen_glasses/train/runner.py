@@ -6,8 +6,8 @@ Usage:
 Saves to runs/<run_name>/:
     metadata.json      config, seed, software versions and crop fingerprints
     best.pt            trained weights (best validation score)
-    log.csv            loss and validation recall per epoch
-    curves.png         training loss and validation Recall@1
+    log.csv            loss, validation recall and head learning rate per epoch
+    curves.png         training loss, validation Recall@1 and head learning rate
     snapshots.npz      embeddings of validation images after every epoch (for the animation)
     gallery_ours.npz   train and validation embeddings, for gallery runs only
     gallery_frozen.npz same, from the frozen backbone (baseline A)
@@ -41,6 +41,7 @@ from zen_glasses.models.embedding import EmbeddingModel, load_trained
 from zen_glasses.models.losses import batch_hard_triplet_loss, random_triplet_loss
 from zen_glasses.train.frozen import run_frozen_knn, run_linear_probe, score_validation, validation_protocol
 from zen_glasses.train.records import write_run_metadata
+from zen_glasses.train.schedule import autocast_context, make_scheduler
 
 MAX_SNAPSHOT_IMAGES = 400
 
@@ -58,12 +59,13 @@ def should_stop(history: list[float], patience: int | None) -> bool:
     )
 
 
-def _log_row(epoch, loss, scores):
+def _log_row(epoch, loss, scores, lr_head):
     return {
         "epoch": epoch,
         "loss": loss,
         "val_recall_at_1": round(scores["recall_at_1"], 4),
         "val_recall_at_5": round(scores["recall_at_5"], 4),
+        "lr_head": lr_head,
     }
 
 
@@ -71,13 +73,16 @@ def _save_curves(run_dir, rows):
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
 
-    figure = Figure(figsize=(8, 3), layout="constrained")
+    figure = Figure(figsize=(12, 3), layout="constrained")
     FigureCanvasAgg(figure)
-    loss, recall = figure.subplots(1, 2)
-    loss.plot([r["epoch"] for r in rows[1:]], [r["loss"] for r in rows[1:]], marker="o")
+    loss, recall, learning_rate = figure.subplots(1, 3)
+    epochs = [r["epoch"] for r in rows]
+    loss.plot(epochs[1:], [r["loss"] for r in rows[1:]], marker="o")
     loss.set(xlabel="Epoch", ylabel="Training loss")
-    recall.plot([r["epoch"] for r in rows], [r["val_recall_at_1"] for r in rows], marker="o")
+    recall.plot(epochs, [r["val_recall_at_1"] for r in rows], marker="o")
     recall.set(xlabel="Epoch", ylabel="Validation Recall@1", ylim=(0, 1.02))
+    learning_rate.plot(epochs, [r["lr_head"] for r in rows], marker="o")
+    learning_rate.set(xlabel="Epoch", ylabel="Head learning rate")
     figure.savefig(run_dir / "curves.png")
 
 
@@ -91,6 +96,8 @@ def train(cfg: dict, run_dir: Path | None = None) -> Path:
         return run(cfg, run_dir)
 
     tcfg, size = cfg["training"], cfg["image_size"]
+    schedule_cfg = tcfg.get("schedule", {"kind": "constant"})
+    precision = tcfg.get("mixed_precision", "none")
     backbone = cfg["backbone"]
     model_cfg = cfg["model"]
     set_seed(tcfg["seed"])
@@ -101,7 +108,8 @@ def train(cfg: dict, run_dir: Path | None = None) -> Path:
     split_paths = {name: [c.path for c in crops] for name, crops in splits.items()}
     if isinstance(cfg["splits"]["test"], list):
         split_paths["test"] = [c.path for c in list_split(cfg, "test")]
-    write_run_metadata(run_dir, cfg, device, split_paths)
+    recorded_cfg = {**cfg, "training": {**tcfg, "schedule": schedule_cfg, "mixed_precision": precision}}
+    write_run_metadata(run_dir, recorded_cfg, device, split_paths)
     train_crops, val_crops = splits["train"], splits["val"]
     if not train_crops or not val_crops:
         raise _NoCropsError("No crops found. Run zen_glasses.data.crop first and check the splits")
@@ -133,6 +141,10 @@ def train(cfg: dict, run_dir: Path | None = None) -> Path:
     batches = tcfg["batches_per_epoch"]
     if batches is None:
         batches = max(1, len(train_crops) // (p * k))
+    scheduler = make_scheduler(optimizer, schedule_cfg, batches, tcfg["epochs"])
+    autocast, bf16_skipped = autocast_context(device, precision)
+    if bf16_skipped:
+        print(f"bf16 was skipped on {device}. Training in float32.")
 
     # Fixed set of validation images to film the "watch it learn" animation.
     snap = rng.sample(val_crops, min(MAX_SNAPSHOT_IMAGES, len(val_crops)))
@@ -148,7 +160,7 @@ def train(cfg: dict, run_dir: Path | None = None) -> Path:
     model.eval()
     scores = score_validation(embed_split, cfg, splits)
     snapshot(0)
-    log_rows = [_log_row(0, "", scores)]
+    log_rows = [_log_row(0, "", scores, optimizer.param_groups[0]["lr"])]
     print(f"epoch  0 | before training      | val Recall@1 {scores['recall_at_1']:.3f}")
 
     for epoch in range(1, tcfg["epochs"] + 1):
@@ -157,10 +169,12 @@ def train(cfg: dict, run_dir: Path | None = None) -> Path:
         for batch in pk_batches(train_crops, p, k, batches, rng):
             x = torch.stack([tf(load_image(c.path)) for c in batch]).to(device)
             y = torch.tensor([object_index[c.object_id] for c in batch], device=device)
-            loss = miner(model(x), y, tcfg["margin"])
+            with autocast:
+                loss = miner(model(x), y, tcfg["margin"])
             optimizer.zero_grad()
             loss.backward()
             optimizer.step()
+            scheduler.step()
             losses.append(loss.item())
 
         model.eval()
@@ -169,7 +183,7 @@ def train(cfg: dict, run_dir: Path | None = None) -> Path:
         history.append(r1)
         snapshot(epoch)
         mean_loss = float(np.mean(losses))
-        log_rows.append(_log_row(epoch, round(mean_loss, 4), scores))
+        log_rows.append(_log_row(epoch, round(mean_loss, 4), scores, optimizer.param_groups[0]["lr"]))
         flag = ""
         if r1 > best_r1:
             best_r1, best_epoch, flag = r1, epoch, "  <- best so far, saved"
