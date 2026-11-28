@@ -41,7 +41,7 @@ The last-2-blocks rungs alone come to roughly 50 laptop hours, before picture lo
 
 ## Still to do
 
-- Run the same script in Kaggle and in Colab (only random pixels or SOP go there, never faces, voices or headset clips), and fill in their rows and the GPU hours a week each service gives you.
+- Run [`notebooks/timing.ipynb`](../../notebooks/timing.ipynb) in Kaggle, in Colab and on the Legion laptop (only random pixels or SOP go there, never faces, voices or headset clips), and fill in their rows and the GPU hours a week each service gives you.
 - Measure one real epoch (with picture loading and validation) on the first real rung run, and add it here.
 
 ## How one rung runs in a notebook (Kaggle or Colab)

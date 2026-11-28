@@ -164,6 +164,31 @@ uv run python -m zen_glasses.train --config configs/rung2.yaml
 uv run python -m zen_glasses.export --config configs/rung1.yaml
 ```
 
+### Training in a notebook (Kaggle or Colab)
+
+The real rungs run in a free GPU notebook ([Decision 11](design.md#decisions)). Upload one of these to Kaggle or open it in Colab, switch the GPU on, and run all cells:
+
+- [`notebooks/timing.ipynb`](../notebooks/timing.ipynb) times one training step on the notebook's GPU. It needs no data (random pixels) and no clone of our repository. Paste its table into [quick test "Training time"](quick-tests/training-time.md).
+- [`notebooks/train_rung.ipynb`](../notebooks/train_rung.ipynb) trains one rung. Set `COMMIT` and `CONFIG` (and `MODE` for a settings search) in its first cell. It needs a read-only GitHub token saved as the notebook secret `GITHUB_TOKEN` (our repository is private) and SOP: on Kaggle as an attached private dataset, on Colab in Google Drive. It writes `run-<run_name>.zip`; unzip it into `runs/` on your laptop.
+
+Only SOP (and later Zen Lookalikes) goes to a notebook, never faces, voices or headset clips. Do not run `uv sync` in a notebook: on Linux it installs the CPU-only PyTorch that CI uses, and the run would ignore the GPU. The notebook installs our package on top of its own GPU PyTorch instead.
+
+### Training on the Legion laptop (NVIDIA GPU)
+
+The team lead's Legion laptop (6 GB of GPU memory, 32 GB of memory) can run the rungs that train the last 2 blocks, and rung 0. Rung 6's full and LoRA variants may not fit in 6 GB; run those in a notebook rather than shrinking the batch, so the rungs stay comparable.
+
+1. Update the NVIDIA driver, then run `make setup` (or `uv sync`) once.
+2. Replace the CPU-only PyTorch with the CUDA build (Windows or Linux; torch 2.15.0 has `cu132` and `cu134` builds):
+
+   ```sh
+   uv pip install --reinstall torch torchvision --index-url https://download.pytorch.org/whl/cu132
+   uv run --no-sync python -c "import torch; print(torch.cuda.is_available(), torch.cuda.get_device_name())"
+   ```
+
+3. Train with `uv run --no-sync` so uv does not put the CPU build back: `uv run --no-sync python -m zen_glasses.train --config configs/rung3.yaml`. The run's `metadata.json` should say `cuda`. Run `uv sync` again before `make check`.
+
+RTX 30 and 40 series GPUs support bf16 natively, so the configs' `mixed_precision: bf16` is used there. On GPUs without it (the free Kaggle and Colab T4 and P100) a run trains in full precision and records that bf16 was skipped.
+
 The [task 101 data model](../specs/101-model-parts/data-model.md#config-configsyaml) shows how to write a training config. A wrong config stops the command at once, with a message naming the setting to fix.
 
 To generate just the recordings and walk-through video, run `uv run python scripts/make_fake_data.py`. Use `--out DIR` to put the recordings in another folder. The video goes next to that folder.

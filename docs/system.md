@@ -67,6 +67,7 @@ src/zen_glasses/
 └── api/               # FastAPI app, pairing, REST routes, WebSockets, message shapes
     └── static/        # the pages: headset/, audience/, memory/, pair/ (plain HTML, CSS, JavaScript; headset has a web manifest)
 configs/               # one YAML per training rung; app.yaml for the brain
+notebooks/             # Kaggle and Colab notebooks: timing.ipynb, train_rung.ipynb (committed without outputs)
 app/app.py             # Streamlit lab app (from the prototype), for training only
 tests/                 # tests, plus test_repo_hygiene.py
 ```
