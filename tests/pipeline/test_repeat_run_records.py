@@ -82,3 +82,24 @@ def test_run_records_an_empty_test_split(crop_config, tmp_path):
 
     record = json.loads((run_dir / "metadata.json").read_text())
     assert record["splits"]["test"] == {"crops": 0, "sha256": hashlib.sha256(b"").hexdigest()}
+
+
+def test_run_records_hash_split_files_without_pictures_and_omit_an_absent_test(tmp_path):
+    from zen_glasses.train.records import write_run_metadata
+
+    contents = b"bicycle_final/111085122871_0.JPG\n\nchair_final/222_0.JPG\n"
+    paths = {}
+    for name in ("train", "val", "test"):
+        path = tmp_path / f"{name}.txt"
+        path.write_bytes(contents)
+        paths[name] = str(path)
+    config = {"data_dir": str(tmp_path), "splits": paths, "method": "frozen_knn"}
+
+    record = write_run_metadata(tmp_path, config, "cpu", {})
+
+    assert record["splits"] == {
+        name: {"crops": 2, "sha256": hashlib.sha256(contents).hexdigest()}
+        for name in ("train", "val", "test")
+    }
+    del paths["test"]
+    assert "test" not in write_run_metadata(tmp_path, config, "cpu", {})["splits"]

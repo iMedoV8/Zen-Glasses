@@ -66,13 +66,42 @@ def check_config(cfg: dict) -> None:
         "run_name",
         "splits",
         "image_size",
-        "objects",
         "backbone",
-        "model",
-        "training",
-        optional=("frames_per_second", "rung"),
+        optional=(
+            "objects",
+            "model",
+            "training",
+            "frames_per_second",
+            "rung",
+            "method",
+            "probe",
+            "eval_protocol",
+            "label_rule",
+        ),
     )
-    _check_keys(cfg["splits"], "train", "val", "test", section="splits")
+    method = cfg.get("method", "fine_tune")
+    if method not in ("fine_tune", "frozen_knn", "linear_probe"):
+        raise ConfigError("method: expected fine_tune, frozen_knn or linear_probe")
+    if "eval_protocol" in cfg and cfg["eval_protocol"] not in ("gallery", "leave_one_out"):
+        raise ConfigError("eval_protocol: expected gallery or leave_one_out")
+
+    splits = cfg["splits"]
+    if method == "fine_tune":
+        _check_keys(splits, "train", "val", "test", section="splits")
+    else:
+        _check_keys(splits, "train", "val", section="splits", optional=("test",))
+    for name, split in splits.items():
+        if isinstance(split, str) and split.strip():
+            continue
+        if not isinstance(split, list) or any(not isinstance(s, str) or not s for s in split):
+            raise ConfigError(f"splits.{name}: expected a file path or a list of sessions")
+    if "label_rule" in cfg or any(isinstance(split, str) for split in splits.values()):
+        if cfg.get("label_rule") != "sop_product":
+            raise ConfigError("label_rule: expected sop_product for split files")
+    if "objects" in cfg or any(isinstance(split, list) for split in splits.values()):
+        if not isinstance(cfg.get("objects"), list):
+            raise ConfigError("objects: a list is required for session splits")
+
     rung = cfg.get("rung")
     if rung is not None and (type(rung) is not int or not 0 <= rung <= 8):
         raise ConfigError("rung: expected null or an integer from 0 to 8")
@@ -87,11 +116,34 @@ def check_config(cfg: dict) -> None:
     if backbone["name"] in ("stand_in", BACKBONES["stand_in"]) and backbone["pretrained"]:
         raise ConfigError("backbone.pretrained: stand_in requires false")
 
+    if method == "fine_tune":
+        _check_fine_tune(cfg)
+    elif method == "linear_probe":
+        _check_probe(cfg)
+
+
+def _check_probe(cfg: dict) -> None:
+    if "probe" not in cfg:
+        raise ConfigError("probe: required for linear_probe")
+    probe = cfg["probe"]
+    _check_keys(probe, "epochs", "lr", "weight_decay", "batch_size", "seed", section="probe")
+    _check_int(probe["epochs"], "probe.epochs", 1)
+    _check_int(probe["batch_size"], "probe.batch_size", 1)
+    _check_number(probe["lr"], "probe.lr")
+    _check_number(probe["weight_decay"], "probe.weight_decay", allow_zero=True)
+    if type(probe["seed"]) is not int:
+        raise ConfigError("probe.seed: expected an integer")
+
+
+def _check_fine_tune(cfg: dict) -> None:
+    for key in ("model", "training"):
+        if key not in cfg:
+            raise ConfigError(f"{key}: required for fine_tune")
     model = cfg["model"]
     _check_keys(model, "unfreeze_blocks", "embed_dim", section="model")
     blocks = model["unfreeze_blocks"]
     if blocks != "all":
-        if backbone["name"] == "resnet18" and (type(blocks) is not int or blocks != 0):
+        if cfg["backbone"]["name"] == "resnet18" and (type(blocks) is not int or blocks != 0):
             raise ConfigError('model.unfreeze_blocks: resnet18 accepts 0 or "all"')
         if type(blocks) is not int or blocks < 0:
             raise ConfigError('model.unfreeze_blocks: expected an integer >= 0 or "all"')
@@ -143,7 +195,7 @@ def load_config(path: str | Path = "configs/prototype.yaml") -> dict:
     check_config(cfg)
     cfg["data_dir"] = str((ROOT / cfg["data_dir"]).resolve())
     cfg["run_dir"] = str(ROOT / "runs" / cfg["run_name"])
-    cfg["objects_by_id"] = {o["id"]: o for o in cfg["objects"]}
+    cfg["objects_by_id"] = {o["id"]: o for o in cfg.get("objects", [])}
     return cfg
 
 
@@ -189,6 +241,16 @@ def list_crops(cfg: dict, sessions: list[str]) -> list[Crop]:
                 if p.suffix.lower() in IMAGE_EXTS:
                     out.append(Crop(p, obj_dir.name, session))
     return out
+
+
+def list_split(cfg: dict, name: str) -> list[Crop]:
+    """List the pictures for a split defined by sessions or a text file."""
+    split = cfg["splits"][name]
+    if isinstance(split, str):
+        from zen_glasses.data.splits import read_split_file
+
+        return read_split_file(ROOT / split, Path(cfg["data_dir"]), cfg["label_rule"])
+    return list_crops(cfg, split)
 
 
 def gallery_sessions(cfg: dict) -> list[str]:

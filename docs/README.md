@@ -122,6 +122,22 @@ Still open: **which cloud company** (quick test "Cloud provider": Gemini or Groq
 
 From the repository root, run `make setup` once. Then run `make smoke` to generate fake recordings, take centre crops, train a tiny model on CPU, and score it on validation. Smoke needs no downloaded model weights. Its scores only show that the pipeline runs.
 
+After smoke, run rung 1 (frozen nearest neighbour) and rung 2 (linear probe) on the fake crops. Each writes validation scores to `scores.json` in its run folder. You can also export the frozen stand-in from the rung 1 run.
+
+```sh
+ZEN_DEVICE=cpu uv run python -m zen_glasses.train --config configs/fake_rung1.yaml
+ZEN_DEVICE=cpu uv run python -m zen_glasses.train --config configs/fake_rung2.yaml
+uv run python -m zen_glasses.export --config configs/fake_rung1.yaml --out artifacts/stand-in-frozen
+```
+
+Once `datasets/sop/` has the SOP pictures and `splits/sop_v1/` has `train.txt` and `val.txt`, run the SOP configs. After rung 1 finishes, export its pretrained DINOv2-small backbone. The export writes `model.safetensors` and `manifest.json` to `artifacts/dinov2-frozen/`.
+
+```sh
+uv run python -m zen_glasses.train --config configs/rung1.yaml
+uv run python -m zen_glasses.train --config configs/rung2.yaml
+uv run python -m zen_glasses.export --config configs/rung1.yaml
+```
+
 The [task 101 data model](../specs/101-model-parts/data-model.md#config-configsyaml) shows how to write a training config. A wrong config stops the command at once, with a message naming the setting to fix.
 
 To generate just the recordings and walk-through video, run `uv run python scripts/make_fake_data.py`. Use `--out DIR` to put the recordings in another folder. The video goes next to that folder.

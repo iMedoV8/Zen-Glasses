@@ -1,0 +1,20 @@
+data_dir: data_fake
+run_name: fake_rung1
+rung: 1
+method: frozen_knn
+splits:
+  train: [s1, s2]
+  val: [s3]
+  test: [s4]
+image_size: 32
+backbone: {name: stand_in, pretrained: false}
+objects:
+  - {id: bottle_ahmed}
+  - {id: bottle_sara}
+  - {id: bottle_omar}
+  - {id: bottle_lina}
+  - {id: charger_1}
+  - {id: charger_2}
+  - {id: charger_3}
+  - {id: calculator}
+  - {id: keys}

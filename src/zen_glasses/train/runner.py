@@ -40,6 +40,7 @@ from zen_glasses.evaluate.metrics import recall_at_k
 from zen_glasses.models.backbones import build_backbone
 from zen_glasses.models.embedding import EmbeddingModel, load_trained
 from zen_glasses.models.losses import batch_hard_triplet_loss
+from zen_glasses.train.frozen import run_frozen_knn, run_linear_probe
 from zen_glasses.train.records import write_run_metadata
 
 MAX_SNAPSHOT_IMAGES = 400
@@ -59,13 +60,19 @@ def evaluate_split(embed_fn, train_crops, val_crops, object_ids, size, device):
 
 def train(cfg: dict, run_dir: Path | None = None) -> Path:
     """Train from a loaded config and return the run folder."""
+    run_dir = Path(cfg["run_dir"]) if run_dir is None else run_dir
+    method = cfg.get("method", "fine_tune")
+    if method in ("frozen_knn", "linear_probe"):
+        run_dir.mkdir(parents=True, exist_ok=True)
+        run = run_frozen_knn if method == "frozen_knn" else run_linear_probe
+        return run(cfg, run_dir)
+
     tcfg, size = cfg["training"], cfg["image_size"]
     backbone = cfg["backbone"]
     model_cfg = cfg["model"]
     set_seed(tcfg["seed"])
     rng = random.Random(tcfg["seed"])  # noqa: S311 - Reproducible crop sampling.
     device = pick_device()
-    run_dir = Path(cfg["run_dir"]) if run_dir is None else run_dir
     run_dir.mkdir(parents=True, exist_ok=True)
     splits = {name: list_crops(cfg, cfg["splits"][name]) for name in ("train", "val", "test")}
     write_run_metadata(

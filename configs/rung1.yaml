@@ -1,0 +1,10 @@
+data_dir: datasets/sop
+run_name: rung1
+rung: 1
+method: frozen_knn
+splits:
+  train: splits/sop_v1/train.txt
+  val: splits/sop_v1/val.txt
+label_rule: sop_product
+image_size: 224
+backbone: {name: dinov2_small, pretrained: true}

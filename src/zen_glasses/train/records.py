@@ -12,6 +12,8 @@ from pathlib import Path
 
 from zen_glasses.common import ROOT
 
+FROZEN_BACKBONE_SEED = 0
+
 
 def split_fingerprint(paths: list[Path], root: Path) -> str:
     """Hash sorted relative paths and file sizes, without opening image contents."""
@@ -37,9 +39,26 @@ def _git_commit() -> str:
 def write_run_metadata(run_dir: Path, cfg: dict, device, splits: dict[str, list[Path]]) -> dict:
     """Save the run metadata and return the record."""
     root = Path(cfg["data_dir"])
+    split_records = {}
+    for name, source in cfg["splits"].items():
+        if isinstance(source, str):
+            contents = (ROOT / source).read_bytes()
+            count = sum(bool(line.strip()) for line in contents.splitlines())
+            fingerprint = hashlib.sha256(contents).hexdigest()
+        else:
+            paths = splits[name]
+            count, fingerprint = len(paths), split_fingerprint(paths, root)
+        split_records[name] = {"crops": count, "sha256": fingerprint}
+
+    method = cfg.get("method", "fine_tune")
+    seed = FROZEN_BACKBONE_SEED
+    if method == "fine_tune":
+        seed = cfg["training"]["seed"]
+    elif method == "linear_probe":
+        seed = cfg["probe"]["seed"]
     metadata = {
         "config": {key: value for key, value in cfg.items() if key not in ("run_dir", "objects_by_id")},
-        "seed": cfg["training"]["seed"],
+        "seed": seed,
         "git_commit": _git_commit(),
         "versions": {
             "python": platform.python_version(),
@@ -47,10 +66,7 @@ def write_run_metadata(run_dir: Path, cfg: dict, device, splits: dict[str, list[
         },
         "device": str(device),
         "started_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-        "splits": {
-            name: {"crops": len(paths), "sha256": split_fingerprint(paths, root)}
-            for name, paths in splits.items()
-        },
+        "splits": split_records,
     }
     (run_dir / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
     return metadata
