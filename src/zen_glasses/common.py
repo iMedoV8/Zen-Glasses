@@ -87,6 +87,8 @@ def check_config(cfg: dict) -> None:
             "eval_protocol",
             "label_rule",
             "search",
+            "extra_val",
+            "selection",
         ),
     )
     method = cfg.get("method", "fine_tune")
@@ -132,6 +134,43 @@ def check_config(cfg: dict) -> None:
         _check_probe(cfg)
     if "search" in cfg:
         _check_search(cfg["search"])
+    if "extra_val" in cfg:
+        _check_extra_val(cfg["extra_val"], splits.get("test"))
+    if cfg.get("selection", "val") not in ("val", "mean"):
+        raise ConfigError("selection: expected val or mean")
+    if cfg.get("selection") == "mean" and "extra_val" not in cfg:
+        raise ConfigError("selection: mean needs an extra_val set")
+
+
+def _is_test_split(split, test) -> bool:
+    """A split file named test.txt, or sessions that overlap the test sessions."""
+    if isinstance(split, str):
+        return Path(split).name == "test.txt" or split == test
+    return isinstance(test, list) and bool(set(split) & set(test))
+
+
+def _check_extra_val(extra, main_test) -> None:
+    """A second validation set (rung 7: our session s3). It may never be a test split."""
+    section = "extra_val"
+    _check_keys(
+        extra, "name", "data_dir", "splits", section=section, optional=("eval_protocol", "label_rule")
+    )
+    if not isinstance(extra["name"], str) or not extra["name"]:
+        raise ConfigError(f"{section}.name: expected a short name")
+    splits = extra["splits"]
+    _check_keys(splits, "val", section=f"{section}.splits", optional=("train", "test"))
+    for name, split in splits.items():
+        ok = (isinstance(split, str) and split.strip()) or (
+            isinstance(split, list) and split and all(isinstance(s, str) and s for s in split)
+        )
+        if not ok:
+            raise ConfigError(f"{section}.splits.{name}: expected a file path or a list of sessions")
+    if _is_test_split(splits["val"], splits.get("test")) or _is_test_split(splits["val"], main_test):
+        raise ConfigError("train-tune-on-validation: extra_val.splits.val may not be a test split")
+    if extra.get("eval_protocol", "gallery") not in ("gallery", "leave_one_out"):
+        raise ConfigError(f"{section}.eval_protocol: expected gallery or leave_one_out")
+    if any(isinstance(split, str) for split in splits.values()) and extra.get("label_rule") != "sop_product":
+        raise ConfigError(f"{section}.label_rule: expected sop_product for split files")
 
 
 def _check_search(search) -> None:
@@ -224,7 +263,15 @@ def _check_fine_tune(cfg: dict) -> None:
         "weight_decay",
         "seed",
         section="training",
-        optional=("augment", "patience", "schedule", "mixed_precision", "loss_params", "llrd"),
+        optional=(
+            "augment",
+            "augment_params",
+            "patience",
+            "schedule",
+            "mixed_precision",
+            "loss_params",
+            "llrd",
+        ),
     )
     decay = training.get("llrd")
     if decay is not None and (type(decay) not in (int, float) or not 0.5 <= decay <= 1.0):
@@ -239,6 +286,10 @@ def _check_fine_tune(cfg: dict) -> None:
     elif training["miner"] != "none":
         raise ConfigError("training.miner: expected none for losses other than triplet")
     _check_augment(training.get("augment", "standard"))
+    if "augment_params" in training:
+        if training.get("augment") != "head_camera":
+            raise ConfigError("training.augment_params: only used with augment: head_camera")
+        _check_augment_params(training["augment_params"])
     if "schedule" in training:
         _check_schedule(training["schedule"])
     if training.get("mixed_precision", "none") not in ("none", "bf16"):
@@ -327,13 +378,17 @@ class Crop:
 
 
 def list_crops(cfg: dict, sessions: list[str]) -> list[Crop]:
-    """All saved crops for the given sessions: data/crops/<session>/<object_id>/*.jpg"""
+    """All saved crops for the given sessions: data/crops/<session>/<object_id>/*.jpg
+
+    With an item list, only those items are used. Without one (an empty list), every item
+    folder is an item.
+    """
     crops_dir = Path(cfg["data_dir"]) / "crops"
     known = cfg["objects_by_id"]
     out = []
     for session in sessions:
         for obj_dir in sorted((crops_dir / session).glob("*")):
-            if obj_dir.name not in known:
+            if not obj_dir.is_dir() or (known and obj_dir.name not in known):
                 continue
             for p in sorted(obj_dir.iterdir()):
                 if p.suffix.lower() in IMAGE_EXTS:
@@ -351,6 +406,22 @@ def list_split(cfg: dict, name: str) -> list[Crop]:
     return list_crops(cfg, split)
 
 
+def extra_val_config(cfg: dict) -> dict | None:
+    """The settings for the second validation set, shaped like a normal config, or None."""
+    extra = cfg.get("extra_val")
+    if not extra:
+        return None
+    return {
+        **cfg,
+        "data_dir": str((ROOT / extra["data_dir"]).resolve()),
+        "splits": extra["splits"],
+        "eval_protocol": extra.get("eval_protocol", "gallery"),
+        "label_rule": extra.get("label_rule"),
+        "objects_by_id": {},
+        "_extra": True,
+    }
+
+
 def gallery_sessions(cfg: dict) -> list[str]:
     """Sessions the system is allowed to 'remember' (everything except test)."""
     return cfg["splits"]["train"] + cfg["splits"]["val"]
@@ -359,16 +430,58 @@ def gallery_sessions(cfg: dict) -> list[str]:
 # ---------- transforms ----------
 
 
+_AUGMENT_PARAMS = {
+    "crop_scale": "range",
+    "crop_ratio": "range",
+    "blur_kernel": "int_range",
+    "blur_p": "probability",
+    "gamma": "range",
+    "brightness_drop": "fraction",
+    "low_light_p": "probability",
+    "rotation": "number",
+    "rotation_p": "probability",
+    "jpeg_quality": "int_range",
+    "jpeg_p": "probability",
+    "noise_sigma": "number",
+    "noise_p": "probability",
+}
+
+
 def _check_augment(kind: str) -> None:
-    if kind == "head_camera":
-        raise ConfigError("training.augment: head_camera is not built yet (task 109)")
-    if kind != "standard":
-        raise ConfigError("training.augment: expected standard")
+    if kind not in ("standard", "head_camera"):
+        raise ConfigError("training.augment: expected standard or head_camera")
 
 
-def train_transform(size: int, kind: str = "standard"):
-    """Make the standard transform for training pictures."""
+def _check_augment_params(params) -> None:
+    """Check head-camera ranges (docs/training-and-data.md section 2.4 gives the defaults)."""
+    section = "training.augment_params"
+    _check_keys(params, section=section, optional=tuple(_AUGMENT_PARAMS))
+    for key, value in params.items():
+        kind, name = _AUGMENT_PARAMS[key], f"{section}.{key}"
+        if kind in ("range", "int_range"):
+            allowed = (int,) if kind == "int_range" else (int, float)
+            if (
+                not isinstance(value, list)
+                or len(value) != 2
+                or not all(type(v) in allowed for v in value)
+                or value[0] > value[1]
+                or value[0] < 0
+            ):
+                raise ConfigError(f"{name}: expected [low, high] with 0 <= low <= high")
+        elif kind in ("probability", "fraction"):
+            if type(value) not in (int, float) or not 0 <= value <= 1:
+                raise ConfigError(f"{name}: expected a number from 0 to 1")
+        else:
+            _check_number(value, name, allow_zero=True)
+
+
+def train_transform(size: int, kind: str = "standard", params: dict | None = None):
+    """Make the training transform: standard, or head-camera for rung 7."""
     _check_augment(kind)
+    if kind == "head_camera":
+        from zen_glasses.train.augment import head_camera_transform
+
+        return head_camera_transform(size, params or {})
     return transforms.Compose(
         [
             transforms.RandomResizedCrop(size, scale=(0.6, 1.0)),
