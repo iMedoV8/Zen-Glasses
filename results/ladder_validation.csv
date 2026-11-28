@@ -1,0 +1,3 @@
+rung,settings,backbone,trained_by,val_split,val_recall_at_1,val_recall_at_5,queries,config,run,commit,device,note
+1,frozen + nearest neighbour (leave-one-out),dinov3_small,pretrained,sop_v1/val,0.7620,0.8597,5896,configs/rung1.yaml,runs/rung1,85cae35,mps,the ladder's rung 1
+1,frozen + nearest neighbour (leave-one-out),dinov2_small,pretrained,sop_v1/val,0.7030,0.8072,5896,configs/rung1_dinov2.yaml,runs/rung1-dinov2,85cae35,mps,quick test Backbone comparison row
