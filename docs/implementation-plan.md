@@ -125,7 +125,7 @@ We depend on each other. To avoid waiting, we agree on a **contract** for each h
 | The prototype, moved into the repository | Team lead → everyone | `src/zen_glasses/` and the command `make smoke` | Stage 2 | Watch the team lead run it |
 | SOP split files | Data worker → team lead | `splits/sop_v1/train.txt`, `val.txt`, `test.txt`: one image path per line | Stage 2 | The fake data |
 | Evaluation functions | Data worker → team lead | `evaluate/retrieval.py`: Recall@1, Recall@5, MAP@R | Stage 3 | The prototype's `evaluate.py` |
-| Untrained model package | Team lead: training side → brain side (the contract keeps the brain from importing training code) | `artifacts/dinov2-frozen/manifest.json` plus weights ([system §3.5](system.md#35-hand-overs-between-the-training-side-and-the-brain)) | Stage 3 | Load DINOv2 directly |
+| Untrained model package | Team lead: training side → brain side (the contract keeps the brain from importing training code) | `artifacts/dinov3-frozen/manifest.json` plus weights ([system §3.5](system.md#35-hand-overs-between-the-training-side-and-the-brain)) | Stage 3 | Load DINOv2 directly |
 | Live messages to the pages | Team lead → screens worker | The WebSocket messages in [system §3.2](system.md#32-live-messages-websocket) | Stage 3 (with fake detections) | A fake brain inside the page code |
 | Page requests to the brain | Team lead → screens worker | The [endpoint table](system.md#31-requests-rest) | As each feature lands | Made-up answers with the same shape |
 | A working headset | Screens worker → data worker | The phone in the box, streaming to the laptop | Stage 4 | A phone held at eye level |
@@ -756,12 +756,12 @@ smoke:
 
 > Rungs 1 and 2 (`train-ladder`): frozen DINOv2 fingerprints cached once, nearest-neighbour search, and a logistic-regression probe, scored on SOP **validation** with the evaluation functions in `src/zen_glasses/evaluate/`. Configs `configs/rung1.yaml` and `configs/rung2.yaml`. Export the frozen model as `artifacts/dinov2-frozen/` with a `manifest.json` as in `docs/system.md` §3.5 (`trained_by: "pretrained"`, sha256 of the weights). Add `artifacts/` to `.gitignore` and to the hygiene test. The test split is never read (`train-tune-on-validation`). Also: `screen-audience-mirror`, `security-upload-checks`.
 
-**Quick test "Backbone"** (no spec-kit, after task 101 and before task 102's final runs): read the DINOv3 licence and accept its terms on Hugging Face, then ask Claude Code for a throwaway script that caches frozen fingerprints of SOP **validation** for DINOv2-small and DINOv3-small and compares nearest-neighbour Recall@1 with a paired bootstrap interval ([training and data §2.5](training-and-data.md#25-quick-test-backbone)). Write `docs/quick-tests/backbone.md`. If DINOv3 clearly wins, update Decision 2 and use it for rungs 1–8; otherwise keep DINOv2-small.
+**Quick test "Backbone"** (no spec-kit, after task 101 and before task 102's final runs): ask Claude Code for a throwaway script that caches frozen fingerprints of SOP **validation** for DINOv2-small and DINOv3-small and compares nearest-neighbour Recall@1 with a paired bootstrap interval ([training and data §2.5](training-and-data.md#25-quick-test-backbone)). Write `docs/quick-tests/backbone.md`. Decision 2 already picked DINOv3-small (task 113); this test reports both rows, and if DINOv2-small is clearly better the team lead decides again.
 
 **Steps after merging:**
 1. Run rung 1 and rung 2 on SOP validation.
 2. Start a **ladder table**, `results/ladder_validation.csv`: rung, settings, validation Recall@1, run folder. You add a row after every rung.
-3. Export `artifacts/dinov2-frozen/` for the brain (the export command), and write the command in the README so the package can be made again.
+3. Export `artifacts/dinov3-frozen/` for the brain (the export command), and write the command in the README so the package can be made again.
 
 **Code to start from.**
 
@@ -2343,7 +2343,7 @@ log.warning("[cloud] no answer after 5 s, using the simple rules")
 - **Lookalike exclusivity:** within one frame, a name is given to at most one object in a lookalike group: the best match. Two bottles cannot both be "Sara's bottle".
 - **Pointer swap:** the trained and untrained models are both loaded; the switch only changes which one is used, so it is instant.
 
-**You need first:** Phase 3.2; your `artifacts/dinov2-frozen/` (Phase 1.3).
+**You need first:** Phase 3.2; your `artifacts/dinov3-frozen/` (Phase 1.3).
 
 **Ask Claude Code** (task 302, short name `recognition`):
 

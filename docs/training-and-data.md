@@ -12,7 +12,7 @@
 | How | **Deep metric learning**: train a model that turns a picture into a fingerprint (128 numbers, called an embedding) so that photos of the same item are close and lookalikes are far apart. Recognise by finding the closest saved fingerprint (nearest neighbour), but only above a threshold |
 | Why not a normal classifier | We must add new items without retraining, and must be able to say "not sure" ([Decision 1](design.md#decisions)) |
 | Input | Object crops cut out by the detector (YOLO-World), resized to 224 × 224 pixels |
-| Output | A 128-number fingerprint after our projection head (384 numbers for frozen DINOv2) |
+| Output | A 128-number fingerprint after our projection head (384 numbers for frozen DINOv3-small) |
 | Decision | Name = the saved item with the highest similarity, if above the threshold, and only one object per lookalike group per frame |
 | Main score | Recall@1 on products never seen in training, and on our lookalike groups; MAP@R as a second score |
 | Cost of a mistake | A wrong name is worse than no name, so the threshold keeps precision at 0.95 or more |
@@ -25,7 +25,7 @@ Each rung adds **one** technique to the best setup so far, and is compared with 
 
 ```mermaid
 flowchart LR
-    img[crop 224×224] --> bb[Backbone<br/>DINOv2-small ViT-S/14<br/>or ResNet-18]
+    img[crop 224×224] --> bb[Backbone<br/>DINOv3-small ViT-S/16<br/>or ResNet-18]
     bb -->|CLS token 384-d<br/>or pooled 512-d| head[Projection head<br/>Linear → BN → ReLU → Linear 128]
     head --> norm[L2 normalise]
     norm --> emb[embedding ∈ ℝ¹²⁸]
@@ -33,7 +33,7 @@ flowchart LR
 
 | Part | Choice |
 |---|---|
-| Backbone | DINOv2-small (pretrained, self-supervised), or DINOv3-small if quick test "Backbone" picks it ([§2.5](#25-quick-test-backbone)); ResNet-18 random init for rung 0 |
+| Backbone | DINOv3-small (pretrained, self-supervised; [Decision 2](design.md#decisions)), compared with DINOv2-small in quick test "Backbone" ([§2.5](#25-quick-test-backbone)); ResNet-18 random init for rung 0 |
 | Trainable parts | Rung-dependent: none / last 2 blocks / all / LoRA adapters |
 | Head | 2-layer MLP to 128-d (rungs 3+); none for rungs 1–2 |
 | Similarity | Cosine |
@@ -55,7 +55,7 @@ flowchart LR
 
 Rung 2 note: a linear probe classifies training classes. For retrieval on unseen classes, its input features are used with the probe's learned scaling, as in the prototype's baseline B. Rung 2 is reported on Zen Lookalikes (known classes) and on SOP with that caveat stated.
 
-**Words used here:** *frozen* = used as-is, not trained; *kNN* = nearest neighbour; *linear probe* = a simple classifier on top of frozen features; *blocks* = DINOv2's 12 stacked layers; *batch-hard mining* = training on the hardest same-item and different-item pictures in each batch; *LoRA* = training small add-on matrices instead of the whole model (`r` sets their size); *LLRD* (layer-wise learning-rate decay) = early layers change less than later ones; *augmentation* = extra training pictures made by blurring, darkening or tilting real ones.
+**Words used here:** *frozen* = used as-is, not trained; *kNN* = nearest neighbour; *linear probe* = a simple classifier on top of frozen features; *blocks* = the backbone's 12 stacked layers; *batch-hard mining* = training on the hardest same-item and different-item pictures in each batch; *LoRA* = training small add-on matrices instead of the whole model (`r` sets their size); *LLRD* (layer-wise learning-rate decay) = early layers change less than later ones; *augmentation* = extra training pictures made by blurring, darkening or tilting real ones.
 
 ### 2.3 Losses compared in rung 5
 
@@ -84,7 +84,7 @@ Standard augmentation (rungs 0–6): random resized crop (scale 0.6–1.0), hori
 
 ### 2.5 Quick test "Backbone"
 
-Before rungs 1–2, we check whether the newer DINOv3-small beats DINOv2-small ([Decision 2](design.md#decisions)). Both are used frozen; each SOP **validation** picture searches the others by nearest neighbour; we compare Recall@1 with a paired bootstrap interval. The test set is not touched. Features are cached, so it takes about an hour. DINOv3 is gated and under Meta's own licence, so the licence is read and written down first, and DINOv3 uses 16-pixel patches instead of 14. If DINOv3 is clearly better (the interval of the difference is above 0), it becomes the backbone for rungs 1–8; otherwise DINOv2-small stays. Both rows go in the report. Result: `docs/quick-tests/backbone.md`.
+The team lead chose DINOv3-small as the backbone for rungs 1–8 ([Decision 2](design.md#decisions)); its licence (Meta's DINOv3 License) was read first and is summarised in `specs/113-dinov3-backbone/research.md`. This quick test still compares it with DINOv2-small, so the report can show the choice was sound. Both are used frozen, with the CLS token as the fingerprint; each SOP **validation** picture searches the others by nearest neighbour; we compare Recall@1 with a paired bootstrap interval. The test set is not touched. Features are cached, so it takes about an hour. DINOv3 uses 16-pixel squares instead of 14. If DINOv2-small is clearly better (the interval of the difference is above 0 in its favour), the team lead decides again. Both rows go in the report. Result: `docs/quick-tests/backbone.md`.
 
 ## 3. How training runs
 
@@ -114,7 +114,7 @@ Before rungs 1–2, we check whether the newer DINOv3-small beats DINOv2-small (
 | Item | Estimate |
 |---|---|
 | Frozen feature extraction (rungs 1–2), SOP | < 1 h, cached once |
-| One fine-tuning epoch, SOP, DINOv2-small, last 2 blocks | 15–40 min laptop MPS; less on a cloud GPU |
+| One fine-tuning epoch, SOP, DINOv3-small, last 2 blocks | 15–40 min laptop MPS; less on a cloud GPU |
 | Rung 0 (ResNet-18 from scratch, 20 epochs) | 4–8 h laptop |
 | Search per rung (20 trials × ~3 short epochs on subset) | 3–6 h |
 | Whole ladder | ~40–80 h in total → training runs in Kaggle or Colab notebooks ([Decision 11](design.md#decisions)); the quick test measures one epoch on each |
@@ -122,7 +122,7 @@ Before rungs 1–2, we check whether the newer DINOv3-small beats DINOv2-small (
 ### 3.4 Threshold and export (`train-threshold`)
 
 - One threshold per live model: maximise F1 for "named correctly vs not named" with precision ≥ 0.95 on validation (SOP validation for the generic model; s3 for the stage-2 model).
-- Export to `artifacts/zen-ft/`: `model.safetensors`, `manifest.json` (name, `trained_by: "us"`, size, threshold, sha256, source run, scores) and a gallery for our trained items. `artifacts/dinov2-frozen/` is exported the same way for the trained/untrained switch.
+- Export to `artifacts/zen-ft/`: `model.safetensors`, `manifest.json` (name, `trained_by: "us"`, size, threshold, sha256, source run, scores) and a gallery for our trained items. `artifacts/dinov3-frozen/` is exported the same way for the trained/untrained switch.
 - Export refuses a model whose validation Recall@1 is below rung 1's.
 
 ## 4. Recording Zen Lookalikes
@@ -133,7 +133,7 @@ Our own dataset of lookalike items. Objects only: **no people, faces or voices**
 - At least **4 lookalike groups** of 3–4 items each, all owned by the team (for example steel water bottles, white chargers, black earbud cases, keys on similar rings).
 - Plus 6–10 **distinct items** (bag, medicine box, mug) for reminders and "did I" trials.
 - Each item has an ID `<group>_<owner>_<n>`, with owners as m1–m4 (for example `bottle_m1_a`). No real names.
-- Quick test "Lookalike difficulty" checks a group is hard: the untrained DINOv2's Recall@1 within the group must be clearly below 1.0.
+- Quick test "Lookalike difficulty" checks a group is hard: the untrained DINOv3-small's Recall@1 within the group must be clearly below 1.0.
 
 **Sessions**
 
@@ -306,7 +306,7 @@ s4 and the headset clips are recorded last and not opened until the final evalua
 | Rung | Technique | Recall@1 (95% CI) | Recall@5 | MAP@R | Δ Recall@1 vs previous (95% CI) | Trained weights | ms per picture | Run |
 |---|---|---|---|---|---|---|---|---|
 | 0 | From scratch | — | — | — | — | — | — | — |
-| 1 | Frozen DINOv2 + kNN | — | — | — | — | — | — | — |
+| 1 | Frozen DINOv3-small + kNN | — | — | — | — | — | — | — |
 | 2 | Linear probe | — | — | — | — | — | — | — |
 | 3 | Fine-tune last 2 blocks | — | — | — | vs 1 | — | — | — |
 | 4 | + batch-hard | — | — | — | vs 3 | — | — | — |
@@ -347,8 +347,8 @@ Also:
 | Model | Trained by | Used for | Licence (to verify from the official source) |
 |---|---|---|---|
 | Zen fingerprint model (`zen-ft`) | **Us** | Which one is mine, reminders, teaching items | Ours |
-| DINOv2-small, frozen (`dinov2-frozen`) | Pretrained (Meta AI, Oquab et al., 2023) | Backbone; the "untrained" side of the switch | Apache 2.0 |
-| DINOv3-small (only if quick test "Backbone" picks it) | Pretrained (Meta AI, Siméoni et al., 2025) | Backbone instead of DINOv2-small | DINOv3 License (Meta's own; gated download) |
+| DINOv2-small | Pretrained (Meta AI, Oquab et al., 2023) | Comparison in quick test "Backbone" | Apache 2.0 |
+| DINOv3-small, frozen (`dinov3-frozen`) | Pretrained (Meta AI, Siméoni et al., 2025) | Backbone for rungs 1–8; the "untrained" side of the switch | DINOv3 License (Meta's own; read 2026-11-28, summary in `specs/113-dinov3-backbone/research.md`) |
 | YOLO-World detector | Pretrained (Cheng et al., 2024; Ultralytics) | Finding objects | AGPL-3.0: fine for a course project; re-check for any other use |
 | YuNet + SFace | Pretrained (OpenCV model zoo) | Finding and recognising faces | YuNet MIT, SFace Apache 2.0 |
 | Cloud speech-to-text | Pretrained by the provider; runs in the cloud | Speech to text (main path) | Provider terms, read before the first request |

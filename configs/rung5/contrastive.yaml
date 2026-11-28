@@ -9,7 +9,7 @@ splits:
 label_rule: sop_product
 eval_protocol: leave_one_out
 image_size: 224
-backbone: {name: dinov2_small, pretrained: true}
+backbone: {name: dinov3_small, pretrained: true}
 model: {unfreeze_blocks: 2, embed_dim: 128}
 training:
   loss: contrastive

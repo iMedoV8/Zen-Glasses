@@ -54,7 +54,7 @@ flowchart LR
 src/zen_glasses/
 ├── config.py          # settings for the brain (from configs/app.yaml and environment variables)
 ├── data/              # SOP download, video → crops, blur and duplicate filters, splits, P×K sampler
-├── models/            # backbones (ResNet-18, DINOv2), projection head, losses, miners, Embedder
+├── models/            # backbones (ResNet-18, DINOv3, DINOv2), projection head, losses, miners, Embedder
 ├── train/             # the training runner, Optuna search, augmentation, run records
 ├── evaluate/          # Recall@K, MAP@R, bootstrap intervals, threshold, result tables
 ├── export/            # writes model packages to artifacts/
@@ -81,7 +81,7 @@ tests/                 # tests, plus test_repo_hygiene.py
 
 ```python
 class Embedder(Protocol):  # models/embedder.py: pictures in, fingerprints out
-    name: str  # "zen-ft" or "dinov2-frozen"
+    name: str  # "zen-ft" or "dinov3-frozen"
     dim: int
 
     def embed(self, crops: list[np.ndarray]) -> np.ndarray: ...  # (n, dim), L2-normalised
@@ -246,7 +246,7 @@ data/                               # never committed
   examples/<entity_id>/<uuid>.jpg   # teaching crops
   videos/<uuid>.mp4                 # uploaded videos (deleted after processing)
 artifacts/                          # model packages for the brain (never committed)
-  zen-ft/  dinov2-frozen/  sface/  yunet/
+  zen-ft/  dinov3-frozen/  sface/  yunet/
 datasets/                           # training and test data (never committed)
 splits/                             # committed: split lists (small text files)
 ```
@@ -312,7 +312,7 @@ Screen design follows the "System" section of the [design](design.md#system). St
 ┌──────────────────────────────────────────────┬──────────────────────────────┐
 │  WEARER'S VIEW (mirror)                       │ MODEL                        │
 │  ┌──────────────────────────────────────┐    │ ◉ Trained by us (zen-ft)     │
-│  │  [Sara's bottle 0.93]                 │    │ ○ Pretrained DINOv2 (frozen) │
+│  │  [Sara's bottle 0.93]                 │    │ ○ Pretrained DINOv3 (frozen) │
 │  │  [— 0.41 not sure]   [— 0.38]         │    │ threshold 0.62               │
 │  │  [Omar 0.71]                          │    ├──────────────────────────────┤
 │  └──────────────────────────────────────┘    │ LIVE LOG                     │
