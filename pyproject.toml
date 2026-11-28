@@ -2,7 +2,7 @@
 name = "zen-glasses"
 version = "0.1.0"
 description = "Zen Glasses: smart glasses that tell lookalike belongings apart, remember where they were seen and remind you. CS366 course project."
-requires-python = ">=3.11,<3.13"
+requires-python = ">=3.11,<3.14"
 dependencies = [
     "clip",
     "matplotlib>=3.8",
