@@ -29,6 +29,15 @@ class ConfigError(ValueError):
     """A setting in the config is missing or unsupported."""
 
 
+_LOSS_PARAMS = {
+    "contrastive": ("pos_margin", "neg_margin"),
+    "triplet": ("margin",),
+    "multi_similarity": ("alpha", "beta", "base", "epsilon"),
+    "arcface": ("margin", "scale"),
+    "supcon": ("temperature",),
+}
+
+
 def _check_keys(settings, *required, section="", optional=()):
     prefix = f"{section}." if section else ""
     allowed = required + optional
@@ -213,14 +222,17 @@ def _check_fine_tune(cfg: dict) -> None:
         "weight_decay",
         "seed",
         section="training",
-        optional=("augment", "patience", "schedule", "mixed_precision"),
+        optional=("augment", "patience", "schedule", "mixed_precision", "loss_params"),
     )
-    if training["loss"] in ("contrastive", "multi_similarity", "arcface", "supcon"):
-        raise ConfigError(f"training.loss: {training['loss']} is not built yet (task 107). Use triplet.")
-    if training["loss"] != "triplet":
-        raise ConfigError("training.loss: expected triplet")
-    if training["miner"] not in ("random", "batch_hard"):
-        raise ConfigError("training.miner: expected random or batch_hard")
+    loss = training["loss"]
+    if not isinstance(loss, str) or loss not in _LOSS_PARAMS:
+        raise ConfigError(f"training.loss: expected one of {', '.join(_LOSS_PARAMS)}")
+    _check_keys(training.get("loss_params", {}), section="training.loss_params", optional=_LOSS_PARAMS[loss])
+    if loss == "triplet":
+        if training["miner"] not in ("random", "batch_hard"):
+            raise ConfigError("training.miner: expected random or batch_hard")
+    elif training["miner"] != "none":
+        raise ConfigError("training.miner: expected none for losses other than triplet")
     _check_augment(training.get("augment", "standard"))
     if "schedule" in training:
         _check_schedule(training["schedule"])
@@ -229,7 +241,8 @@ def _check_fine_tune(cfg: dict) -> None:
 
     batch, lr = training["batch"], training["lr"]
     _check_keys(batch, "p", "k", section="training.batch")
-    _check_keys(lr, "head", "backbone", section="training.lr")
+    lr_keys = ("head", "backbone", "loss") if loss == "arcface" else ("head", "backbone")
+    _check_keys(lr, *lr_keys, section="training.lr")
     _check_int(batch["p"], "training.batch.p", 2)
     _check_int(batch["k"], "training.batch.k", 1)
     for key in ("batches_per_epoch", "patience"):
@@ -239,8 +252,8 @@ def _check_fine_tune(cfg: dict) -> None:
     if type(training["seed"]) is not int:
         raise ConfigError("training.seed: expected an integer")
     _check_number(training["margin"], "training.margin")
-    _check_number(lr["head"], "training.lr.head")
-    _check_number(lr["backbone"], "training.lr.backbone")
+    for key in lr_keys:
+        _check_number(lr[key], f"training.lr.{key}")
     _check_number(training["weight_decay"], "training.weight_decay", allow_zero=True)
 
 

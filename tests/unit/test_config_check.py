@@ -54,7 +54,7 @@ def test_check_config_names_unknown_key(config, section):
         (("backbone", "pretrained"), True, r"backbone\.pretrained"),
         (("backbone", "name"), "resnet18", r"model\.unfreeze_blocks"),
         (("training", "miner"), "semi_hard", r"training\.miner"),
-        (("training", "loss"), "arcface", r"training\.loss.*not built yet.*107"),
+        (("training", "loss"), "circle", r"training\.loss"),
     ],
 )
 def test_check_config_rejects_unsupported_settings(config, keys, value, message):
@@ -297,3 +297,65 @@ def test_check_config_rejects_invalid_search_space_entries(config_with_search, e
     config_with_search["search"]["space"]["lr.backbone"] = entry
     with pytest.raises(ConfigError, match=r"search\.space\.lr\.backbone"):
         check_config(config_with_search)
+
+
+@pytest.fixture(
+    params=[
+        ("contrastive", {"pos_margin": 0, "neg_margin": 0.5}, "temperature"),
+        ("triplet", {"margin": 0.2}, "epsilon"),
+        ("multi_similarity", {"alpha": 2, "beta": 50, "base": 0.5, "epsilon": 0.1}, "margin"),
+        ("arcface", {"margin": 28.6, "scale": 64}, "pos_margin"),
+        ("supcon", {"temperature": 0.1}, "scale"),
+    ],
+    ids=["contrastive", "triplet", "multi_similarity", "arcface", "supcon"],
+)
+def config_with_loss(config, request):
+    loss, params, wrong_key = request.param
+    training = config["training"]
+    training.update(loss=loss, loss_params=params.copy(), miner="batch_hard" if loss == "triplet" else "none")
+    if loss == "arcface":
+        training["lr"]["loss"] = 0.01
+    return config, wrong_key
+
+
+def test_check_config_accepts_rung5_losses(config_with_loss):
+    cfg, _ = config_with_loss
+    check_config(cfg)
+
+
+def test_check_config_checks_params_for_the_selected_loss(config_with_loss):
+    cfg, wrong_key = config_with_loss
+    cfg["training"]["loss_params"][wrong_key] = 0.1
+    with pytest.raises(ConfigError, match=rf"training\.loss_params\.{wrong_key}: unknown key"):
+        check_config(cfg)
+
+
+@pytest.mark.parametrize("loss", ["contrastive", "multi_similarity", "arcface", "supcon"])
+@pytest.mark.parametrize("miner", ["batch_hard", "random"])
+def test_check_config_refuses_triplet_miners_for_other_losses(config, loss, miner):
+    config["training"].update(loss=loss, miner=miner)
+    if loss == "arcface":
+        config["training"]["lr"]["loss"] = 0.01
+    with pytest.raises(ConfigError, match=r"training\.miner.*none"):
+        check_config(config)
+
+
+def test_check_config_refuses_no_miner_for_triplet(config):
+    config["training"]["miner"] = "none"
+    with pytest.raises(ConfigError, match=r"training\.miner.*random.*batch_hard"):
+        check_config(config)
+
+
+@pytest.mark.parametrize("rate", [None, 0])
+def test_check_config_requires_a_positive_arcface_loss_rate(config, rate):
+    config["training"].update(loss="arcface", miner="none")
+    if rate is not None:
+        config["training"]["lr"]["loss"] = rate
+    with pytest.raises(ConfigError, match=r"training\.lr\.loss"):
+        check_config(config)
+
+
+def test_check_config_refuses_loss_rate_without_arcface(config):
+    config["training"]["lr"]["loss"] = 0.01
+    with pytest.raises(ConfigError, match=r"training\.lr\.loss: unknown key"):
+        check_config(config)

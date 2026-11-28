@@ -1,0 +1,40 @@
+data_dir: datasets/sop
+run_name: rung5_arcface
+rung: 5
+method: fine_tune
+splits:
+  train: splits/sop_v1/train.txt
+  val: splits/sop_v1/val.txt
+  test: splits/sop_v1/test.txt
+label_rule: sop_product
+eval_protocol: leave_one_out
+image_size: 224
+backbone: {name: dinov2_small, pretrained: true}
+model: {unfreeze_blocks: 2, embed_dim: 128}
+training:
+  loss: arcface
+  loss_params: {margin: 28.6, scale: 64}  # ArcFace margin is in degrees.
+  margin: 0.2
+  miner: none
+  augment: standard
+  batch: {p: 32, k: 4}
+  batches_per_epoch: null
+  epochs: 20
+  patience: 3
+  lr: {head: 1.0e-3, backbone: 1.0e-5, loss: 1.0e-2}
+  weight_decay: 0.05
+  schedule: {kind: cosine, warmup_epochs: 1}
+  mixed_precision: bf16
+  seed: 0
+search:
+  trials: 20
+  subset: 0.3
+  epochs: 3
+  seed: 0
+  split: val
+  space:
+    lr.backbone: {type: log_float, low: 1.0e-6, high: 1.0e-4}
+    training.weight_decay: {type: float, low: 0.01, high: 0.1}
+    training.batch.p: {type: choice, values: [16, 32, 64]}
+    loss_params.margin: {type: float, low: 10, high: 40}
+    loss_params.scale: {type: float, low: 16, high: 64}
