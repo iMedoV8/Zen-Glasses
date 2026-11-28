@@ -138,6 +138,8 @@ ZEN_DEVICE=cpu uv run python -m zen_glasses.train.search --config runs/fake_rung
 
 Once SOP is ready, compare the five rung 5 losses by running the search for each [rung 5 config](../configs/rung5/). Each gets the same search budget and saves its own `trials.csv`.
 
+Rung 6 compares how much of DINOv2 to fine-tune: the last 2 blocks, all of it, or LoRA with rank 4, 8 or 16, each with and without layer-wise learning-rate decay ([rung 6 configs](../configs/rung6/), ten variants). Every run records how many weights it trained (`trainable_params` in `metadata.json`) and how long it took (`epoch_seconds` in `log.csv`, `train_seconds` in `metadata.json`). Before the real runs, set the loss block in all ten files to the rung 5 winner.
+
 After smoke, run rung 1 (frozen nearest neighbour) and rung 2 (linear probe) on the fake crops. Each writes validation scores to `scores.json` in its run folder. You can also export the frozen stand-in from the rung 1 run.
 
 ```sh

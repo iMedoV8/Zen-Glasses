@@ -14,6 +14,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from zen_glasses.models.backbones import build_backbone, set_trainable
+from zen_glasses.models.lora import apply_lora
 
 
 def load_backbone(name: str, pretrained: bool, image_size: int) -> nn.Module:
@@ -42,10 +43,13 @@ class EmbeddingModel(nn.Module):
         image_size: int,
         embed_dim: int = 128,
         unfreeze_blocks: int | Literal["all"] = 2,
+        lora: dict | None = None,
     ):
         super().__init__()
         self.backbone = build_backbone(name, pretrained, image_size)
         set_trainable(self.backbone, unfreeze_blocks)
+        if lora:
+            apply_lora(self.backbone, lora["rank"], lora["alpha"])
         self.head = ProjectionHead(self.backbone.num_features, embed_dim)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -63,6 +67,7 @@ def load_trained(run_dir: str | Path, device) -> tuple[EmbeddingModel, dict]:
         image_size=ckpt["image_size"],
         embed_dim=ckpt["embed_dim"],
         unfreeze_blocks=ckpt["unfreeze_blocks"],
+        lora=ckpt.get("lora"),
     )
     model.load_state_dict(ckpt["state_dict"])
     return model.to(device).eval(), ckpt
