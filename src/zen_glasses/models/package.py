@@ -1,4 +1,4 @@
-"""Load a verified model package for the brain: frozen (dinov3-frozen or dinov2-frozen) or trained by us (zen-ft)."""
+"""Load a verified model package for the brain: frozen (dinov3-frozen, dinov2-frozen) or ours (zen-ft)."""
 
 import hashlib
 import json
