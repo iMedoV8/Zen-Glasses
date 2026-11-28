@@ -6,7 +6,7 @@ import urllib.request
 from itertools import combinations
 from pathlib import Path
 from shutil import copytree
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
 import yaml
@@ -112,10 +112,33 @@ def test_data_sop_download_writes_splits(tmp_path, fake_sop, keep_zip):
 def test_data_sop_download_prints_sha256_when_missing(tmp_path, fake_sop, capsys):
     _, _, config = fake_sop
     checksum = config["sha256"]
-    _run(tmp_path, dict(config, sha256=None))
+    _run(tmp_path, dict(config, sha256=None), "--trust-first-download")
 
     assert checksum in capsys.readouterr().out
     assert (_split_dir(config) / "test.txt").is_file()
+
+
+def test_security_upload_checks_sha256_missing_fails_closed(tmp_path, fake_sop, capsys):
+    _, archive, config = fake_sop
+    with pytest.raises(SystemExit, match="trust-first-download"):
+        _run(tmp_path, dict(config, sha256=None))
+
+    assert config["sha256"] in capsys.readouterr().out
+    assert not Path(config["data_dir"]).exists()
+    assert not _split_dir(config).exists()
+
+
+def test_security_upload_checks_zip_bomb(tmp_path, fake_sop):
+    _, archive, config = fake_sop
+    with ZipFile(archive, "a", compression=ZIP_DEFLATED) as zipped:
+        zipped.writestr("Stanford_Online_Products/bomb.bin", b"\0" * (8 * archive.stat().st_size))
+    config.update(size_bytes=archive.stat().st_size, sha256=hashlib.sha256(archive.read_bytes()).hexdigest())
+
+    with pytest.raises(SystemExit, match="unpack"):
+        _run(tmp_path, config)
+
+    assert not Path(config["data_dir"]).exists()
+    assert not list(tmp_path.rglob("bomb.bin"))
 
 
 def test_data_sop_download_checks_sha256(tmp_path, fake_sop):

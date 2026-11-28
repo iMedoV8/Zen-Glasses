@@ -7,7 +7,6 @@ import re
 import stat
 import urllib.request
 from pathlib import Path, PurePosixPath
-from shutil import copyfileobj
 from tempfile import TemporaryDirectory
 from zipfile import BadZipFile, ZipFile
 
@@ -17,6 +16,7 @@ from zen_glasses.common import ROOT
 
 ARCHIVE_DIR = "Stanford_Online_Products"
 CHUNK_SIZE = 1 << 20
+MAX_MEMBERS = 300_000  # SOP has about 120,000 pictures plus a few folders
 EBAY_HEADER = "image_id class_id super_class_id path".split()
 CONFIG_KEYS = (
     "url",
@@ -81,13 +81,21 @@ def _relative_path(name: str) -> PurePosixPath:
     return path
 
 
-def safe_extract(zip_path: Path, data_dir: Path) -> None:
-    """Unpack into a temporary directory and strip the SOP wrapper folder."""
+def safe_extract(zip_path: Path, data_dir: Path, max_bytes: int) -> None:
+    """Unpack into a temporary directory and strip the SOP wrapper folder.
+
+    A hostile zip can claim small sizes and unpack to far more (a "zip bomb"), so the
+    number of entries and the bytes actually written are both capped.
+    """
     data_dir.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=data_dir.parent) as temp, ZipFile(zip_path) as zipped:
         unpacked = Path(temp) / "sop"
         unpacked.mkdir()
-        for member in zipped.infolist():
+        members = zipped.infolist()
+        if len(members) > MAX_MEMBERS or sum(member.file_size for member in members) > max_bytes:
+            raise ValueError(f"SOP ZIP would unpack to more than {max_bytes} bytes or {MAX_MEMBERS} files")
+        written = 0
+        for member in members:
             parts = _relative_path(member.orig_filename).parts
             if stat.S_ISLNK(member.external_attr >> 16):
                 raise ValueError(f"SOP ZIP cannot contain a symbolic link: {member.filename}")
@@ -99,7 +107,11 @@ def safe_extract(zip_path: Path, data_dir: Path) -> None:
             else:
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 with zipped.open(member) as source, destination.open("xb") as output:
-                    copyfileobj(source, output, CHUNK_SIZE)
+                    for chunk in iter(lambda: source.read(CHUNK_SIZE), b""):
+                        written += len(chunk)
+                        if written > max_bytes:
+                            raise ValueError(f"SOP ZIP would unpack to more than {max_bytes} bytes")
+                        output.write(chunk)
         for name in ("Ebay_train.txt", "Ebay_test.txt"):
             if not (unpacked / name).is_file():
                 raise ValueError(f"SOP ZIP is missing {name}")
@@ -217,6 +229,11 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--keep-zip", action="store_true", help="Keep the ZIP after writing splits.")
+    parser.add_argument(
+        "--trust-first-download",
+        action="store_true",
+        help="Unpack although the config has no sha256 yet (first download only).",
+    )
     args = parser.parse_args(argv)
     try:
         config = _read_config(args.config)
@@ -231,9 +248,14 @@ def main(argv: list[str] | None = None) -> None:
             expected = config["sha256"]
             if expected is None:
                 print(f"SOP sha256: {checksum}\nWrite this sha256 into {args.config}.")
+                if not args.trust_first_download:
+                    raise ValueError(
+                        "no sha256 in the config yet, so nothing was unpacked. Write the sha256 above into "
+                        "the config, or rerun with --trust-first-download for the very first download"
+                    )
             elif checksum != expected.lower():
                 raise ValueError(f"SOP sha256 mismatch: {archive} is the wrong download or was tampered with")
-            safe_extract(archive, data_dir)
+            safe_extract(archive, data_dir, max_bytes=2 * config["size_bytes"])
 
         train_rows = read_ebay_list(data_dir / "Ebay_train.txt")
         test_rows = read_ebay_list(data_dir / "Ebay_test.txt")

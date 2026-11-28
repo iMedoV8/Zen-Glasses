@@ -172,7 +172,7 @@ Run this once on the laptop (about 3.1 GB from Stanford's official FTP server; i
 uv run python -m zen_glasses.data.sop --config configs/data_sop.yaml
 ```
 
-It checks the download's size and sha256 against `configs/data_sop.yaml`, unpacks it safely into `datasets/sop/` (ignored by git), keeps SOP's official train and test split, takes 10% of the training products as validation (seed 0), and writes `splits/sop_v1/train.txt`, `val.txt` and `test.txt`. The split files are committed, so everyone uses the same split. `sop_v1` is frozen: a different split must be saved as `sop_v2`. Add `--keep-zip` to keep the zip (for uploading SOP to Kaggle or Google Drive).
+The very first time, `configs/data_sop.yaml` has no sha256 yet: the command prints the download's sha256 and stops without unpacking. Write it into the config (or, for that first download only, rerun with `--trust-first-download`). After that it checks the download's size and sha256 against the config, refuses a zip that would unpack to more than twice its size, unpacks it safely into `datasets/sop/` (ignored by git), keeps SOP's official train and test split, takes 10% of the training products as validation (seed 0), and writes `splits/sop_v1/train.txt`, `val.txt` and `test.txt`. The split files are committed, so everyone uses the same split. `sop_v1` is frozen: a different split must be saved as `sop_v2`. Add `--keep-zip` to keep the zip (for uploading SOP to Kaggle or Google Drive).
 
 ### Training in a notebook (Kaggle or Colab)
 

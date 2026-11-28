@@ -17,7 +17,7 @@ One command gets SOP from Stanford, proves the download is the right file, unpac
 
 ### User Story 1 - Get SOP and its splits with one command (Priority: P1)
 
-1. **Given** `configs/data_sop.yaml` with the official URL and no checksum yet, **When** the command runs, **Then** it downloads the zip to `datasets/`, checks its size, prints its sha256 and says to write it into the config, unpacks it into `datasets/sop/`, and writes `splits/sop_v1/{train,val,test}.txt`.
+1. **Given** `configs/data_sop.yaml` with the official URL and no checksum yet, **When** the command runs, **Then** it downloads the zip to `datasets/`, checks its size, prints its sha256 and stops without unpacking (fail closed). With `--trust-first-download` (first download only) it unpacks into `datasets/sop/` and writes `splits/sop_v1/{train,val,test}.txt`; the printed sha256 then goes into the config.
 2. **Given** a checksum in the config, **When** the downloaded file's sha256 differs, **Then** it stops, deletes nothing else, and says the download is wrong or was tampered with.
 3. **Given** `datasets/sop/` already holds SOP, **When** it runs again, **Then** it does not download again and writes the same split files byte for byte.
 
@@ -28,6 +28,7 @@ One command gets SOP from Stanford, proves the download is the right file, unpac
 
 ### Edge Cases
 
+- A zip that would unpack to more than twice its download size, or to more than 300,000 files, is refused (a zip bomb).
 - A zip entry with an absolute path or `..` is refused (a hostile zip cannot write outside `datasets/sop/`).
 - If one product (class id) maps to two file-name prefixes, or two products share one, the command stops: the label rule would be wrong.
 - Tests never download: they build a tiny fake SOP zip and read it from a `file://` address.
