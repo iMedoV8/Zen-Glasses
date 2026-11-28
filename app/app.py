@@ -204,10 +204,22 @@ with tab2:
 # ---------------- Tab 3: watch it learn ----------------
 with tab3:
     st.subheader("Watch it learn")
-    gif = run_dir / "watch_it_learn.gif"
-    if gif.exists():
+    gif, mp4 = run_dir / "watch_it_learn.gif", run_dir / "watch_it_learn.mp4"
+    figure, separation = run_dir / "watch_it_learn_figure.png", run_dir / "separation.csv"
+    if mp4.exists():
+        st.video(str(mp4))
+    elif gif.exists():
         st.image(str(gif), width="stretch")
-    else:
+    if figure.exists():
+        st.image(str(figure), caption="Before and after training", width="stretch")
+    if separation.exists():
+        table = pd.read_csv(separation)
+        if not table.empty:
+            st.markdown(
+                "**How far apart the lookalikes are** (same item vs different items; a bigger gap is better)"
+            )
+            st.line_chart(table.pivot(index="epoch", columns="group", values="gap"))
+    if not gif.exists():
         st.info(
             f"Run `uv run python -m zen_glasses.train.animation --config {CONFIG}` to create the animation."
         )

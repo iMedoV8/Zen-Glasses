@@ -146,6 +146,8 @@ Rung 8 adapts the model to our own items: it starts from rung 7's best checkpoin
 
 The finished model goes to the brain as a package with a "sure enough to say a name" threshold, chosen on validation so that at least 95% of the names said are right: `uv run python -m zen_glasses.export --config configs/rung8.yaml --name zen-ft --baseline runs/rung1`. It writes `artifacts/zen-ft/` (weights, `manifest.json` with `trained_by: "us"`, `gallery.npz` of our items, and `threshold_table.csv` with precision and coverage at each threshold). Export refuses a model whose validation Recall@1 is below rung 1's on the same split.
 
+To watch training work, run `uv run python -m zen_glasses.train.animation --config <config>` (add `--group bottles` for one lookalike group). It writes `watch_it_learn.gif`, `watch_it_learn.mp4` (when ffmpeg is installed), `watch_it_learn_figure.png` (before and after, for the report) and `separation.csv` (how similar pictures of the same item are versus different items, per epoch) in the run folder. The lab app's "Watch it learn" tab shows them.
+
 After smoke, run rung 1 (frozen nearest neighbour) and rung 2 (linear probe) on the fake crops. Each writes validation scores to `scores.json` in its run folder. You can also try exporting the frozen stand-in from the rung 1 run, but expect a refusal: the random-weight stand-in never reaches the 95% precision the threshold needs, which is the rule working (with real DINOv2 on SOP it is reached).
 
 ```sh
