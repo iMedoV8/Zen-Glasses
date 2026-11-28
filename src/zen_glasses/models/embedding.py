@@ -6,48 +6,60 @@ and keeps most of what a pretrained model already knows.
 
 from __future__ import annotations
 
-import timm
+from pathlib import Path
+from typing import Literal
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from zen_glasses.models.backbones import build_backbone, set_trainable
+
 
 def load_backbone(name: str, pretrained: bool, image_size: int) -> nn.Module:
-    """Build the configured model without its classification head."""
-    return timm.create_model(name, pretrained=pretrained, num_classes=0, img_size=image_size)
+    """Build a backbone through the task 001 interface."""
+    return build_backbone(name, pretrained, image_size)
+
+
+class ProjectionHead(nn.Sequential):
+    """Turn backbone features into the requested number of features."""
+
+    def __init__(self, in_dim: int, embed_dim: int):
+        super().__init__(
+            nn.Linear(in_dim, in_dim),
+            nn.BatchNorm1d(in_dim),
+            nn.ReLU(),
+            nn.Linear(in_dim, embed_dim),
+        )
 
 
 class EmbeddingModel(nn.Module):
     def __init__(
-        self, *, name: str, pretrained: bool, image_size: int, embed_dim: int = 128, unfreeze_blocks: int = 2
+        self,
+        *,
+        name: str,
+        pretrained: bool,
+        image_size: int,
+        embed_dim: int = 128,
+        unfreeze_blocks: int | Literal["all"] = 2,
     ):
         super().__init__()
-        self.backbone = load_backbone(name, pretrained, image_size)
-        feat_dim = self.backbone.num_features
-        self.head = nn.Sequential(
-            nn.Linear(feat_dim, 256),
-            nn.GELU(),
-            nn.Linear(256, embed_dim),
-        )
-        # Freeze everything, then unfreeze the last few blocks.
-        for p in self.backbone.parameters():
-            p.requires_grad = False
-        if unfreeze_blocks > 0:
-            for block in self.backbone.blocks[-unfreeze_blocks:]:
-                for p in block.parameters():
-                    p.requires_grad = True
-            for p in self.backbone.norm.parameters():
-                p.requires_grad = True
+        self.backbone = build_backbone(name, pretrained, image_size)
+        set_trainable(self.backbone, unfreeze_blocks)
+        self.head = ProjectionHead(self.backbone.num_features, embed_dim)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return F.normalize(self.head(self.backbone(x)), dim=1)
 
 
-def load_trained(run_dir: str, device, *, name: str, pretrained: bool) -> tuple[EmbeddingModel, dict]:
-    ckpt = torch.load(f"{run_dir}/best.pt", map_location="cpu", weights_only=True)
+def load_trained(run_dir: str | Path, device) -> tuple[EmbeddingModel, dict]:
+    """Rebuild the model from the saved weights and settings."""
+    ckpt = torch.load(Path(run_dir) / "best.pt", map_location="cpu", weights_only=True)
+    if "backbone_name" not in ckpt:
+        raise ValueError("This is a task 001 checkpoint. Run training again to create a new checkpoint.")
     model = EmbeddingModel(
-        name=name,
-        pretrained=pretrained,
+        name=ckpt["backbone_name"],
+        pretrained=False,
         image_size=ckpt["image_size"],
         embed_dim=ckpt["embed_dim"],
         unfreeze_blocks=ckpt["unfreeze_blocks"],

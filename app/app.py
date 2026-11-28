@@ -18,7 +18,7 @@ import streamlit as st
 
 from zen_glasses.common import embed_images, load_config, object_scores, set_seed
 from zen_glasses.memory.last_seen import last_seen
-from zen_glasses.models.embedding import load_backbone
+from zen_glasses.models.backbones import build_backbone
 from zen_glasses.perception.detect import square_crop
 from zen_glasses.perception.video_memory import Memory
 
@@ -41,7 +41,7 @@ def get_baseline(config_path: str):
     g = np.load(Path(c["run_dir"]) / "gallery_frozen.npz")
     if not c["backbone"]["pretrained"]:
         set_seed(c["training"]["seed"])
-    model = load_backbone(image_size=c["image_size"], **c["backbone"]).to(mem.device).eval()
+    model = build_backbone(image_size=c["image_size"], **c["backbone"]).to(mem.device).eval()
     return model, g["emb"], list(g["labels"])
 
 

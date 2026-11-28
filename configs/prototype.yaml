@@ -14,9 +14,13 @@ splits:
 
 frames_per_second: 5    # how many frames to keep per second of video
 image_size: 224
+rung: null
 backbone:
   name: vit_small_patch14_dinov2.lvd142m
   pretrained: true
+model:
+  unfreeze_blocks: 2        # how many of the last transformer blocks to fine-tune
+  embed_dim: 128
 
 # Every physical object the system should know.
 #   id:     folder name used in data/raw/<session>/<id>/
@@ -35,13 +39,12 @@ objects:
   - {id: keys,         name: "Keys",           group: keys, prompt: keys}
 
 training:
-  epochs: 20
-  batches_per_epoch: 40
-  objects_per_batch: 8      # P in "P x K" sampling
-  images_per_object: 8      # K in "P x K" sampling
-  learning_rate: 0.0003
-  backbone_learning_rate: 0.00001
-  unfreeze_blocks: 2        # how many of the last transformer blocks to fine-tune
-  embed_dim: 128
+  loss: triplet
   margin: 0.2
+  miner: batch_hard
+  batch: {p: 8, k: 8}       # P objects with K pictures each
+  batches_per_epoch: 40
+  epochs: 20
+  lr: {head: 3.0e-4, backbone: 1.0e-5}
+  weight_decay: 1.0e-4
   seed: 42

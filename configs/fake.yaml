@@ -10,9 +10,13 @@ splits:
   - s4
 frames_per_second: 5
 image_size: 64
+rung: null
 backbone:
   name: vit_tiny_patch16_224
   pretrained: false
+model:
+  unfreeze_blocks: 2
+  embed_dim: 128
 objects:
 - id: bottle_ahmed
   name: Ahmed's bottle
@@ -51,13 +55,12 @@ objects:
   group: keys
   prompt: keys
 training:
-  epochs: 2
-  batches_per_epoch: 2
-  objects_per_batch: 4
-  images_per_object: 2
-  learning_rate: 0.0003
-  backbone_learning_rate: 1.0e-05
-  unfreeze_blocks: 2
-  embed_dim: 128
+  loss: triplet
   margin: 0.2
+  miner: batch_hard
+  batch: {p: 4, k: 2}
+  batches_per_epoch: 2
+  epochs: 2
+  lr: {head: 3.0e-4, backbone: 1.0e-5}
+  weight_decay: 1.0e-4
   seed: 42
