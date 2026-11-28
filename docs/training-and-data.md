@@ -114,7 +114,7 @@ The team lead chose DINOv3-small as the backbone for rungs 1–8 ([Decision 2](d
 | Item | Estimate |
 |---|---|
 | Frozen feature extraction (rungs 1–2), SOP | < 1 h, cached once |
-| One fine-tuning epoch, SOP, DINOv3-small, last 2 blocks | 15–40 min laptop MPS; less on a cloud GPU |
+| One fine-tuning epoch, SOP, DINOv3-small, last 2 blocks | About 8 min on the laptop (MPS) before picture loading, measured in [quick test "Training time"](quick-tests/training-time.md); full fine-tuning does not fit in the laptop's 16 GB; cloud GPU not measured yet |
 | Rung 0 (ResNet-18 from scratch, 20 epochs) | 4–8 h laptop |
 | Search per rung (20 trials × ~3 short epochs on subset) | 3–6 h |
 | Whole ladder | ~40–80 h in total → training runs in Kaggle or Colab notebooks ([Decision 11](design.md#decisions)); the quick test measures one epoch on each |
