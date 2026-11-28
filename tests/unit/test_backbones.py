@@ -6,6 +6,8 @@ from torch import nn
 
 from zen_glasses.models.backbones import build_backbone, set_trainable
 from zen_glasses.models.embedding import EmbeddingModel, ProjectionHead, load_trained
+from zen_glasses.models.lora import LoRALinear, apply_lora
+from zen_glasses.train.param_groups import backbone_param_groups
 
 
 @pytest.fixture(autouse=True)
@@ -16,7 +18,7 @@ def block_network(monkeypatch):
     monkeypatch.setattr(socket.socket, "connect", reject_connection)
 
 
-@pytest.mark.parametrize(("name", "features"), [("resnet18", 512), ("stand_in", 192)])
+@pytest.mark.parametrize(("name", "features"), [("resnet18", 512), ("stand_in", 192), ("dinov3_small", 384)])
 def test_backbones_build_without_network(name, features):
     assert build_backbone(name, False, 64).num_features == features
 
@@ -26,6 +28,31 @@ def test_unknown_backbone_lists_the_supported_names():
         build_backbone("unknown", False, 64)
     for name in ("resnet18", "dinov2_small", "stand_in"):
         assert name in str(error.value)
+
+
+def test_dinov3_uses_cls_token():
+    vit = build_backbone("dinov3_small", False, 64).eval()
+    assert vit.global_pool == "token"
+    with torch.inference_mode():
+        assert vit(torch.zeros(2, 3, 64, 64)).shape == (2, 384)
+
+
+def test_dinov3_training_styles():
+    vit = build_backbone("dinov3_small", False, 64)
+    set_trainable(vit, 2)
+    expected = set(vit.blocks[-2:].parameters()) | set(vit.norm.parameters())
+    assert {parameter for parameter in vit.parameters() if parameter.requires_grad} == expected
+
+    set_trainable(vit, "all")
+    groups = backbone_param_groups(vit, 1.0, 0.9)
+    lowest = min(groups, key=lambda group: group["lr"])
+    lowest_ids = {id(parameter) for parameter in lowest["params"]}
+    for name in ("cls_token", "reg_token", "patch_embed.proj.weight"):
+        assert id(vit.get_parameter(name)) in lowest_ids
+
+    lora_vit = build_backbone("dinov3_small", False, 64)
+    assert apply_lora(lora_vit, 4, 8.0) == 12
+    assert all(isinstance(block.attn.qkv, LoRALinear) for block in lora_vit.blocks)
 
 
 def test_stand_in_refuses_pretrained_weights():

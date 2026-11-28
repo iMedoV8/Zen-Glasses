@@ -44,7 +44,7 @@ Glasses that remember what you see and remind you based on what you're looking a
 The training data is **Stanford Online Products** (SOP): public and documented, 120,000 images of 22,600 products, and the products used for testing never appear in training. Each **rung** of the ladder adds one technique and measures what it adds:
 
 0. ResNet-18 trained **from scratch** with triplet loss (shows what a pretrained start is worth, and counts as our own training).
-1. Frozen DINOv2-small + nearest neighbour (baseline A; a first version exists).
+1. Frozen DINOv3-small + nearest neighbour (baseline A; a first version exists).
 2. Frozen features + logistic regression (baseline B; a first version exists).
 3. Fine-tune the last 2 blocks with triplet loss and random triplets (a first version exists).
 4. + batch-hard mining (train on the hardest lookalikes in each batch).
@@ -138,7 +138,7 @@ The main choices and why, one line each. The full earlier write-ups are in [`arc
 | Decision | What we chose | Why | Status |
 |---|---|---|---|
 | Decision 1 | Deep metric learning (fingerprints + nearest neighbour), not a normal classifier | New items without retraining; can say "not sure" | Accepted |
-| Decision 2 | DINOv2-small as the main backbone, unless quick test "Backbone" shows frozen DINOv3-small clearly better on SOP validation data (then DINOv3-small, after its licence is read) | Strong pretrained features, small enough for a laptop; DINOv3 is newer but gated and under Meta's own licence, so we measure before switching | Accepted; confirmed by quick test "Backbone" |
+| Decision 2 | DINOv3-small (timm `vit_small_patch16_dinov3.lvd1689m`, CLS token) as the main backbone for rungs 1–8; DINOv2-small stays as the comparison in quick test "Backbone" | Newest strong pretrained features, small enough for a laptop, and 196 tokens per 224-pixel picture against DINOv2's 256. Its licence (Meta's DINOv3 License) was read first: use and changes allowed; a model we give away carries the licence; the report acknowledges DINOv3 | Accepted 2026-11-28 by the team lead (changed from DINOv2-small); quick test "Backbone" reports both, and if DINOv2-small is clearly better on validation, the team lead decides again |
 | Decision 3 | Stanford Online Products as the public training set | Public, documented, many lookalike products; unseen products in the test set | Accepted |
 | Decision 4 | Everything on the laptop | — | Replaced by Decision 13 |
 | Decision 5 | FastAPI brain with a WebSocket and one picture in flight | Simple Python server; pictures never pile up | Accepted |

@@ -14,7 +14,7 @@ import yaml
 from PIL import Image
 from torchvision import transforms
 
-from zen_glasses.models.backbones import BACKBONES
+from zen_glasses.models.backbones import BACKBONES, PATCH_SIZES, short_name
 
 ROOT = Path(__file__).resolve().parents[2]
 IMAGE_EXTS = {".jpg", ".jpeg", ".png"}
@@ -130,6 +130,10 @@ def check_config(cfg: dict) -> None:
         raise ConfigError("backbone.pretrained: expected true or false")
     if backbone["name"] in ("stand_in", BACKBONES["stand_in"]) and backbone["pretrained"]:
         raise ConfigError("backbone.pretrained: stand_in requires false")
+    short = short_name(backbone["name"])
+    patch = PATCH_SIZES.get(short)
+    if patch and (type(cfg["image_size"]) is not int or cfg["image_size"] % patch):
+        raise ConfigError(f"image_size: must be a multiple of {patch} for {short}")
 
     if method == "fine_tune":
         _check_fine_tune(cfg)

@@ -13,7 +13,7 @@ from safetensors.torch import save_file
 
 from zen_glasses.common import ROOT, embed_images, list_split, pick_device
 from zen_glasses.evaluate.threshold import pick_threshold
-from zen_glasses.models.backbones import BACKBONES, build_backbone
+from zen_glasses.models.backbones import build_backbone, short_name
 from zen_glasses.models.embedding import load_trained
 from zen_glasses.models.package import weights_sha256
 from zen_glasses.train.frozen import validation_guesses, validation_protocol
@@ -60,6 +60,12 @@ def write_package(
         manifest_path.replace(folder / manifest_path.name)
 
 
+def frozen_package_name(kind: str) -> str:
+    """The untrained package's name: dinov3-frozen, dinov2-frozen, or <backbone>-frozen."""
+    short = short_name(kind)
+    return {"dinov2_small": "dinov2-frozen", "dinov3_small": "dinov3-frozen"}.get(short, f"{short}-frozen")
+
+
 def export_frozen(cfg: dict, *, out: Path | None = None) -> Path:
     """Package a finished rung 1 run using its saved validation threshold."""
     if cfg.get("method") != "frozen_knn":
@@ -76,8 +82,8 @@ def export_frozen(cfg: dict, *, out: Path | None = None) -> Path:
 
     backbone = run_config["backbone"]
     kind, size = backbone["name"], run_config["image_size"]
-    name = "dinov2-frozen" if BACKBONES.get(kind, kind) == BACKBONES["dinov2_small"] else f"{kind}-frozen"
-    folder = ROOT / "artifacts" / "dinov2-frozen" if out is None else Path(out)
+    name = frozen_package_name(kind)
+    folder = ROOT / "artifacts" / name if out is None else Path(out)
     with torch.random.fork_rng(devices=[]):
         torch.manual_seed(metadata["seed"])
         model = build_backbone(image_size=size, **backbone)

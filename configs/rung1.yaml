@@ -7,4 +7,4 @@ splits:
   val: splits/sop_v1/val.txt
 label_rule: sop_product
 image_size: 224
-backbone: {name: dinov2_small, pretrained: true}
+backbone: {name: dinov3_small, pretrained: true}

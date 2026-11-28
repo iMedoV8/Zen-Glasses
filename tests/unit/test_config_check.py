@@ -515,3 +515,29 @@ def test_check_config_accepts_loso_sessions(config):
 def test_check_config_refuses_bad_loso_sessions(config, sessions):
     with pytest.raises(ConfigError, match=r"search\.loso_sessions"):
         check_config(_with_search(config, loso_sessions=sessions))
+
+
+@pytest.mark.parametrize(
+    ("backbone", "size", "patch"),
+    [("dinov3_small", 230, 16), ("dinov2_small", 230, 14), ("stand_in", 70, 16)],
+)
+def test_check_config_requires_image_size_to_fit_the_patch_size(config, backbone, size, patch):
+    config["backbone"] = {"name": backbone, "pretrained": backbone != "stand_in"}
+    config["image_size"] = 224 if backbone != "stand_in" else 64
+    check_config(config)
+    config["image_size"] = size
+    with pytest.raises(ConfigError, match=f"image_size.*multiple of {patch}"):
+        check_config(config)
+
+
+def test_pretrained_ladder_configs_use_dinov3_small():
+    configs = Path(__file__).resolve().parents[2] / "configs"
+    ladder = [configs / f"rung{rung}.yaml" for rung in range(1, 9) if (configs / f"rung{rung}.yaml").exists()]
+    ladder += sorted((configs / "rung5").glob("*.yaml")) + sorted((configs / "rung6").glob("*.yaml"))
+    assert len(ladder) >= 20
+    for path in ladder:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+        check_config(raw)
+        assert raw["backbone"]["name"] == "dinov3_small", path.name
+    rung0 = yaml.safe_load((configs / "rung0.yaml").read_text(encoding="utf-8"))
+    assert rung0["backbone"]["name"] == "resnet18"

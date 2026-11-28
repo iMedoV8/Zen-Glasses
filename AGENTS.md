@@ -31,7 +31,7 @@ The rules that gate every change are in [RULES.md](RULES.md).
 | Part | Choice | Status |
 |---|---|---|
 | Language and runner | Python 3.12, `uv` | In use |
-| Training | PyTorch + timm; DINOv2-small (or DINOv3-small if quick test "Backbone" says so); the training ladder rungs 0–8 ([training and data §2](docs/training-and-data.md#2-the-training-ladder)); Optuna; cross-validation | Decided |
+| Training | PyTorch + timm; DINOv3-small ([Decision 2](docs/design.md#decisions); DINOv2-small kept for comparison); the training ladder rungs 0–8 ([training and data §2](docs/training-and-data.md#2-the-training-ladder)); Optuna; cross-validation | Decided |
 | Datasets | Stanford Online Products; our own Zen Lookalikes (released with a datasheet); headset clips; voice command set | Decided |
 | Seeing | YOLO-World (objects); OpenCV YuNet + SFace (faces); all pretrained | Decided |
 | Voice | Cloud speech-to-text (faster-whisper on the laptop as the backup) → cloud language model with tool calling → simple fixed-phrase rules; typing always works | Decided (Decision 13, Decision 14) |

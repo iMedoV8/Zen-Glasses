@@ -60,7 +60,7 @@ A sequence of training experiments. Each step (a **rung**) keeps the best setup 
 | Rung | What it adds | In plain words |
 |---|---|---|
 | 0 | ResNet-18 trained from scratch with triplet loss | A model that starts knowing nothing. Shows how much a pretrained start helps |
-| 1 | Frozen DINOv2-small + nearest neighbour | A strong ready-made model used as-is: compare fingerprints, pick the closest |
+| 1 | Frozen DINOv3-small + nearest neighbour | A strong ready-made model used as-is: compare fingerprints, pick the closest |
 | 2 | Frozen features + logistic regression | The same model with a simple classifier on top |
 | 3 | Fine-tune the last 2 blocks with triplet loss | Start training the ready-made model on our task |
 | 4 | + batch-hard mining | Train mostly on the hardest lookalikes |
@@ -108,7 +108,7 @@ Laptop browser (/memory page) ◀── items, people, timeline, reminders, forg
 | Part | Tools | What they are |
 |---|---|---|
 | Language | Python 3.12, `uv` | `uv` installs and runs Python and its libraries |
-| Training | PyTorch, timm, DINOv2-small, Optuna | PyTorch trains models; timm gives ready-made ones; Optuna tunes settings |
+| Training | PyTorch, timm, DINOv3-small, Optuna | PyTorch trains models; timm gives ready-made ones; Optuna tunes settings |
 | Seeing | YOLO-World, OpenCV YuNet + SFace | A ready-made object detector; ready-made face models |
 | Voice | Cloud speech-to-text, faster-whisper, a cloud language model, simple rules | Speech to text in the cloud, with the laptop as the backup; the cloud AI picks commands; the rules are the backup |
 | Cloud | Cloud speech-to-text, language model and vision model, free tiers | Used only on request; Gemini or Groq, chosen by a quick test |
@@ -116,7 +116,7 @@ Laptop browser (/memory page) ◀── items, people, timeline, reminders, forg
 | Pages | Plain HTML, CSS and JavaScript served by the brain; Streamlit for experiments | The pages need no build step; the iPhone opens the headset page as a Home Screen web app; Streamlit is a quick app for trying experiments |
 | Quality | ruff, pytest, gitleaks, GitHub Actions | Style checks, tests, a secret scanner, automatic checks on every pull request |
 
-Still open: **which cloud company** (quick test "Cloud provider": Gemini or Groq) and **which backbone** (quick test "Backbone": DINOv2-small or DINOv3-small). Training runs in Kaggle or Colab notebooks ([Decision 11](design.md#decisions)).
+Still open: **which cloud company** (quick test "Cloud provider": Gemini or Groq). The backbone is DINOv3-small ([Decision 2](design.md#decisions)); quick test "Backbone" still compares it with DINOv2-small. Training runs in Kaggle or Colab notebooks ([Decision 11](design.md#decisions)).
 
 ## Run the pipeline
 
@@ -124,7 +124,7 @@ From the repository root, run `make setup` once. Then run `make smoke` to genera
 
 After smoke, try rung 0 with `ZEN_DEVICE=cpu uv run python -m zen_glasses.train --config configs/fake_rung0.yaml`. Use `configs/rung0.yaml` for training from scratch once the SOP pictures and split files are ready.
 
-After smoke, try rung 3 with `ZEN_DEVICE=cpu uv run python -m zen_glasses.train --config configs/fake_rung3.yaml`. Use `configs/rung3.yaml` to fine-tune pretrained DINOv2-small once the SOP pictures and split files are ready.
+After smoke, try rung 3 with `ZEN_DEVICE=cpu uv run python -m zen_glasses.train --config configs/fake_rung3.yaml`. Use `configs/rung3.yaml` to fine-tune pretrained DINOv3-small once the SOP pictures and split files are ready.
 
 After smoke, try batch-hard mining with `ZEN_DEVICE=cpu uv run python -m zen_glasses.train --config configs/fake_rung4.yaml`. Use `configs/rung4.yaml` once the SOP pictures and split files are ready.
 
@@ -138,7 +138,7 @@ ZEN_DEVICE=cpu uv run python -m zen_glasses.train.search --config runs/fake_rung
 
 Once SOP is ready, compare the five rung 5 losses by running the search for each [rung 5 config](../configs/rung5/). Each gets the same search budget and saves its own `trials.csv`.
 
-Rung 6 compares how much of DINOv2 to fine-tune: the last 2 blocks, all of it, or LoRA with rank 4, 8 or 16, each with and without layer-wise learning-rate decay ([rung 6 configs](../configs/rung6/), ten variants). Every run records how many weights it trained (`trainable_params` in `metadata.json`) and how long it took (`epoch_seconds` in `log.csv`, `train_seconds` in `metadata.json`). Before the real runs, set the loss block in all ten files to the rung 5 winner.
+Rung 6 compares how much of DINOv3 to fine-tune: the last 2 blocks, all of it, or LoRA with rank 4, 8 or 16, each with and without layer-wise learning-rate decay ([rung 6 configs](../configs/rung6/), ten variants). Every run records how many weights it trained (`trainable_params` in `metadata.json`) and how long it took (`epoch_seconds` in `log.csv`, `train_seconds` in `metadata.json`). Before the real runs, set the loss block in all ten files to the rung 5 winner.
 
 Rung 7 adds head-camera augmentation (motion blur, low light, tilt, crop, JPEG, noise; [rung 7 config](../configs/rung7.yaml)) and scores our session s3 next to SOP validation, choosing settings by their mean. To see what the changed pictures look like, save a grid of one object crop: `uv run python -m zen_glasses.train.augment_grid --config configs/rung7.yaml --image <a crop inside datasets/zen_lookalikes> --out results/augmentation_grid.png`.
 
@@ -148,7 +148,7 @@ The finished model goes to the brain as a package with a "sure enough to say a n
 
 To watch training work, run `uv run python -m zen_glasses.train.animation --config <config>` (add `--group bottles` for one lookalike group). It writes `watch_it_learn.gif`, `watch_it_learn.mp4` (when ffmpeg is installed), `watch_it_learn_figure.png` (before and after, for the report) and `separation.csv` (how similar pictures of the same item are versus different items, per epoch) in the run folder. The lab app's "Watch it learn" tab shows them.
 
-After smoke, run rung 1 (frozen nearest neighbour) and rung 2 (linear probe) on the fake crops. Each writes validation scores to `scores.json` in its run folder. You can also try exporting the frozen stand-in from the rung 1 run, but expect a refusal: the random-weight stand-in never reaches the 95% precision the threshold needs, which is the rule working (with real DINOv2 on SOP it is reached).
+After smoke, run rung 1 (frozen nearest neighbour) and rung 2 (linear probe) on the fake crops. Each writes validation scores to `scores.json` in its run folder. You can also try exporting the frozen stand-in from the rung 1 run, but expect a refusal: the random-weight stand-in never reaches the 95% precision the threshold needs, which is the rule working (with real DINOv3-small on SOP it should be reached).
 
 ```sh
 ZEN_DEVICE=cpu uv run python -m zen_glasses.train --config configs/fake_rung1.yaml
@@ -156,7 +156,7 @@ ZEN_DEVICE=cpu uv run python -m zen_glasses.train --config configs/fake_rung2.ya
 uv run python -m zen_glasses.export --config configs/fake_rung1.yaml --out artifacts/stand-in-frozen
 ```
 
-Once `datasets/sop/` has the SOP pictures and `splits/sop_v1/` has `train.txt` and `val.txt`, run the SOP configs. After rung 1 finishes, export its pretrained DINOv2-small backbone. The export writes `model.safetensors` and `manifest.json` to `artifacts/dinov2-frozen/`.
+Once `datasets/sop/` has the SOP pictures and `splits/sop_v1/` has `train.txt` and `val.txt`, run the SOP configs. After rung 1 finishes, export its pretrained DINOv3-small backbone. The export writes `model.safetensors` and `manifest.json` to `artifacts/dinov3-frozen/`.
 
 ```sh
 uv run python -m zen_glasses.train --config configs/rung1.yaml
