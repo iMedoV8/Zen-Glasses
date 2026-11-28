@@ -105,6 +105,35 @@ def score_validation(embed_fn, cfg, crops_by_split, *, calibrate=False, probe_cl
     return _gallery_scores(ranking, labels, object_ids, calibrate=calibrate)
 
 
+def validation_guesses(embed_fn, cfg, crops_by_split) -> tuple[np.ndarray, np.ndarray]:
+    """Each validation picture's best score and whether that best guess is right.
+
+    Leave-one-out: the most similar other picture (pictures whose product has no other
+    picture are left out, as in the Recall@K score). Gallery: the best item score.
+    """
+    val = embed_fn("val")
+    labels = np.asarray([crop.object_id for crop in crops_by_split["val"]])
+    if validation_protocol(cfg) == "leave_one_out":
+        _, groups, counts = np.unique(labels, return_inverse=True, return_counts=True)
+        queries = np.flatnonzero(counts[groups] > 1)
+        best, correct = [], []
+        for start in range(0, len(queries), 256):
+            rows = queries[start : start + 256]
+            similarities = val[rows] @ val.T
+            similarities[np.arange(len(rows)), rows] = -np.inf
+            nearest = similarities.argmax(axis=1)
+            best.extend(similarities[np.arange(len(rows)), nearest])
+            correct.extend(labels[nearest] == labels[rows])
+        return np.asarray(best, dtype=float), np.asarray(correct, dtype=bool)
+
+    train_labels = [crop.object_id for crop in crops_by_split["train"]]
+    object_ids = sorted(set(train_labels))
+    ranking = common.object_scores(val, embed_fn("train"), train_labels, object_ids)
+    index = {label: i for i, label in enumerate(object_ids)}
+    true_idx = np.array([index.get(label, -1) for label in labels])
+    return ranking.max(axis=1).astype(float), ranking.argmax(axis=1) == true_idx
+
+
 def _save_scores(run_dir, cfg, protocol, scores):
     source = "pretrained" if cfg["backbone"]["pretrained"] else "stand-in (random weights)"
     scores.update(protocol=protocol, backbone=source)
