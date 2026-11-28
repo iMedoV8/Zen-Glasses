@@ -1,0 +1,36 @@
+data_dir: data_fake
+run_name: fake_rung3
+rung: 3
+method: fine_tune
+splits:
+  train: [s1, s2]
+  val: [s3]
+  test: [s4]
+eval_protocol: leave_one_out
+image_size: 32
+backbone: {name: stand_in, pretrained: false}
+model: {unfreeze_blocks: 2, embed_dim: 16}
+objects:
+  - {id: bottle_ahmed}
+  - {id: bottle_sara}
+  - {id: bottle_omar}
+  - {id: bottle_lina}
+  - {id: charger_1}
+  - {id: charger_2}
+  - {id: charger_3}
+  - {id: calculator}
+  - {id: keys}
+training:
+  loss: triplet
+  margin: 0.2
+  miner: random
+  augment: standard
+  batch: {p: 4, k: 2}
+  batches_per_epoch: 2
+  epochs: 3
+  patience: 3
+  lr: {head: 1.0e-3, backbone: 1.0e-5}
+  weight_decay: 0.05
+  schedule: {kind: cosine, warmup_epochs: 1}
+  mixed_precision: bf16
+  seed: 0

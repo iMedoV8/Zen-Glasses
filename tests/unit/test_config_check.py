@@ -189,3 +189,47 @@ def test_standard_transform_uses_the_documented_augmentation():
     assert jitter.hue is None
     assert isinstance(tensor, transforms.ToTensor)
     assert isinstance(normalize, transforms.Normalize)
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {},
+        {"schedule": {"kind": "constant"}},
+        {"schedule": {"kind": "cosine", "warmup_epochs": 1}},
+        {"schedule": {"kind": "cosine", "warmup_epochs": 0}},
+        {"mixed_precision": "none"},
+        {"mixed_precision": "bf16"},
+    ],
+)
+def test_check_config_accepts_optional_schedule_and_mixed_precision(config, settings):
+    config["training"].update(settings)
+    check_config(config)
+
+
+@pytest.mark.parametrize(
+    ("schedule", "setting"),
+    [
+        (None, "schedule"),
+        ({}, "schedule.kind"),
+        ({"kind": "linear"}, "schedule.kind"),
+        ({"kind": "constant", "warmup_epochs": 1}, "schedule.warmup_epochs"),
+        ({"kind": "cosine"}, "schedule.warmup_epochs"),
+        ({"kind": "cosine", "warmup_epochs": -1}, "schedule.warmup_epochs"),
+        ({"kind": "cosine", "warmup_epochs": 1.5}, "schedule.warmup_epochs"),
+        ({"kind": "cosine", "warmup_epochs": True}, "schedule.warmup_epochs"),
+        ({"kind": "cosine", "warmup_epochs": 0, "typo": 1}, "schedule.typo"),
+    ],
+)
+def test_check_config_names_invalid_schedule_setting(config, schedule, setting):
+    config["training"]["schedule"] = schedule
+    with pytest.raises(ConfigError) as error:
+        check_config(config)
+    assert str(error.value).startswith(f"training.{setting}:")
+
+
+@pytest.mark.parametrize("mode", ["fp16", None])
+def test_check_config_rejects_invalid_mixed_precision(config, mode):
+    config["training"]["mixed_precision"] = mode
+    with pytest.raises(ConfigError, match=r"training\.mixed_precision.*none.*bf16"):
+        check_config(config)
