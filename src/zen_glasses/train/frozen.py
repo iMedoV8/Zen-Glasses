@@ -69,21 +69,40 @@ def _run_fingerprints(cfg, run_dir, *, need_train):
             sort_keys=True,
         )
         fingerprints[name] = _fingerprints(model, cfg, device, paths[name], crops[name], cache_file, settings)
-    return fingerprints, device
+    return fingerprints, crops, device
 
 
-def _protocol(cfg):
+def validation_protocol(cfg):
+    """Use gallery scoring by default for session splits."""
     return cfg.get("eval_protocol", "leave_one_out" if isinstance(cfg["splits"]["val"], str) else "gallery")
 
 
-def _gallery_scores(scores, labels, object_ids):
+def _gallery_scores(ranking, labels, object_ids, *, calibrate):
     index = {label: i for i, label in enumerate(object_ids)}
     true_idx = np.array([index.get(label, -1) for label in labels])
-    return {
-        **{f"recall_at_{k}": recall_at_k(scores, true_idx, k) for k in KS},
+    scores = {
+        **{f"recall_at_{k}": recall_at_k(ranking, true_idx, k) for k in KS},
         "queries": len(labels),
         "dropped": 0,
-    }, true_idx
+    }
+    if calibrate:
+        scores["threshold"] = p5_correct_val(ranking.max(1), ranking.argmax(1) == true_idx)
+    return scores
+
+
+def score_validation(embed_fn, cfg, crops_by_split, *, calibrate=False, probe_classes=None) -> dict:
+    """Score validation with fingerprints from embed_fn(split_name), or probe logits."""
+    val = embed_fn("val")
+    labels = [crop.object_id for crop in crops_by_split["val"]]
+    if validation_protocol(cfg) == "leave_one_out":
+        return recall_at_k_leave_one_out(val, labels, KS, calibrate=calibrate)
+    if probe_classes is not None:
+        return _gallery_scores(val, labels, probe_classes, calibrate=calibrate)
+
+    train_labels = [crop.object_id for crop in crops_by_split["train"]]
+    object_ids = sorted(set(train_labels))
+    ranking = common.object_scores(val, embed_fn("train"), train_labels, object_ids)
+    return _gallery_scores(ranking, labels, object_ids, calibrate=calibrate)
 
 
 def _save_scores(run_dir, cfg, protocol, scores):
@@ -103,17 +122,9 @@ def _save_scores(run_dir, cfg, protocol, scores):
 
 def run_frozen_knn(cfg, run_dir):
     """Compare frozen fingerprints using the selected validation protocol."""
-    protocol = _protocol(cfg)
-    fingerprints, _ = _run_fingerprints(cfg, run_dir, need_train=protocol == "gallery")
-    val, labels = fingerprints["val"]
-    if protocol == "leave_one_out":
-        scores = recall_at_k_leave_one_out(val, labels, KS, calibrate=True)
-    else:
-        train, train_labels = fingerprints["train"]
-        object_ids = sorted(set(train_labels))
-        ranking = common.object_scores(val, train, train_labels, object_ids)
-        scores, true_idx = _gallery_scores(ranking, labels, object_ids)
-        scores["threshold"] = p5_correct_val(ranking.max(1), ranking.argmax(1) == true_idx)
+    protocol = validation_protocol(cfg)
+    fingerprints, crops, _ = _run_fingerprints(cfg, run_dir, need_train=protocol == "gallery")
+    scores = score_validation(lambda name: fingerprints[name][0], cfg, crops, calibrate=True)
     return _save_scores(run_dir, cfg, protocol, scores)
 
 
@@ -138,17 +149,17 @@ def _fit_probe(train, labels, settings, device):
 
 def run_linear_probe(cfg, run_dir):
     """Rank known items or compare normalized probe scores for unseen items."""
-    protocol = _protocol(cfg)
-    fingerprints, device = _run_fingerprints(cfg, run_dir, need_train=True)
+    protocol = validation_protocol(cfg)
+    fingerprints, crops, device = _run_fingerprints(cfg, run_dir, need_train=True)
     train, train_labels = fingerprints["train"]
     probe, object_ids = _fit_probe(train, train_labels, cfg["probe"], device)
-    val, labels = fingerprints["val"]
+    val, _ = fingerprints["val"]
     with torch.inference_mode():
         logits = probe(torch.from_numpy(val).to(device))
-        if protocol == "leave_one_out":
-            emb = nn.functional.normalize(logits, dim=1).cpu().numpy()
-            scores = recall_at_k_leave_one_out(emb, labels, KS)
-            scores["caveat"] = "probe knows training products only; fingerprints are probe scores"
-        else:
-            scores, _ = _gallery_scores(logits.cpu().numpy(), labels, object_ids)
+    if protocol == "leave_one_out":
+        emb = nn.functional.normalize(logits, dim=1).cpu().numpy()
+        scores = score_validation(lambda _: emb, cfg, crops)
+        scores["caveat"] = "probe knows training products only; fingerprints are probe scores"
+    else:
+        scores = score_validation(lambda _: logits.cpu().numpy(), cfg, crops, probe_classes=object_ids)
     return _save_scores(run_dir, cfg, protocol, scores)

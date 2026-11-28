@@ -1,0 +1,26 @@
+data_dir: datasets/sop
+run_name: rung0
+rung: 0
+method: fine_tune
+splits:
+  train: splits/sop_v1/train.txt
+  val: splits/sop_v1/val.txt
+  test: splits/sop_v1/test.txt
+label_rule: sop_product
+eval_protocol: leave_one_out
+image_size: 224
+backbone: {name: resnet18, pretrained: false}
+model: {unfreeze_blocks: all, embed_dim: 128}
+training:
+  loss: triplet
+  margin: 0.2
+  miner: random
+  augment: standard
+  batch: {p: 32, k: 4}
+  batches_per_epoch: null
+  epochs: 20
+  patience: 3
+  # The backbone starts from random weights, so train it at the same rate as the head.
+  lr: {head: 1.0e-3, backbone: 1.0e-3}
+  weight_decay: 0.05
+  seed: 0
