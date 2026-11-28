@@ -144,7 +144,9 @@ Rung 7 adds head-camera augmentation (motion blur, low light, tilt, crop, JPEG, 
 
 Rung 8 adapts the model to our own items: it starts from rung 7's best checkpoint (`init_from` in the [rung 8 config](../configs/rung8.yaml)), trains on our sessions s1 and s2 with lower learning rates, and scores SOP validation before and after to show any forgetting (`extra_val_before` and `extra_val_after` in `scores.json`). Compare settings with leave-one-session-out over s1, s2 and s3: `uv run python -m zen_glasses.train.search --config configs/rung8.yaml --mode loso`. Session s4 is never read.
 
-After smoke, run rung 1 (frozen nearest neighbour) and rung 2 (linear probe) on the fake crops. Each writes validation scores to `scores.json` in its run folder. You can also export the frozen stand-in from the rung 1 run.
+The finished model goes to the brain as a package with a "sure enough to say a name" threshold, chosen on validation so that at least 95% of the names said are right: `uv run python -m zen_glasses.export --config configs/rung8.yaml --name zen-ft --baseline runs/rung1`. It writes `artifacts/zen-ft/` (weights, `manifest.json` with `trained_by: "us"`, `gallery.npz` of our items, and `threshold_table.csv` with precision and coverage at each threshold). Export refuses a model whose validation Recall@1 is below rung 1's on the same split.
+
+After smoke, run rung 1 (frozen nearest neighbour) and rung 2 (linear probe) on the fake crops. Each writes validation scores to `scores.json` in its run folder. You can also try exporting the frozen stand-in from the rung 1 run, but expect a refusal: the random-weight stand-in never reaches the 95% precision the threshold needs, which is the rule working (with real DINOv2 on SOP it is reached).
 
 ```sh
 ZEN_DEVICE=cpu uv run python -m zen_glasses.train --config configs/fake_rung1.yaml

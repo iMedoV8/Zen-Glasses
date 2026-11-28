@@ -1,4 +1,4 @@
-"""Load a verified frozen model package for the brain."""
+"""Load a verified model package for the brain: frozen (dinov2-frozen) or trained by us (zen-ft)."""
 
 import hashlib
 import json
@@ -8,6 +8,7 @@ from safetensors.torch import load_file
 
 from zen_glasses.models.backbones import build_backbone
 from zen_glasses.models.embedder import TorchEmbedder
+from zen_glasses.models.embedding import EmbeddingModel
 
 
 def weights_sha256(path: Path) -> str:
@@ -27,12 +28,24 @@ def load_package(folder: Path, device) -> tuple[TorchEmbedder, dict]:
         raise ValueError(f"Package weights checksum mismatch: {weights.name}")
 
     size = manifest["image_size"]
-    model = build_backbone(manifest["kind"], pretrained=False, image_size=size)
-    if model.num_features != manifest["dim"]:
-        raise ValueError("Package dim does not match the backbone")
+    if manifest["kind"] == "embedding_model":
+        # A model we trained (zen-ft): backbone, head and LoRA if any.
+        model = EmbeddingModel(
+            name=manifest["backbone"],
+            pretrained=False,
+            image_size=size,
+            embed_dim=manifest["dim"],
+            unfreeze_blocks=manifest["unfreeze_blocks"],
+            lora=manifest.get("lora"),
+        )
+        dim = manifest["dim"]
+    else:
+        # A frozen backbone (dinov2-frozen); task 102 stored the backbone name in "kind".
+        model = build_backbone(manifest["kind"], pretrained=False, image_size=size)
+        dim = model.num_features
+        if dim != manifest["dim"]:
+            raise ValueError("Package dim does not match the backbone")
     model.load_state_dict(load_file(weights, device="cpu"))
     model.requires_grad_(False)
-    embedder = TorchEmbedder(
-        model, name=manifest["name"], dim=model.num_features, image_size=size, device=device
-    )
+    embedder = TorchEmbedder(model, name=manifest["name"], dim=dim, image_size=size, device=device)
     return embedder, manifest

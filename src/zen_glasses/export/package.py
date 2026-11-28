@@ -1,16 +1,22 @@
 """Save a frozen backbone and the manifest needed to reload it."""
 
+import csv
 import json
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import numpy as np
 import torch
 from safetensors.torch import save_file
 
-from zen_glasses.common import ROOT
+from zen_glasses.common import ROOT, embed_images, list_split, pick_device
+from zen_glasses.evaluate.threshold import pick_threshold
 from zen_glasses.models.backbones import BACKBONES, build_backbone
+from zen_glasses.models.embedding import load_trained
 from zen_glasses.models.package import weights_sha256
+from zen_glasses.train.frozen import validation_guesses, validation_protocol
 
 
 def write_package(
@@ -25,8 +31,9 @@ def write_package(
     threshold_rule: str,
     source_run: str | Path,
     image_size: int = 224,
+    extra: dict | None = None,
 ) -> None:
-    """Write a package whose kind names the backbone to rebuild."""
+    """Write model.safetensors and manifest.json. `extra` adds fields to the manifest."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=folder) as stage:
@@ -45,6 +52,7 @@ def write_package(
             "weights_sha256": weights_sha256(weights),
             "source_run": str(source_run),
             "created_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+            **(extra or {}),
         }
         manifest_path = Path(stage) / "manifest.json"
         manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
@@ -73,6 +81,7 @@ def export_frozen(cfg: dict, *, out: Path | None = None) -> Path:
     with torch.random.fork_rng(devices=[]):
         torch.manual_seed(metadata["seed"])
         model = build_backbone(image_size=size, **backbone)
+    threshold, table = _validation_threshold(model, cfg, size)
     write_package(
         folder,
         name=name,
@@ -80,9 +89,88 @@ def export_frozen(cfg: dict, *, out: Path | None = None) -> Path:
         trained_by="pretrained" if backbone["pretrained"] else "random",
         model_state=model.state_dict(),
         dim=model.num_features,
-        threshold=scores["threshold"],
-        threshold_rule="p5_correct_val",
+        threshold=threshold,
+        threshold_rule=THRESHOLD_RULE,
         source_run=run_dir,
         image_size=size,
+        extra={"validation": {key: scores[key] for key in ("recall_at_1", "recall_at_5") if key in scores}},
     )
+    _write_table(folder, table)
+    return folder
+
+
+THRESHOLD_RULE = "max_f1_precision_0.95"
+_NAME = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+def _validation_threshold(model, cfg, size):
+    """Pick the threshold on validation (train-threshold), with this model's fingerprints."""
+    model = model.to(pick_device()).eval()
+    splits = {name: list_split(cfg, name) for name in ("train", "val") if name in cfg["splits"]}
+
+    def embed(name):
+        return embed_images(model, [crop.path for crop in splits[name]], size, pick_device())
+
+    scores, correct = validation_guesses(embed, cfg, splits)
+    return pick_threshold(scores, correct)
+
+
+def _write_table(folder, rows):
+    with (Path(folder) / "threshold_table.csv").open("w", newline="") as table:
+        writer = csv.DictWriter(table, fieldnames=["threshold", "precision", "coverage", "f1", "chosen"])
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def export_trained(cfg: dict, *, name: str, baseline_run: str | Path, out: Path | None = None) -> Path:
+    """Package a trained run (rung 8: zen-ft) for the brain, with threshold and item gallery.
+
+    Refuses a model whose validation Recall@1 is below rung 1's on the same validation split.
+    """
+    if not _NAME.match(name or ""):
+        raise ValueError("--name must be a plain folder name (letters, digits, - and _)")
+    run_dir, baseline = Path(cfg["run_dir"]), Path(baseline_run)
+    ours = json.loads((run_dir / "scores.json").read_text(encoding="utf-8"))
+    theirs = json.loads((baseline / "scores.json").read_text(encoding="utf-8"))
+    our_val = json.loads((run_dir / "metadata.json").read_text(encoding="utf-8"))["splits"]["val"]
+    their_val = json.loads((baseline / "metadata.json").read_text(encoding="utf-8"))["splits"]["val"]
+    if our_val.get("sha256") != their_val.get("sha256"):
+        raise ValueError("The rung 1 baseline was scored on a different validation split.")
+    if ours["recall_at_1"] < theirs["recall_at_1"]:
+        raise ValueError(
+            f"Validation Recall@1 {ours['recall_at_1']:.3f} is below rung 1's "
+            f"{theirs['recall_at_1']:.3f}; not exporting."
+        )
+
+    model, ckpt = load_trained(run_dir, pick_device())
+    size = ckpt["image_size"]
+    threshold, table = _validation_threshold(model, cfg, size)
+    folder = ROOT / "artifacts" / name if out is None else Path(out)
+    gallery = None
+    if validation_protocol(cfg) == "gallery":
+        crops = list_split(cfg, "train") + list_split(cfg, "val")  # never test
+        emb = embed_images(model, [crop.path for crop in crops], size, pick_device())
+        gallery = {"emb": emb, "labels": np.array([crop.object_id for crop in crops])}
+    write_package(
+        folder,
+        name=name,
+        kind="embedding_model",
+        trained_by="us",
+        model_state=model.state_dict(),
+        dim=ckpt["embed_dim"],
+        threshold=threshold,
+        threshold_rule=THRESHOLD_RULE,
+        source_run=run_dir,
+        image_size=size,
+        extra={
+            "backbone": ckpt["backbone_name"],
+            "unfreeze_blocks": ckpt["unfreeze_blocks"],
+            "lora": ckpt.get("lora"),
+            "validation": {key: ours[key] for key in ("recall_at_1", "recall_at_5")},
+            "gallery": "gallery.npz" if gallery else None,
+        },
+    )
+    _write_table(folder, table)
+    if gallery:
+        np.savez_compressed(folder / "gallery.npz", **gallery)
     return folder
