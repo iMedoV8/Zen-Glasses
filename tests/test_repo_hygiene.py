@@ -29,6 +29,7 @@ MUST_BE_IGNORED = [
     "weights/clip/ViT-B-32.pt",
     "weights/yolov8s-worldv2.pt",
     "runs/main/best.pt",
+    "artifacts/dinov2-frozen/manifest.json",
     "snapshots/2026-11-23/keys.jpg",
     "memory.db",
     "recording.wav",

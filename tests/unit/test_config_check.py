@@ -79,3 +79,64 @@ def test_load_config_accepts_the_fake_config():
     assert Path(config["data_dir"]).is_absolute()
     assert Path(config["run_dir"]).name == "fake"
     assert set(config["objects_by_id"]) == {item["id"] for item in config["objects"]}
+
+
+def test_frozen_knn_needs_no_training_model_or_test_split(config):
+    config["method"] = "frozen_knn"
+    del config["training"], config["model"], config["splits"]["test"]
+    check_config(config)
+
+
+@pytest.mark.parametrize("missing", [None, "probe", "epochs", "lr", "weight_decay", "batch_size", "seed"])
+def test_linear_probe_requires_its_settings(config, missing):
+    config["method"] = "linear_probe"
+    config["probe"] = {"epochs": 2, "lr": 0.01, "weight_decay": 0.0, "batch_size": 4, "seed": 0}
+    del config["training"], config["model"], config["splits"]["test"]
+    if missing is None:
+        check_config(config)
+    else:
+        if missing == "probe":
+            del config["probe"]
+        else:
+            del config["probe"][missing]
+        with pytest.raises(ConfigError, match=rf"{missing}.*required"):
+            check_config(config)
+
+
+def test_check_config_rejects_unknown_method(config):
+    config["method"] = "unknown"
+    with pytest.raises(ConfigError, match="method.*frozen_knn"):
+        check_config(config)
+
+
+@pytest.mark.parametrize("protocol", ["gallery", "leave_one_out", "unknown"])
+def test_check_config_validates_eval_protocol(config, protocol):
+    config["eval_protocol"] = protocol
+    if protocol == "unknown":
+        with pytest.raises(ConfigError, match="eval_protocol.*gallery.*leave_one_out"):
+            check_config(config)
+    else:
+        check_config(config)
+
+
+@pytest.mark.parametrize("label_rule", [None, "unknown", "sop_product"])
+def test_split_files_require_the_sop_label_rule(config, tmp_path, label_rule):
+    config["method"] = "frozen_knn"
+    config["splits"] = {"train": "splits/train.txt", "val": "splits/val.txt"}
+    del config["training"], config["model"], config["objects"]
+    if label_rule is not None:
+        config["label_rule"] = label_rule
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump(config))
+    if label_rule == "sop_product":
+        assert load_config(path)["objects_by_id"] == {}
+    else:
+        with pytest.raises(ConfigError, match="label_rule.*sop_product"):
+            load_config(path)
+
+
+def test_fine_tune_still_requires_test_split(config):
+    config["method"] = "fine_tune"
+    del config["splits"]["test"]
+    with pytest.raises(ConfigError, match=r"splits\.test.*required"):
+        check_config(config)

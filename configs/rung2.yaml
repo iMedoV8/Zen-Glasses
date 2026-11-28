@@ -1,0 +1,11 @@
+data_dir: datasets/sop
+run_name: rung2
+rung: 2
+method: linear_probe
+splits:
+  train: splits/sop_v1/train.txt
+  val: splits/sop_v1/val.txt
+label_rule: sop_product
+image_size: 224
+backbone: {name: dinov2_small, pretrained: true}
+probe: {epochs: 30, lr: 1.0e-3, weight_decay: 1.0e-4, batch_size: 1024, seed: 0}
