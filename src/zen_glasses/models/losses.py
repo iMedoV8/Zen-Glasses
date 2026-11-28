@@ -8,18 +8,31 @@ def _unit_distance(similarity: torch.Tensor) -> torch.Tensor:
     return torch.sqrt(torch.clamp(2 - 2 * similarity, min=1e-12))
 
 
-def batch_hard_triplet_loss(emb: torch.Tensor, labels: torch.Tensor, margin: float) -> torch.Tensor:
-    """For every image in the batch: take its *farthest* same-object image and its *closest*
-    different-object image, and push them apart by at least `margin`.
-
-    loss = max(0, d(anchor, hardest positive) - d(anchor, hardest negative) + margin)
-    """
-    dist = _unit_distance(emb @ emb.T)
+@torch.no_grad()
+def hardest_pairs(emb: torch.Tensor, labels: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Find each valid anchor's farthest same-item and closest different-item picture."""
     same = labels[:, None] == labels[None, :]
     eye = torch.eye(len(labels), dtype=torch.bool, device=emb.device)
-    hardest_pos = (dist * (same & ~eye)).max(dim=1).values
-    hardest_neg = dist.masked_fill(same, float("inf")).min(dim=1).values
-    return F.relu(hardest_pos - hardest_neg + margin).mean()
+    positives = same & ~eye
+    negatives = ~same
+    anchors = (positives.any(dim=1) & negatives.any(dim=1)).nonzero().flatten()
+    if not len(anchors):
+        return anchors, anchors, anchors
+
+    dist = _unit_distance(emb @ emb.T)
+    positive = dist.masked_fill(~positives, -float("inf")).argmax(dim=1)
+    negative = dist.masked_fill(~negatives, float("inf")).argmin(dim=1)
+    return anchors, positive[anchors], negative[anchors]
+
+
+def batch_hard_triplet_loss(emb: torch.Tensor, labels: torch.Tensor, margin: float) -> torch.Tensor:
+    """Apply triplet loss to the hardest partners of each valid anchor."""
+    anchor, positive, negative = hardest_pairs(emb, labels)
+    if not len(anchor):
+        return emb.sum() * 0
+
+    dist = _unit_distance(emb @ emb.T)
+    return F.relu(dist[anchor, positive] - dist[anchor, negative] + margin).mean()
 
 
 def draw_random_triplets(
