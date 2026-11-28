@@ -200,8 +200,10 @@ def _check_fine_tune(cfg: dict) -> None:
         if key not in cfg:
             raise ConfigError(f"{key}: required for fine_tune")
     model = cfg["model"]
-    _check_keys(model, "unfreeze_blocks", "embed_dim", section="model")
+    _check_keys(model, "unfreeze_blocks", "embed_dim", section="model", optional=("lora",))
     blocks = model["unfreeze_blocks"]
+    if "lora" in model:
+        _check_lora(model["lora"], blocks, cfg["backbone"]["name"])
     if blocks != "all":
         if cfg["backbone"]["name"] == "resnet18" and (type(blocks) is not int or blocks != 0):
             raise ConfigError('model.unfreeze_blocks: resnet18 accepts 0 or "all"')
@@ -222,8 +224,11 @@ def _check_fine_tune(cfg: dict) -> None:
         "weight_decay",
         "seed",
         section="training",
-        optional=("augment", "patience", "schedule", "mixed_precision", "loss_params"),
+        optional=("augment", "patience", "schedule", "mixed_precision", "loss_params", "llrd"),
     )
+    decay = training.get("llrd")
+    if decay is not None and (type(decay) not in (int, float) or not 0.5 <= decay <= 1.0):
+        raise ConfigError("training.llrd: expected null or a number from 0.5 to 1.0")
     loss = training["loss"]
     if not isinstance(loss, str) or loss not in _LOSS_PARAMS:
         raise ConfigError(f"training.loss: expected one of {', '.join(_LOSS_PARAMS)}")
@@ -255,6 +260,17 @@ def _check_fine_tune(cfg: dict) -> None:
     for key in lr_keys:
         _check_number(lr[key], f"training.lr.{key}")
     _check_number(training["weight_decay"], "training.weight_decay", allow_zero=True)
+
+
+def _check_lora(lora, unfreeze_blocks, backbone_name) -> None:
+    """LoRA keeps the backbone frozen and needs transformer blocks."""
+    _check_keys(lora, "rank", "alpha", section="model.lora")
+    _check_int(lora["rank"], "model.lora.rank", 1)
+    _check_number(lora["alpha"], "model.lora.alpha")
+    if unfreeze_blocks != 0:
+        raise ConfigError("model.lora: needs model.unfreeze_blocks: 0 (LoRA keeps the backbone frozen)")
+    if backbone_name in ("resnet18", BACKBONES["resnet18"]):
+        raise ConfigError("model.lora: resnet18 has no attention blocks to wrap")
 
 
 def _check_schedule(schedule) -> None:

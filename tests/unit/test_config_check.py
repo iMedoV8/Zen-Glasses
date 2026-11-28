@@ -359,3 +359,50 @@ def test_check_config_refuses_loss_rate_without_arcface(config):
     config["training"]["lr"]["loss"] = 0.01
     with pytest.raises(ConfigError, match=r"training\.lr\.loss: unknown key"):
         check_config(config)
+
+
+def test_check_config_accepts_lora_with_a_frozen_backbone(config):
+    config["model"].update(unfreeze_blocks=0, lora={"rank": 8, "alpha": 16})
+    check_config(config)
+
+
+@pytest.mark.parametrize(
+    ("lora", "message"),
+    [
+        ({"rank": 0, "alpha": 8}, r"model\.lora\.rank"),
+        ({"rank": 4.0, "alpha": 8}, r"model\.lora\.rank"),
+        ({"rank": 4, "alpha": 0}, r"model\.lora\.alpha"),
+        ({"rank": 4}, r"model\.lora\.alpha"),
+        ({"rank": 4, "alpha": 8, "dropout": 0.1}, r"model\.lora\.dropout"),
+    ],
+)
+def test_check_config_checks_lora_settings(config, lora, message):
+    config["model"].update(unfreeze_blocks=0, lora=lora)
+    with pytest.raises(ConfigError, match=message):
+        check_config(config)
+
+
+def test_check_config_refuses_lora_with_unfrozen_blocks(config):
+    config["model"]["lora"] = {"rank": 4, "alpha": 8}
+    with pytest.raises(ConfigError, match=r"model\.lora.*unfreeze_blocks"):
+        check_config(config)
+
+
+def test_check_config_refuses_lora_on_resnet18(config):
+    config["backbone"]["name"] = "resnet18"
+    config["model"].update(unfreeze_blocks=0, lora={"rank": 4, "alpha": 8})
+    with pytest.raises(ConfigError, match=r"model\.lora.*resnet18"):
+        check_config(config)
+
+
+@pytest.mark.parametrize("decay", [None, 0.5, 0.75, 1.0])
+def test_check_config_accepts_llrd(config, decay):
+    config["training"]["llrd"] = decay
+    check_config(config)
+
+
+@pytest.mark.parametrize("decay", [0.4, 1.1, "0.8", True])
+def test_check_config_refuses_llrd_out_of_range(config, decay):
+    config["training"]["llrd"] = decay
+    with pytest.raises(ConfigError, match=r"training\.llrd"):
+        check_config(config)

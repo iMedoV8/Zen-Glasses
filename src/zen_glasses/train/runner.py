@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
 import random
 import time
 from collections.abc import Callable
@@ -41,6 +42,7 @@ from zen_glasses.models.backbones import build_backbone
 from zen_glasses.models.embedding import EmbeddingModel, load_trained
 from zen_glasses.models.losses import make_loss
 from zen_glasses.train.frozen import run_frozen_knn, run_linear_probe, score_validation, validation_protocol
+from zen_glasses.train.param_groups import backbone_param_groups
 from zen_glasses.train.records import write_run_metadata
 from zen_glasses.train.schedule import autocast_context, make_scheduler
 
@@ -58,6 +60,14 @@ def should_stop(history: list[float], patience: int | None) -> bool:
         and len(history) > patience
         and max(history[-patience:]) <= max(history[:-patience])
     )
+
+
+def _update_metadata(run_dir, **fields):
+    """Add fields (model size, training time) to the run record written at the start."""
+    path = Path(run_dir) / "metadata.json"
+    record = json.loads(path.read_text())
+    record.update(fields)
+    path.write_text(json.dumps(record, indent=2) + "\n")
 
 
 def _log_row(epoch, loss, scores, lr_head):
@@ -137,16 +147,21 @@ def train(
     # Create ArcFace's class centres on the model's device before making the optimiser.
     with torch.device(device):
         loss_bundle = make_loss(cfg, len(object_ids), model_cfg["embed_dim"])
+    # The head group stays first: log.csv records its learning rate as lr_head.
     groups = [
         {"params": model.head.parameters(), "lr": tcfg["lr"]["head"]},
-        {
-            "params": [p for p in model.backbone.parameters() if p.requires_grad],
-            "lr": tcfg["lr"]["backbone"],
-        },
+        *backbone_param_groups(model.backbone, tcfg["lr"]["backbone"], tcfg.get("llrd")),
     ]
     if loss_bundle.params:
         groups.append({"params": loss_bundle.params, "lr": tcfg["lr"]["loss"]})
     optimizer = torch.optim.AdamW(groups, weight_decay=tcfg["weight_decay"])
+    sizes = {
+        "trainable_params": sum(p.numel() for p in model.parameters() if p.requires_grad),
+        "total_params": sum(p.numel() for p in model.parameters()),
+    }
+    _update_metadata(run_dir, **sizes)
+    print(f"Trained weights: {sizes['trainable_params']:,} of {sizes['total_params']:,}")
+    train_started = time.time()
     tf = train_transform(size, tcfg.get("augment", "standard"))
     generator = torch.Generator().manual_seed(tcfg["seed"])
     views = 2 if loss_bundle.two_views else 1
@@ -194,6 +209,7 @@ def train(
             scheduler.step()
             losses.append(loss.item())
 
+        epoch_seconds = time.time() - t0
         model.eval()
         scores = score_validation(embed_split, cfg, splits)
         r1 = scores["recall_at_1"]
@@ -201,6 +217,7 @@ def train(
         snapshot(epoch)
         mean_loss = float(np.mean(losses))
         log_rows.append(_log_row(epoch, round(mean_loss, 4), scores, optimizer.param_groups[0]["lr"]))
+        log_rows[-1]["epoch_seconds"] = round(epoch_seconds, 3)
         flag = ""
         if r1 > best_r1:
             best_r1, best_epoch, flag = r1, epoch, "  <- best so far, saved"
@@ -211,6 +228,7 @@ def train(
                     "pretrained": backbone["pretrained"],
                     "embed_dim": model_cfg["embed_dim"],
                     "unfreeze_blocks": model_cfg["unfreeze_blocks"],
+                    "lora": model_cfg.get("lora"),
                     "image_size": size,
                     "object_ids": object_ids,
                     "epoch": epoch,
@@ -226,6 +244,8 @@ def train(
             print(f"Early stopping after epoch {epoch}.")
             break
 
+    _update_metadata(run_dir, train_seconds=round(time.time() - train_started, 3))
+    log_rows[0]["epoch_seconds"] = ""
     if loss_bundle.two_views:
         log_rows[0]["views_per_batch"] = ""
         for row in log_rows[1:]:
