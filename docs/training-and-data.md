@@ -172,7 +172,7 @@ Problems met while cleaning go into the data report (the data milestone asks for
 
 | Dataset | Used for | Personal data? | Licence / terms | Where it lives | In git? |
 |---|---|---|---|---|---|
-| Stanford Online Products (SOP) | Main training, validation, test on unseen products (59,551 train / 60,502 test pictures) | No (product photos) | Research use; **read and cite the exact terms before download** | `datasets/sop/` | Split files only |
+| Stanford Online Products (SOP) | Main training, validation, test on unseen products (59,551 train / 60,502 test pictures) | No (product photos) | Research use. The official page (<https://cvgl.stanford.edu/projects/lifted_struct/>, checked 2026-11-28) states no licence; cite Song et al., CVPR 2016; never redistribute the pictures | `datasets/sop/`, from `uv run python -m zen_glasses.data.sop --config configs/data_sop.yaml` | Split files only (`splits/sop_v1/`) |
 | Zen Lookalikes | Stage-2 training and the real-world test | No (objects only) | Planned release under CC BY 4.0 (team lead decides) | `datasets/zen_lookalikes/` | No (released separately) |
 | Headset clips | Test only: footage through the glasses | Possibly (consenting teammates) | Not released | `datasets/headset_clips/` on the recorder's laptop | No |
 | Voice command set | Testing the assistant | Voices of consenting teammates | Text may be committed; audio never | `datasets/voice/` | Text only |
