@@ -1,7 +1,50 @@
-"""Triplet loss for the item fingerprints."""
+"""Training losses for the item fingerprints."""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from math import radians
 
 import torch
 import torch.nn.functional as F
+from pytorch_metric_learning import losses, miners
+
+
+@dataclass
+class LossBundle:
+    """A loss, its trainable parameters, and whether it needs two views."""
+
+    fn: Callable[[torch.Tensor, torch.Tensor, torch.Generator], torch.Tensor]
+    params: tuple[torch.nn.Parameter, ...] = ()
+    two_views: bool = False
+
+
+def make_loss(cfg: dict, num_classes: int, embed_dim: int) -> LossBundle:
+    """Build the loss selected by the training config."""
+    training = cfg["training"]
+    name = training["loss"]
+    params = training.get("loss_params", {})
+    if name == "triplet":
+        margin = params["margin"] if "margin" in params else training["margin"]
+        if training["miner"] == "random":
+            return LossBundle(
+                lambda emb, labels, generator: random_triplet_loss(emb, labels, margin, generator)
+            )
+        return LossBundle(lambda emb, labels, _: batch_hard_triplet_loss(emb, labels, margin))
+    if name == "multi_similarity":
+        miner = miners.MultiSimilarityMiner(epsilon=params.get("epsilon", 0.1))
+        loss = losses.MultiSimilarityLoss(**{key: value for key, value in params.items() if key != "epsilon"})
+        return LossBundle(lambda emb, labels, _: loss(emb, labels, miner(emb, labels)))
+    if name == "contrastive":
+        loss = losses.ContrastiveLoss(**params)
+    elif name == "arcface":
+        # The config uses degrees, but pytorch-metric-learning takes radians.
+        margin = radians(params.get("margin", 28.6))
+        loss = losses.ArcFaceLoss(num_classes, embed_dim, margin=margin, scale=params.get("scale", 64))
+    elif name == "supcon":
+        loss = losses.SupConLoss(**params)
+    else:
+        raise ValueError(f"Unknown training loss: {name}")
+    return LossBundle(lambda emb, labels, _: loss(emb, labels), tuple(loss.parameters()), name == "supcon")
 
 
 def _unit_distance(similarity: torch.Tensor) -> torch.Tensor:

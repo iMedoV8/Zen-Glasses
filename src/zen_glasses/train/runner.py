@@ -20,7 +20,6 @@ import csv
 import random
 import time
 from collections.abc import Callable
-from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -40,7 +39,7 @@ from zen_glasses.common import (
 from zen_glasses.data.sampler import pk_batches
 from zen_glasses.models.backbones import build_backbone
 from zen_glasses.models.embedding import EmbeddingModel, load_trained
-from zen_glasses.models.losses import batch_hard_triplet_loss, random_triplet_loss
+from zen_glasses.models.losses import make_loss
 from zen_glasses.train.frozen import run_frozen_knn, run_linear_probe, score_validation, validation_protocol
 from zen_glasses.train.records import write_run_metadata
 from zen_glasses.train.schedule import autocast_context, make_scheduler
@@ -135,21 +134,22 @@ def train(
     )
 
     model = EmbeddingModel(image_size=size, **model_cfg, **backbone).to(device)
-    optimizer = torch.optim.AdamW(
-        [
-            {"params": model.head.parameters(), "lr": tcfg["lr"]["head"]},
-            {
-                "params": [p for p in model.backbone.parameters() if p.requires_grad],
-                "lr": tcfg["lr"]["backbone"],
-            },
-        ],
-        weight_decay=tcfg["weight_decay"],
-    )
+    # Create ArcFace's class centres on the model's device before making the optimiser.
+    with torch.device(device):
+        loss_bundle = make_loss(cfg, len(object_ids), model_cfg["embed_dim"])
+    groups = [
+        {"params": model.head.parameters(), "lr": tcfg["lr"]["head"]},
+        {
+            "params": [p for p in model.backbone.parameters() if p.requires_grad],
+            "lr": tcfg["lr"]["backbone"],
+        },
+    ]
+    if loss_bundle.params:
+        groups.append({"params": loss_bundle.params, "lr": tcfg["lr"]["loss"]})
+    optimizer = torch.optim.AdamW(groups, weight_decay=tcfg["weight_decay"])
     tf = train_transform(size, tcfg.get("augment", "standard"))
-    miner = batch_hard_triplet_loss
-    if tcfg["miner"] == "random":
-        generator = torch.Generator().manual_seed(tcfg["seed"])
-        miner = partial(random_triplet_loss, generator=generator)
+    generator = torch.Generator().manual_seed(tcfg["seed"])
+    views = 2 if loss_bundle.two_views else 1
 
     p, k = tcfg["batch"]["p"], tcfg["batch"]["k"]
     batches = tcfg["batches_per_epoch"]
@@ -181,10 +181,13 @@ def train(
         model.train()
         t0, losses = time.time(), []
         for batch in pk_batches(train_crops, p, k, batches, rng):
-            x = torch.stack([tf(load_image(c.path)) for c in batch]).to(device)
+            images = (load_image(c.path) for c in batch)
+            x = torch.stack([tf(image) for image in images for _ in range(views)]).to(device)
             y = torch.tensor([object_index[c.object_id] for c in batch], device=device)
+            if loss_bundle.two_views:
+                y = y.repeat_interleave(views)
             with autocast:
-                loss = miner(model(x), y, tcfg["margin"])
+                loss = loss_bundle.fn(model(x), y, generator)
             optimizer.zero_grad()
             loss.backward()
             optimizer.step()
@@ -222,6 +225,11 @@ def train(
         if stop_requested or should_stop(history, tcfg.get("patience")):
             print(f"Early stopping after epoch {epoch}.")
             break
+
+    if loss_bundle.two_views:
+        log_rows[0]["views_per_batch"] = ""
+        for row in log_rows[1:]:
+            row["views_per_batch"] = views * min(p, len(object_ids)) * k
 
     with open(run_dir / "log.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(log_rows[0]))

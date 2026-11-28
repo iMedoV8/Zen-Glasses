@@ -136,6 +136,8 @@ ZEN_DEVICE=cpu uv run python -m zen_glasses.train.search --config runs/fake_rung
 ZEN_DEVICE=cpu uv run python -m zen_glasses.train.search --config runs/fake_rung4-search/best_config.yaml --mode seeds
 ```
 
+Once SOP is ready, compare the five rung 5 losses by running the search for each [rung 5 config](../configs/rung5/). Each gets the same search budget and saves its own `trials.csv`.
+
 After smoke, run rung 1 (frozen nearest neighbour) and rung 2 (linear probe) on the fake crops. Each writes validation scores to `scores.json` in its run folder. You can also export the frozen stand-in from the rung 1 run.
 
 ```sh
