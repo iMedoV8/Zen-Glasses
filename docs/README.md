@@ -140,6 +140,8 @@ Once SOP is ready, compare the five rung 5 losses by running the search for each
 
 Rung 6 compares how much of DINOv2 to fine-tune: the last 2 blocks, all of it, or LoRA with rank 4, 8 or 16, each with and without layer-wise learning-rate decay ([rung 6 configs](../configs/rung6/), ten variants). Every run records how many weights it trained (`trainable_params` in `metadata.json`) and how long it took (`epoch_seconds` in `log.csv`, `train_seconds` in `metadata.json`). Before the real runs, set the loss block in all ten files to the rung 5 winner.
 
+Rung 7 adds head-camera augmentation (motion blur, low light, tilt, crop, JPEG, noise; [rung 7 config](../configs/rung7.yaml)) and scores our session s3 next to SOP validation, choosing settings by their mean. To see what the changed pictures look like, save a grid of one object crop: `uv run python -m zen_glasses.train.augment_grid --config configs/rung7.yaml --image <a crop inside datasets/zen_lookalikes> --out results/augmentation_grid.png`.
+
 After smoke, run rung 1 (frozen nearest neighbour) and rung 2 (linear probe) on the fake crops. Each writes validation scores to `scores.json` in its run folder. You can also export the frozen stand-in from the rung 1 run.
 
 ```sh

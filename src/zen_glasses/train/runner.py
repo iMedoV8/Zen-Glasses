@@ -30,6 +30,7 @@ from zen_glasses.common import (
     ConfigError,
     Crop,
     embed_images,
+    extra_val_config,
     list_split,
     load_config,
     load_image,
@@ -77,6 +78,11 @@ def _log_row(epoch, loss, scores, lr_head):
         "val_recall_at_1": round(scores["recall_at_1"], 4),
         "val_recall_at_5": round(scores["recall_at_5"], 4),
         "lr_head": lr_head,
+        **(
+            {"extra_val_recall_at_1": round(scores["extra_val_recall_at_1"], 4)}
+            if "extra_val_recall_at_1" in scores
+            else {}
+        ),
     }
 
 
@@ -162,7 +168,7 @@ def train(
     _update_metadata(run_dir, **sizes)
     print(f"Trained weights: {sizes['trainable_params']:,} of {sizes['total_params']:,}")
     train_started = time.time()
-    tf = train_transform(size, tcfg.get("augment", "standard"))
+    tf = train_transform(size, tcfg.get("augment", "standard"), tcfg.get("augment_params"))
     generator = torch.Generator().manual_seed(tcfg["seed"])
     views = 2 if loss_bundle.two_views else 1
 
@@ -182,12 +188,40 @@ def train(
     def embed_split(name):
         return embed_images(model, split_paths[name], size, device)
 
+    # A second validation set (rung 7: our session s3), scored next to the main one.
+    extra_cfg = extra_val_config(cfg)
+    extra_splits = {}
+    if extra_cfg is not None:
+        extra_splits = {
+            name: list_split(extra_cfg, name) for name in ("train", "val") if name in extra_cfg["splits"]
+        }
+        if not extra_splits["val"]:
+            raise _NoCropsError(f"No crops found for extra_val {cfg['extra_val']['name']}")
+
+    def embed_extra(name):
+        return embed_images(model, [c.path for c in extra_splits[name]], size, device)
+
+    selection = cfg.get("selection", "val")
+    best_label = "mean of val and extra_val Recall@1" if selection == "mean" else "val Recall@1"
+
+    def validate():
+        """Score validation; return the scores and the number used to choose the best epoch."""
+        scores = score_validation(embed_split, cfg, splits)
+        if extra_cfg is None:
+            return scores, scores["recall_at_1"]
+        extra = score_validation(embed_extra, extra_cfg, extra_splits)
+        scores = {**scores, "extra_val_recall_at_1": extra["recall_at_1"]}
+        chosen = scores["recall_at_1"]
+        if selection == "mean":
+            chosen = (scores["recall_at_1"] + extra["recall_at_1"]) / 2
+        return scores, chosen
+
     def snapshot(epoch):
         snapshots[f"epoch_{epoch:03d}"] = embed_images(model, [c.path for c in snap], size, device)
 
     history, best_r1, best_epoch = [], -1.0, 0
     model.eval()
-    scores = score_validation(embed_split, cfg, splits)
+    scores, _ = validate()
     snapshot(0)
     log_rows = [_log_row(0, "", scores, optimizer.param_groups[0]["lr"])]
     print(f"epoch  0 | before training      | val Recall@1 {scores['recall_at_1']:.3f}")
@@ -211,8 +245,7 @@ def train(
 
         epoch_seconds = time.time() - t0
         model.eval()
-        scores = score_validation(embed_split, cfg, splits)
-        r1 = scores["recall_at_1"]
+        scores, r1 = validate()
         history.append(r1)
         snapshot(epoch)
         mean_loss = float(np.mean(losses))
@@ -235,9 +268,14 @@ def train(
                 },
                 run_dir / "best.pt",
             )
+        extra_text = ""
+        if "extra_val_recall_at_1" in scores:
+            extra_text = f" | {cfg['extra_val']['name']} Recall@1 {scores['extra_val_recall_at_1']:.3f}"
+            if selection == "mean":
+                extra_text += f" | mean {r1:.3f}"
         print(
             f"epoch {epoch:2d} | loss {mean_loss:.4f} | {time.time() - t0:4.0f}s | "
-            f"val Recall@1 {r1:.3f}{flag}"
+            f"val Recall@1 {scores['recall_at_1']:.3f}{extra_text}{flag}"
         )
         stop_requested = on_epoch is not None and on_epoch(epoch, r1)
         if stop_requested or should_stop(history, tcfg.get("patience")):
@@ -259,7 +297,7 @@ def train(
     np.savez_compressed(run_dir / "snapshots.npz", **snapshots)
 
     if validation_protocol(cfg) != "gallery":
-        print(f"\nBest epoch {best_epoch} (val Recall@1 {best_r1:.3f}).")
+        print(f"\nBest epoch {best_epoch} ({best_label} {best_r1:.3f}).")
         print("Skipping the 'not sure' threshold and memory galleries for leave-one-out validation.")
         print(f"Saved model to {run_dir}")
         return run_dir
@@ -282,7 +320,7 @@ def train(
         run_dir / "gallery_frozen.npz", emb=embed_images(frozen, paths, size, device), labels=labels
     )
 
-    print(f"\nBest epoch {best_epoch} (val Recall@1 {best_r1:.3f}). 'Not sure' threshold: {threshold:.3f}")
+    print(f"\nBest epoch {best_epoch} ({best_label} {best_r1:.3f}). 'Not sure' threshold: {threshold:.3f}")
     print(f"Saved model and galleries to {run_dir}")
     return run_dir
 

@@ -1,0 +1,61 @@
+# Rung 7: head-camera augmentation (task 109). Starts from the rung 4 setup until the rung 6
+# winner is known: then copy the winning model/llrd/loss settings in here. Settings are chosen
+# on SOP validation and our session s3 together (selection: mean). The headset clips and the
+# test session s4 are never read.
+data_dir: datasets/sop
+run_name: rung7
+rung: 7
+method: fine_tune
+splits:
+  train: splits/sop_v1/train.txt
+  val: splits/sop_v1/val.txt
+  test: splits/sop_v1/test.txt
+label_rule: sop_product
+eval_protocol: leave_one_out
+image_size: 224
+backbone: {name: dinov2_small, pretrained: true}
+model: {unfreeze_blocks: 2, embed_dim: 128}
+training:
+  loss: triplet
+  margin: 0.2
+  miner: batch_hard
+  augment: head_camera
+  augment_params:            # docs/training-and-data.md section 2.4; probabilities are ours
+    crop_scale: [0.4, 1.0]
+    crop_ratio: [0.75, 1.33]
+    blur_kernel: [3, 15]
+    blur_p: 0.5
+    gamma: [1.2, 2.5]
+    brightness_drop: 0.4
+    low_light_p: 0.5
+    rotation: 25
+    rotation_p: 0.5
+    jpeg_quality: [40, 90]
+    jpeg_p: 0.5
+    noise_sigma: 0.05
+    noise_p: 0.5
+  batch: {p: 32, k: 4}
+  batches_per_epoch: null
+  epochs: 20
+  patience: 3
+  lr: {head: 1.0e-3, backbone: 1.0e-5}
+  weight_decay: 0.05
+  schedule: {kind: cosine, warmup_epochs: 1}
+  mixed_precision: bf16
+  seed: 0
+extra_val:
+  name: lookalikes_s3
+  data_dir: datasets/zen_lookalikes
+  splits: {train: [s1, s2], val: [s3], test: [s4]}
+  eval_protocol: gallery
+selection: mean
+search:
+  trials: 20
+  subset: 0.3
+  epochs: 3
+  seed: 0
+  split: val
+  space:
+    lr.backbone: {type: log_float, low: 1.0e-6, high: 1.0e-4}
+    training.weight_decay: {type: float, low: 0.01, high: 0.1}
+    training.batch.p: {type: choice, values: [16, 32, 64]}

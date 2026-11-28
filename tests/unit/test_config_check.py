@@ -153,8 +153,9 @@ def test_check_config_accepts_standard_augmentation(config):
 
 
 def test_check_config_refuses_head_camera_augmentation(config):
-    config["training"]["augment"] = "head_camera"
-    with pytest.raises(ConfigError, match=r"training\.augment.*not built yet.*109"):
+    # head_camera is built by task 109; an unknown augmentation is still refused.
+    config["training"]["augment"] = "fisheye"
+    with pytest.raises(ConfigError, match=r"training\.augment"):
         check_config(config)
 
 
@@ -405,4 +406,73 @@ def test_check_config_accepts_llrd(config, decay):
 def test_check_config_refuses_llrd_out_of_range(config, decay):
     config["training"]["llrd"] = decay
     with pytest.raises(ConfigError, match=r"training\.llrd"):
+        check_config(config)
+
+
+def test_check_config_accepts_head_camera_with_params(config):
+    config["training"]["augment"] = "head_camera"
+    config["training"]["augment_params"] = {"blur_kernel": [3, 9], "noise_p": 0.3}
+    check_config(config)
+
+
+@pytest.mark.parametrize(
+    ("params", "message"),
+    [
+        ({"fish": 1}, r"training\.augment_params\.fish"),
+        ({"blur_p": 1.5}, r"training\.augment_params\.blur_p"),
+        ({"blur_kernel": [9, 3]}, r"training\.augment_params\.blur_kernel"),
+    ],
+)
+def test_check_config_checks_augment_params(config, params, message):
+    config["training"].update(augment="head_camera", augment_params=params)
+    with pytest.raises(ConfigError, match=message):
+        check_config(config)
+
+
+def test_check_config_refuses_augment_params_without_head_camera(config):
+    config["training"]["augment_params"] = {"blur_p": 0.5}
+    with pytest.raises(ConfigError, match=r"training\.augment_params"):
+        check_config(config)
+
+
+def test_check_config_accepts_extra_validation_and_selection(config):
+    config["extra_val"] = {
+        "name": "lookalikes_s3",
+        "data_dir": "datasets/zen",
+        "splits": {"train": ["s1"], "val": ["s3"]},
+    }
+    config["selection"] = "mean"
+    check_config(config)
+
+
+@pytest.mark.parametrize(
+    ("extra", "message"),
+    [
+        ({"name": "x", "data_dir": "d", "splits": {"val": ["s3"], "test": ["s3"]}}, r"extra_val.*test"),
+        (
+            {
+                "name": "x",
+                "data_dir": "d",
+                "splits": {"val": "splits/sop_v1/test.txt"},
+                "label_rule": "sop_product",
+            },
+            r"extra_val.*test",
+        ),
+        ({"name": "x", "data_dir": "d", "splits": {"val": ["s4"]}}, r"extra_val.*test"),
+        (
+            {"name": "x", "data_dir": "d", "splits": {"val": "splits/sop_v1/val.txt"}},
+            r"extra_val\.label_rule",
+        ),
+        ({"name": "x", "data_dir": "d", "splits": {}}, r"extra_val\.splits\.val"),
+    ],
+)
+def test_check_config_refuses_bad_extra_validation(config, extra, message):
+    config["extra_val"] = extra
+    with pytest.raises(ConfigError, match=message):
+        check_config(config)
+
+
+def test_check_config_needs_extra_validation_for_mean_selection(config):
+    config["selection"] = "mean"
+    with pytest.raises(ConfigError, match=r"selection"):
         check_config(config)
