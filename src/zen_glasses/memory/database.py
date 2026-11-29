@@ -58,12 +58,28 @@ MIGRATIONS = (
         "CREATE INDEX sighting_by_entity_insert ON sighting (entity_id, id DESC)",
         "CREATE INDEX sighting_other_by_entity ON sighting_other (entity_id)",
     ),
+    (
+        """
+        CREATE TABLE example (
+            entity_id INTEGER NOT NULL REFERENCES entity (id) ON DELETE CASCADE,
+            closeup_path TEXT NOT NULL,
+            model_name TEXT NOT NULL,
+            model_key TEXT NOT NULL CHECK (length(model_key) > 0),
+            fingerprint BLOB NOT NULL,
+            PRIMARY KEY (entity_id, closeup_path, model_key)
+        )
+        """,
+    ),
 )
-TABLE_COLUMNS = {
+VERSION_ONE_COLUMNS = {
     "entity": "id name name_key type kind detector_prompt lookalike_group",
     "capture_session": "id device mode started_at ended_at",
     "sighting": "id entity_id session_id seen_at confidence x1 y1 x2 y2 snapshot_path model video_offset",
     "sighting_other": "sighting_id entity_id position",
+}
+VERSION_TWO_COLUMNS = {
+    **VERSION_ONE_COLUMNS,
+    "example": "entity_id closeup_path model_name model_key fingerprint",
 }
 
 
@@ -101,15 +117,13 @@ def _check_database(connection: sqlite3.Connection) -> int:
     if version < 0 or connection.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
         raise MemoryStartError("The memory database is damaged.")
     tables = {name for (name,) in connection.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")}
-    if (version == 0 and tables) or (version >= 1 and not TABLE_COLUMNS.keys() <= tables):
+    required_tables = VERSION_TWO_COLUMNS if version >= 2 else VERSION_ONE_COLUMNS if version else {}
+    if (version == 0 and tables) or not required_tables.keys() <= tables:
         raise MemoryStartError("The memory database has a damaged schema.")
-    if version >= 1:
-        for table, required in TABLE_COLUMNS.items():
-            columns = {
-                name for (name,) in connection.execute("SELECT name FROM pragma_table_info(?)", (table,))
-            }
-            if not set(required.split()) <= columns:
-                raise MemoryStartError("The memory database has a damaged schema.")
+    for table, required in required_tables.items():
+        columns = {name for (name,) in connection.execute("SELECT name FROM pragma_table_info(?)", (table,))}
+        if not set(required.split()) <= columns:
+            raise MemoryStartError("The memory database has a damaged schema.")
     if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
         raise MemoryStartError("The memory database has damaged references.")
     return version

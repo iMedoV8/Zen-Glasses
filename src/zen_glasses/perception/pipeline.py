@@ -2,13 +2,23 @@
 
 from dataclasses import dataclass
 from math import ceil, floor, isfinite
-from threading import Lock
+from threading import Event, Lock
 
 import numpy as np
 
 from zen_glasses.perception.detect import Detector, square_crop
+from zen_glasses.perception.gallery import Gallery
 from zen_glasses.perception.matcher import ModelSlot, ObjectMatcher, TrainedBy
-from zen_glasses.perception.tracker import Box, Tracker
+from zen_glasses.perception.teaching import (
+    DUPLICATE_OVERLAP,
+    MIN_SIDE,
+    MODEL_FAILURE,
+    TIMEOUT,
+    Capture,
+    CaptureUpdate,
+    make_example,
+)
+from zen_glasses.perception.tracker import Box, Tracker, iou
 
 
 class ModelNotReady(Exception):
@@ -29,12 +39,26 @@ class FrameResult:
     items: list[ItemDetection]
     model_name: str
     trained_by: TrainedBy
+    teaching: CaptureUpdate | None = None
 
 
 @dataclass(frozen=True)
 class TaughtItem:
     name: str
     kind: str
+
+
+@dataclass(frozen=True)
+class PreparedItem:
+    item: TaughtItem
+    items: dict[int, TaughtItem]
+    galleries: list[tuple[Gallery, np.ndarray, np.ndarray, int]]
+
+    def bind(self, entity_id: int) -> None:
+        """Fill the private buffers once SQLite has assigned the ID, before commit."""
+        self.items[entity_id] = self.item
+        for _, _, entities, added in self.galleries:
+            entities[-added:] = entity_id
 
 
 def _visible_box(box: Box, width: int, height: int) -> Box | None:
@@ -62,9 +86,14 @@ class PerceptionPipeline:
         self._prompts: list[str] = []
         self._tracker = Tracker()
         self._lock = Lock()
+        self._track_connection: Event | None = None
+        self._latest: dict[int, tuple[str, Box]] = {}
+        self._capture: Capture | None = None
 
-    def reset_tracks(self) -> None:
+    def reset_tracks(self, connection: Event | None = None) -> None:
         with self._lock:
+            self._track_connection = connection
+            self._latest.clear()
             self._tracker.reset()
 
     def set_object_model(self, name: ModelSlot) -> None:
@@ -88,40 +117,127 @@ class PerceptionPipeline:
                 gallery._append(entity_id, vectors)
             self._items[entity_id] = TaughtItem(name, kind)
 
+    def models_by_key(self) -> dict[str, ObjectMatcher]:
+        models = {}
+        for model in self.models.values():
+            if model.model_key:
+                models.setdefault(model.model_key, model)
+        return models
+
+    def prepare_item(self, name: str, kind: str, vectors: dict[str, np.ndarray]) -> PreparedItem:
+        with self._lock:
+            galleries = []
+            for model in self.models.values():
+                if model.model_key and model.model_key in vectors:
+                    gallery = model.gallery
+                    prepared = gallery.prepare_examples(vectors[model.model_key])
+                    combined, entities = gallery._with_examples(0, prepared)
+                    galleries.append((gallery, combined, entities, len(prepared)))
+            if not galleries:
+                raise ValueError("An item needs examples for a verified model.")
+            return PreparedItem(TaughtItem(name, kind), self._items.copy(), galleries)
+
+    def publish_item(self, prepared: PreparedItem) -> None:
+        with self._lock:
+            for gallery, vectors, entities, _ in prepared.galleries:
+                gallery._vectors, gallery._entities = vectors, entities
+            self._items = prepared.items
+
+    def start_capture(
+        self, capture: Capture, connection: Event | None, kind: str | None, track_id: int | None
+    ) -> None:
+        with self._lock:
+            if capture.cancelled.is_set() or (connection is not None and connection.is_set()):
+                raise ValueError("The headset disconnected. Try again.")
+            if track_id is not None:
+                track = self._latest.get(track_id)
+                if connection is None or connection is not self._track_connection or track is None:
+                    raise ValueError("Choose a track from the latest picture on the connected headset.")
+                tracked_kind, capture.box = track
+                if kind is not None and kind != tracked_kind:
+                    raise ValueError("The kind must match the selected box.")
+                capture.track_id = track_id
+                kind = tracked_kind
+            if kind is None:
+                raise ValueError("Enter a kind for the item.")
+            capture.kind = kind
+            capture.registered()
+            self._capture = capture
+
+    def clear_capture(self, capture: Capture) -> None:
+        with self._lock:
+            if self._capture is capture:
+                self._capture = None
+                self._set_prompts(sorted({item.kind for item in self._items.values()}))
+
     def process(self, frame: np.ndarray) -> FrameResult:
         """Process a BGR picture and return normalized boxes and confirmed names."""
         with self._lock:
             if self.detector is None or self.active_slot is None:
                 raise ModelNotReady
             model = self.models[self.active_slot]
-            items = self._recognize(frame, model) if self._items else []
-            return FrameResult(items, model.name, model.trained_by)
+            capture = self._capture
+            if capture is not None and (
+                capture.cancelled.is_set()
+                or (self._track_connection is not None and self._track_connection.is_set())
+            ):
+                capture = None
+            collecting = capture is not None and not capture.complete.is_set()
+            if collecting and not capture.before_prompts():
+                items = self._recognize(frame, model, None)[0]
+                return FrameResult(items, model.name, model.trained_by, CaptureUpdate(capture, error=TIMEOUT))
+            items, teaching = self._recognize(frame, model, capture)
+            return FrameResult(items, model.name, model.trained_by, teaching)
 
-    def _recognize(self, frame: np.ndarray, model: ObjectMatcher) -> list[ItemDetection]:
-        by_kind: dict[str, set[int]] = {}
-        for entity_id, item in self._items.items():
-            by_kind.setdefault(item.kind, set()).add(entity_id)
-        prompts = sorted(by_kind)
+    def _set_prompts(self, prompts: list[str]) -> None:
         if prompts != self._prompts:
             self.detector.set_prompts(prompts)
             self._prompts = prompts
 
+    def _recognize(
+        self, frame: np.ndarray, model: ObjectMatcher, capture: Capture | None
+    ) -> tuple[list[ItemDetection], CaptureUpdate | None]:
+        by_kind: dict[str, set[int]] = {}
+        for entity_id, item in self._items.items():
+            by_kind.setdefault(item.kind, set()).add(entity_id)
+        if capture is not None:
+            by_kind.setdefault(capture.kind, set())
+        self._set_prompts(sorted(by_kind))
+        if not by_kind:
+            self._latest.clear()
+            self._tracker.update([], [])
+            return [], None
+        if capture is not None and not capture.complete.is_set():
+            capture.after_prompts()
+
         height, width = frame.shape[:2]
-        boxes, eligible = [], []
+        boxes, kinds = [], []
         for detection in self.detector.detect(frame):
             box = _visible_box(detection["box"], width, height)
             kind = detection["prompt"]
             if box is not None and kind in by_kind:
                 boxes.append(box)
-                eligible.append(by_kind[kind])
+                kinds.append(kind)
 
-        matches = []
-        if boxes:
-            fingerprints = model.embedder.embed([_crop(frame, box) for box in boxes])
-            matches = [
-                model.gallery.best_match(vector, ids)
-                for vector, ids in zip(fingerprints, eligible, strict=True)
+        if capture is not None and not capture.complete.is_set():
+            # The detector can give the same physical box two words. Prefer the teaching word
+            # only when the two boxes are almost identical, before assigning track IDs.
+            target_boxes = [box for box, kind in zip(boxes, kinds, strict=True) if kind == capture.kind]
+            detections = [
+                (box, kind)
+                for box, kind in zip(boxes, kinds, strict=True)
+                if kind == capture.kind
+                or all(iou(box, target) < DUPLICATE_OVERLAP for target in target_boxes)
             ]
+            boxes = [box for box, _ in detections]
+            kinds = [kind for _, kind in detections]
+
+        matches = [(None, 0.0)] * len(boxes)
+        recognizable = [i for i, kind in enumerate(kinds) if by_kind[kind]]
+        if recognizable:
+            fingerprints = model.embedder.embed([_crop(frame, boxes[i]) for i in recognizable])
+            for i, vector in zip(recognizable, fingerprints, strict=True):
+                matches[i] = model.gallery.best_match(vector, by_kind[kinds[i]])
         candidates = [None] * len(matches)
         used = set()
         for index in sorted(range(len(matches)), key=lambda index: -matches[index][1]):
@@ -131,7 +247,9 @@ class PerceptionPipeline:
                 used.add(entity_id)
 
         tracks = self._tracker.update(boxes, candidates)
-        return [
+        ids = [track for track, _ in tracks]
+        self._latest = dict(zip(ids, zip(kinds, boxes, strict=True), strict=True))
+        items = [
             ItemDetection(
                 track_id,
                 entity_id,
@@ -141,3 +259,20 @@ class PerceptionPipeline:
             )
             for box, (_, score), (track_id, entity_id) in zip(boxes, matches, tracks, strict=True)
         ]
+        return items, self._collect(capture, frame, boxes, kinds, ids, width, height)
+
+    def _collect(self, capture, frame, boxes, kinds, ids, width, height) -> CaptureUpdate | None:
+        if capture is None or capture.complete.is_set() or capture.cancelled.is_set():
+            return None
+        if capture.seconds_left() <= 0:
+            return CaptureUpdate(capture, error=TIMEOUT)
+        box, error = capture.follow(boxes, kinds, ids, width, height)
+        if error is not None:
+            return CaptureUpdate(capture, error=error)
+        if box is None or min(box[2] - box[0], box[3] - box[1]) < MIN_SIDE:
+            return None
+        try:
+            result = make_example(capture, _crop(frame, box), self.models_by_key())
+        except Exception:
+            return CaptureUpdate(capture, error=MODEL_FAILURE)
+        return result if capture.seconds_left() > 0 else CaptureUpdate(capture, error=TIMEOUT)

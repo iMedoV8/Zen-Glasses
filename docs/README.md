@@ -149,6 +149,20 @@ To make the untrained package, finish rung 1 and run
 For page work without weights or packages, run `ZEN_DETECTIONS=fake make brain`. `/api/health` shows
 `"detections": "fake"`.
 
+### Teach an item
+
+1. Start the brain in real mode, pair and connect a headset that sends pictures.
+2. Send `{"name":"My charger","type":"item"}` to `POST /api/enrolments` with the pairing token.
+   Add `"kind":"phone charger"` to tell the detector what to look for. If you have a track ID
+   from the latest picture, add `track_id` to pick that box.
+3. Keep the same item in view and turn it slowly. Keep lookalikes away. The brain needs
+   10 large, sharp close-ups within 10 seconds of the first processed picture.
+4. Check `GET /api/enrolments/{id}` with the same token. Once it says `learned`, the name appears
+   on the third matching picture in a row. Use `"add_to_existing":true` to add more examples.
+
+The close-ups stay on the laptop so the brain can rebuild the fingerprints if the model changes.
+See "Teaching requests" in [system §3.1](system.md#31-requests-rest).
+
 ## Run the pipeline
 
 From the repository root, run `make setup` once. Then run `make smoke` to generate fake recordings, take centre crops, train a tiny model on CPU, and score it on validation. Smoke needs no downloaded model weights. Its scores only show that the pipeline runs.
@@ -288,7 +302,7 @@ Shares have a Wilson 95% interval, which treats the tries as independent. With t
 
 ## 8. Rules everyone follows
 
-- **Privacy:** only people you named are recognised; strangers stay "unknown" (they may appear in the background of a saved snapshot, [Decision 19](design.md#decisions)); "forget" deletes everything; the cloud gets command audio and text, one picture per ask and matching memory records, only when you speak or ask; the live stream never leaves the laptop; the API key (the password for the cloud service) lives in a `.env` file, never in git; no face, voice, recording or dataset is ever put in git.
+- **Privacy:** only people you named are recognised; strangers stay "unknown" (they may appear in the background of a saved snapshot, [Decision 19](design.md#decisions), or of an item's teaching close-up, [Decision 20](design.md#decisions)); "forget" deletes everything; the cloud gets command audio and text, one picture per ask and matching memory records, only when you speak or ask; the live stream never leaves the laptop; the API key (the password for the cloud service) lives in a `.env` file, never in git; no face, voice, recording or dataset is ever put in git.
 - **Honest experiments:** fixed data splits; test data used once; every number can be reproduced (config file, seed, code version); always say what is pretrained and what we trained; report failures too.
 - **A wrong name is worse than no name:** when unsure, the glasses say "not sure".
 - **Write plain:** short sentences, names instead of codes, every new term explained.

@@ -1,0 +1,348 @@
+import asyncio
+import json
+from base64 import b64encode
+from io import BytesIO
+from threading import Event
+
+import httpx
+import numpy as np
+import pytest
+from PIL import Image
+from test_recognition import Embedder, Socket
+
+from zen_glasses.api import live
+from zen_glasses.api.app import create_app
+from zen_glasses.api.pairing import Pairing
+from zen_glasses.config import load_settings
+from zen_glasses.memory.store import MemoryStore
+from zen_glasses.perception.matcher import ObjectMatcher
+from zen_glasses.perception.pipeline import PerceptionPipeline
+
+PATH = "/api/enrolments"
+BODY = {"type": "item", "name": "My  Charger!"}
+
+
+class Detector:
+    def __init__(self):
+        self.words = []
+
+    def set_prompts(self, words):
+        self.words = words
+
+    def detect(self, _frame):
+        return [{"box": (16, 16, 112, 112), "prompt": kind, "conf": 0.9} for kind in self.words]
+
+
+def picture():
+    output = BytesIO()
+    rgb = np.random.default_rng(304).integers(0, 256, (128, 128, 3), dtype=np.uint8)
+    Image.fromarray(rgb).save(output, "JPEG")
+    return b64encode(output.getvalue()).decode()
+
+
+class EnrolmentSession:
+    def __init__(self, store, *, clock=lambda: 0, mode="real", missing=None):
+        settings = load_settings().model_copy(update={"detections": mode})
+        codes = []
+        pairing = Pairing(announce=codes.append)
+        self.token = pairing.pair(codes[0])
+        model = ObjectMatcher(Embedder("frozen", [1, 0]), 0.8, "pretrained", "cpu", "verified")
+        detector = None if missing == "detector" else Detector()
+        pipeline = PerceptionPipeline(detector, {} if missing == "models" else {"untrained": model})
+        self.app = create_app(settings, pairing, pipeline=pipeline, store=store, enrolment_clock=clock)
+        self.pipeline = pipeline
+        transport = httpx.ASGITransport(app=self.app, client=("127.0.0.1", 50000))
+        self.client = httpx.AsyncClient(transport=transport, base_url="https://testserver")
+        self.auth = {"Authorization": f"Bearer {self.token}"}
+
+    def socket(self, role="glasses", app=None):
+        return Socket(app or self.app, self.token, role)
+
+    async def post(self, **fields):
+        return await self.client.post(PATH, json={**BODY, **fields}, headers=self.auth)
+
+    async def get(self, identifier):
+        return await self.client.get(f"{PATH}/{identifier}", headers=self.auth)
+
+
+def error(response, code, status):
+    assert response.status_code == status
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json()["error"]["code"] == code
+
+
+def test_teach_start_api_checks_token_codes_names_and_track_inputs(tmp_path):
+    async def run(store):
+        session = EnrolmentSession(store)
+        store.add_entity("Already", "person")
+        async with session.app.router.lifespan_context(session.app), session.client as client:
+            error(await client.post(PATH, json=BODY), "NOT_PAIRED", 401)
+            error(await client.get(PATH + "/en_none"), "NOT_PAIRED", 401)
+            for track in (True, "1", 0, -1, 2**63, 2**1000, 1.0):
+                error(await session.post(track_id=track), "VALIDATION_ERROR", 422)
+            error(await session.post(track_id=1), "VALIDATION_ERROR", 422)
+            error(await session.post(type="person"), "VALIDATION_ERROR", 422)
+            error(await session.post(name="...!!!"), "VALIDATION_ERROR", 422)
+            error(await session.post(name="Already"), "NAME_TAKEN", 409)
+            error(await session.post(name="Already", add_to_existing=True), "NAME_TAKEN", 409)
+            error(await session.post(add_to_existing=True), "ENTITY_NOT_FOUND", 404)
+            error(await session.get("en_none"), "ENTITY_NOT_FOUND", 404)
+            accepted = await session.post()
+            assert accepted.status_code == 202 and accepted.headers["cache-control"] == "no-store"
+            state = accepted.json()
+            assert set(state) == {"id", "status", "message", "collected", "wanted", "entity_id"}
+            assert state["id"].startswith("en_")
+            assert (await session.get(state["id"])).json() == state
+            error(await session.post(), "VALIDATION_ERROR", 409)
+
+    with MemoryStore(tmp_path) as store:
+        asyncio.run(run(store))
+
+
+@pytest.mark.parametrize("missing", ["database", "detector", "models", "fake"])
+def test_teach_start_api_requires_real_recognition_and_memory(tmp_path, missing):
+    async def run(store):
+        session = EnrolmentSession(
+            None if missing == "database" else store,
+            mode="fake" if missing == "fake" else "real",
+            missing=missing,
+        )
+        async with session.client:
+            error(await session.post(), "MODEL_NOT_READY", 503)
+            error(await session.get("en_none"), "MODEL_NOT_READY", 503)
+
+    with MemoryStore(tmp_path) as store:
+        asyncio.run(run(store))
+
+
+async def until(socket, type, *, status=None, limit=30):
+    for _ in range(limit):
+        message = await socket.receive()
+        if message["type"] == type and (status is None or message["status"] == status):
+            return message
+    pytest.fail(f"Did not receive {type} {status}")
+
+
+def test_teach_start_timeout_reaches_both_sockets_without_a_picture(tmp_path):
+    now = [0]
+
+    async def run(store):
+        session = EnrolmentSession(store, clock=lambda: now[0])
+        async with (
+            session.app.router.lifespan_context(session.app),
+            session.client,
+            session.socket("audience") as audience,
+            session.socket() as headset,
+        ):
+            request = await session.post()
+            assert request.status_code == 202
+            identifier = request.json()["id"]
+            for socket in (headset, audience):
+                assert (await until(socket, "enrolment", status="collecting"))["id"] == identifier
+            now[0] = 10
+            assert (await session.get(identifier)).json()["status"] == "failed"
+            for socket in (headset, audience):
+                assert (await until(socket, "enrolment", status="failed"))["id"] == identifier
+
+    with MemoryStore(tmp_path) as store:
+        asyncio.run(run(store))
+
+
+def test_reliable_demo_twice_enrolment_saves_off_live_path_and_preserves_status_for_slow_audience(
+    tmp_path, monkeypatch
+):
+    saving, release_save = Event(), Event()
+    now = [0]
+    monkeypatch.setattr(live, "monotonic", lambda: now[0])
+    jpg = picture()
+
+    async def run(store):
+        session = EnrolmentSession(store)
+        audience_blocked, release_audience = asyncio.Event(), asyncio.Event()
+        active_sends = set()
+
+        async def checked(scope, receive, send):
+            async def guarded(message):
+                if message["type"] == "websocket.send":
+                    assert scope["path"] not in active_sends
+                    active_sends.add(scope["path"])
+                    try:
+                        value = json.loads(message["text"])
+                        if (
+                            scope["path"] == "/ws/audience"
+                            and value["type"] == "detections"
+                            and not audience_blocked.is_set()
+                        ):
+                            audience_blocked.set()
+                            await asyncio.wait_for(release_audience.wait(), 5)
+                        await send(message)
+                    finally:
+                        active_sends.remove(scope["path"])
+                else:
+                    await send(message)
+
+            await session.app(scope, receive, guarded)
+
+        async with (
+            session.app.router.lifespan_context(session.app),
+            session.client,
+            session.socket("audience", checked) as audience,
+            session.socket(app=checked) as headset,
+        ):
+            first = (await session.post()).json()
+            await until(headset, "enrolment", status="collecting")
+            await until(audience, "enrolment", status="collecting")
+            try:
+                for frame in range(10):
+                    now[0] += 0.26
+                    headset.frame(frame, jpg)
+                    assert (await until(headset, "detections"))["frame_id"] == frame
+                assert await asyncio.to_thread(saving.wait, 3)
+                await asyncio.wait_for(audience_blocked.wait(), 3)
+                assert (await session.get(first["id"])).json()["status"] == "saving"
+                for frame in range(10, 13):
+                    now[0] += 0.26
+                    headset.frame(frame, jpg)
+                    assert (await until(headset, "detections"))["frame_id"] == frame
+                release_save.set()
+                learned = await until(headset, "enrolment", status="learned")
+                assert learned["id"] == first["id"]
+                for frame in range(13, 16):
+                    now[0] += 0.26
+                    headset.frame(frame, jpg)
+                    last = await until(headset, "detections")
+                assert last["items"][0]["label"] == BODY["name"]
+            finally:
+                release_save.set()
+                release_audience.set()
+            assert await until(audience, "enrolment", status="learned") == learned
+            assert (await session.get(first["id"])).json()["entity_id"]
+            assert session.pipeline.detector.words == ["charger"]
+
+    with MemoryStore(tmp_path) as store:
+        original = store._closeups.write
+
+        def write(*args):
+            saving.set()
+            assert release_save.wait(5)
+            return original(*args)
+
+        monkeypatch.setattr(store._closeups, "write", write)
+        asyncio.run(run(store))
+
+
+def test_privacy_stays_on_laptop_enrolment_errors_do_not_log_or_serve_private_data(tmp_path, caplog):
+    jpg = picture()
+
+    async def run(store):
+        session = EnrolmentSession(store)
+
+        def fail(*_):
+            raise RuntimeError("private fingerprint and picture")
+
+        session.pipeline.models["untrained"].embedder.embed = fail
+        async with (
+            session.app.router.lifespan_context(session.app),
+            session.client,
+            session.socket() as headset,
+        ):
+            status = (await session.post()).json()
+            await until(headset, "enrolment", status="collecting")
+            headset.frame(1, jpg)
+            failed = await until(headset, "enrolment", status="failed")
+            assert failed["id"] == status["id"] and "private" not in failed["message"]
+            response = await session.client.get("/api/examples/1/a.jpg", headers=session.auth)
+            assert response.status_code == 404 and response.headers["cache-control"] == "no-store"
+            assert not list(tmp_path.glob("examples/*/*.jpg"))
+
+    with MemoryStore(tmp_path) as store:
+        asyncio.run(run(store))
+    assert (
+        jpg not in caplog.text
+        and "private fingerprint" not in caplog.text
+        and BODY["name"] not in caplog.text
+    )
+
+
+def test_reliable_demo_twice_shutdown_waits_for_cancelled_enrolment_save(tmp_path, monkeypatch):
+    writing, release = Event(), Event()
+    now = [0]
+    monkeypatch.setattr(live, "monotonic", lambda: now[0])
+    jpg = picture()
+
+    async def run(store):
+        session = EnrolmentSession(store)
+        lifespan = session.app.router.lifespan_context(session.app)
+        await lifespan.__aenter__()
+        shutdown_started = asyncio.Event()
+
+        async def shutdown():
+            shutdown_started.set()
+            await lifespan.__aexit__(None, None, None)
+
+        finish = None
+        try:
+            async with session.client, session.socket() as headset:
+                assert (await session.post()).status_code == 202
+                for frame in range(10):
+                    now[0] += 0.26
+                    headset.frame(frame, jpg)
+                    await until(headset, "detections")
+                assert await asyncio.to_thread(writing.wait, 3)
+            finish = asyncio.create_task(shutdown())
+            await asyncio.wait_for(shutdown_started.wait(), 3)
+            assert not finish.done() and store.is_open
+        finally:
+            release.set()
+            if finish is None:
+                await lifespan.__aexit__(None, None, None)
+            else:
+                await asyncio.wait_for(finish, 3)
+        assert not store.is_open
+
+    with MemoryStore(tmp_path) as store:
+        original = store._closeups.write
+
+        def held(*args):
+            writing.set()
+            assert release.wait(5)
+            return original(*args)
+
+        monkeypatch.setattr(store._closeups, "write", held)
+        asyncio.run(run(store))
+    with MemoryStore(tmp_path) as restarted:
+        assert restarted.get_entity_by_name(BODY["name"]) is None
+        assert not list(tmp_path.glob("examples/*/*.jpg"))
+
+
+def test_teach_start_idle_timer_publishes_failure_without_a_GET(tmp_path, monkeypatch):
+    async def run(store):
+        loop = asyncio.get_running_loop()
+        schedule = loop.call_later
+        scheduled = []
+        now = [0]
+
+        def watch(delay, callback, *args, **kwargs):
+            handle = schedule(delay, callback, *args, **kwargs)
+            if getattr(callback, "__name__", "") == "_check_timeout":
+                scheduled.append((handle, callback))
+            return handle
+
+        monkeypatch.setattr(loop, "call_later", watch)
+        session = EnrolmentSession(store, clock=lambda: now[0])
+        async with (
+            session.app.router.lifespan_context(session.app),
+            session.client,
+            session.socket() as headset,
+        ):
+            response = await session.post()
+            assert response.status_code == 202
+            await until(headset, "enrolment", status="collecting")
+            handle, timeout = scheduled[0]
+            now[0] = 10
+            handle.cancel()
+            loop.call_soon(timeout)
+            assert (await until(headset, "enrolment", status="failed"))["id"] == response.json()["id"]
+
+    with MemoryStore(tmp_path) as store:
+        asyncio.run(run(store))

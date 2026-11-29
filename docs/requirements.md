@@ -40,7 +40,7 @@ Tell the wearer's own item apart from near-identical lookalikes, with **our trai
 | Tag | What it must do | Priority | Checked by |
 |---|---|---|---|
 | `teach-start` | The wearer starts teaching by saying or typing "this is <name>", or by tapping a box on the memory or audience page. What gets learned: the tapped box; otherwise the largest face (person) or the object nearest the centre (item). A new kind of thing (for example "charger") is added to the detector's words. If the name exists, the glasses ask whether to add pictures or pick another name. | Must | Test |
-| `teach-no-retraining` | Teaching collects about 10 good pictures within 10 seconds, skipping ones that are too small or blurry. The new thing is recognised from the very next frame, without retraining any model. | Must | Test; demo check "Teach a new item" |
+| `teach-no-retraining` | Teaching collects about 10 good pictures within 10 seconds, skipping ones that are too small or blurry. The glasses look for the new thing from the very next frame, without retraining any model. Its name appears on the third matching frame in a row, as `mine-name-only-if-sure` says. | Must | Test; demo check "Teach a new item" |
 
 ## 4. Reminders
 
@@ -59,7 +59,7 @@ Faces use ready-made (pretrained) models: YuNet finds faces, SFace recognises th
 |---|---|---|---|
 | `faces-learn-on-naming` | A person's face is learned when the wearer names it ("this is Dr. X"), with no consent step ([Decision 18](design.md#decisions)). The enrolment is saved with the date. Only enrolled people are named. | Must | Test; demo check "Enrol a person" |
 | `faces-name-if-sure` | Faces are found in every processed frame. A face gets an enrolled person's name only above the face threshold, and the name follows the face as they move. | Must | Test; trial |
-| `faces-strangers-unknown` | Unknown faces are shown as "unknown" at most. They never get a name, fingerprint, sighting or snapshot of their own. They may only appear in the background of a snapshot saved for an item or an enrolled person ([Decision 19](design.md#decisions)). | Must | Test; demo check "Stranger stays unknown" |
+| `faces-strangers-unknown` | Unknown faces are shown as "unknown" at most. They never get a name, fingerprint, sighting or snapshot of their own. They may only appear in the background of a snapshot saved for an item or an enrolled person ([Decision 19](design.md#decisions)), or of an item's teaching close-up ([Decision 20](design.md#decisions)). | Must | Test; demo check "Stranger stays unknown" |
 | `faces-who-today` | "Who did I see today?" lists the enrolled people seen since midnight, with the first and last time. | Must | Test; demo check "Where and who" |
 
 ## 6. Voice assistant
@@ -152,7 +152,7 @@ None of these is measured yet. They are targets.
 | Tag | What it must do | Priority | Checked by |
 |---|---|---|---|
 | `privacy-stays-on-laptop` | The live video, face fingerprints and the memory database stay on the laptop and phone. Only these may leave, each when the wearer speaks or asks: command audio (to cloud speech-to-text), command text (to the cloud language model), single pictures for an ask, and the records that match a memory question ([Decision 13 (cloud on request)](design.md#decisions)). Free tiers are allowed. The cloud provider is used only after its terms are read and written down. Logs never contain what people said, fingerprints or snapshots. | Must | Inspection; test |
-| `privacy-no-video-stored` | No continuous video is stored; only small snapshots at sightings and events. Sightings and snapshots older than 7 days are deleted when the brain starts. | Must | Test with a fake clock |
+| `privacy-no-video-stored` | No continuous video is stored; only small snapshots at sightings and events, and the close-ups used to teach an item. Sightings and snapshots older than 7 days are deleted when the brain starts. Teaching close-ups are kept until the item is forgotten ([Decision 20](design.md#decisions)). | Must | Test with a fake clock |
 | `privacy-nothing-in-git` | No face, voice, recording, dataset, model weights or secret is ever committed. The cloud API key is read only from an environment variable or a git-ignored `.env` file, and is never logged. | Must | Hygiene test; secret scan |
 | `security-pairing-code` | The brain uses HTTPS and secure WebSockets only, listens only on the local network, and refuses web pages other than its own. A phone or screen must enter a pairing code shown on the laptop before it can connect. | Must | Test |
 | `security-upload-checks` | Uploads are checked for size and type (videos MP4/MOV up to 200 MB; frames JPEG up to 2 MB). Names typed or spoken by users are never used as file paths. Pretrained models and datasets come only from official sources, with checksums checked. | Must | Test |
@@ -165,7 +165,7 @@ These are covered by the requirements above; they are listed so tests check them
 
 | Must never | Covered by |
 |---|---|
-| Name a stranger, or store anything about one (except in the background of a snapshot, [Decision 19](design.md#decisions)) | `faces-strangers-unknown` |
+| Name a stranger, or store anything about one (except in the background of a snapshot, [Decision 19](design.md#decisions), or of a teaching close-up, [Decision 20](design.md#decisions)) | `faces-strangers-unknown` |
 | Run a command hidden in speech, a sign in view, or a model's answer, outside the fixed list | `voice-fixed-commands` |
 | Delete anything without a clear "yes" | `voice-fixed-commands`, `forget-by-name` |
 | Send the live video, or a stream of pictures, to the cloud | `ask-one-picture`, `privacy-stays-on-laptop` |
