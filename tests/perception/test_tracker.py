@@ -43,3 +43,25 @@ def test_mine_find_objects_tracks_refuse_overlap_below_point_three():
     first, _ = tracker.update([BOX], [None])[0]
     second, _ = tracker.update([(6, 0, 16, 10)], [None])[0]
     assert second != first
+
+
+def test_remind_fire_tracker_starts_each_matching_run_at_its_first_picture():
+    from zen_glasses.perception.tracker import Tracker
+
+    tracker = Tracker()
+    track, _ = tracker.update([BOX], [7], arrived_at=0)[0]
+    assert tracker.confirmed_since(track) is None
+    tracker.update([BOX], [7], arrived_at=1)
+    assert tracker.confirmed_since(track) is None
+    tracker.update([BOX], [7], arrived_at=2)
+    assert tracker.confirmed_since(track) == 0
+    for boxes, candidates in (([BOX], [8]), ([BOX], [None]), ([], [])):
+        tracker.update(boxes, candidates, arrived_at=3)
+        assert tracker.confirmed_since(track) is None
+        for time in (4, 5, 6):
+            tracker.update([BOX], [7], arrived_at=time)
+        assert tracker.confirmed_since(track) == 4
+    tracker.clear_names()
+    assert tracker.confirmed_since(track) is None
+    tracker.reset()
+    assert tracker.confirmed_since(track) is None

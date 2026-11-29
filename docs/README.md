@@ -163,6 +163,19 @@ For page work without weights or packages, run `ZEN_DETECTIONS=fake make brain`.
 The close-ups stay on the laptop so the brain can rebuild the fingerprints if the model changes.
 See "Teaching requests" in [system §3.1](system.md#31-requests-rest).
 
+### Add an item reminder
+
+1. Start the brain in real mode and pair. Teach the item and copy its `entity_id`
+   from the enrolment response once the status is `learned`.
+2. Send `{"entity_id":3,"text":"Pack the charger"}` to `POST /api/reminders` with the
+   pairing token as a bearer token. Replace `3` with your item's ID. Include `"repeat":true`
+   if you want the reminder again after five minutes out of view.
+3. Look at the item. The brain sends the reminder to your connected headset after at
+   least one second of matches and at least three matching pictures. `GET /api/reminders`
+   shows which reminders are still waiting.
+
+See [system §3.1](system.md#31-requests-rest) for editing and deleting reminders.
+
 ## Run the pipeline
 
 From the repository root, run `make setup` once. Then run `make smoke` to generate fake recordings, take centre crops, train a tiny model on CPU, and score it on validation. Smoke needs no downloaded model weights. Its scores only show that the pipeline runs.

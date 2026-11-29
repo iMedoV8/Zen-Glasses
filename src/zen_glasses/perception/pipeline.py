@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from math import ceil, floor, isfinite
 from threading import Event, Lock
+from time import monotonic
 
 import numpy as np
 
@@ -32,6 +33,7 @@ class ItemDetection:
     label: str | None
     confidence: float
     box: Box
+    confirmed_since: float | None = None
 
 
 @dataclass(frozen=True)
@@ -170,8 +172,10 @@ class PerceptionPipeline:
                 self._capture = None
                 self._set_prompts(sorted({item.kind for item in self._items.values()}))
 
-    def process(self, frame: np.ndarray) -> FrameResult:
+    def process(self, frame: np.ndarray, *, arrived_at: float | None = None) -> FrameResult:
         """Process a BGR picture and return normalized boxes and confirmed names."""
+        if arrived_at is None:
+            arrived_at = monotonic()
         with self._lock:
             if self.detector is None or self.active_slot is None:
                 raise ModelNotReady
@@ -184,9 +188,9 @@ class PerceptionPipeline:
                 capture = None
             collecting = capture is not None and not capture.complete.is_set()
             if collecting and not capture.before_prompts():
-                items = self._recognize(frame, model, None)[0]
+                items = self._recognize(frame, model, None, arrived_at)[0]
                 return FrameResult(items, model.name, model.trained_by, CaptureUpdate(capture, error=TIMEOUT))
-            items, teaching = self._recognize(frame, model, capture)
+            items, teaching = self._recognize(frame, model, capture, arrived_at)
             return FrameResult(items, model.name, model.trained_by, teaching)
 
     def _set_prompts(self, prompts: list[str]) -> None:
@@ -195,7 +199,7 @@ class PerceptionPipeline:
             self._prompts = prompts
 
     def _recognize(
-        self, frame: np.ndarray, model: ObjectMatcher, capture: Capture | None
+        self, frame: np.ndarray, model: ObjectMatcher, capture: Capture | None, arrived_at: float
     ) -> tuple[list[ItemDetection], CaptureUpdate | None]:
         by_kind: dict[str, set[int]] = {}
         for entity_id, item in self._items.items():
@@ -205,7 +209,7 @@ class PerceptionPipeline:
         self._set_prompts(sorted(by_kind))
         if not by_kind:
             self._latest.clear()
-            self._tracker.update([], [])
+            self._tracker.update([], [], arrived_at=arrived_at)
             return [], None
         if capture is not None and not capture.complete.is_set():
             capture.after_prompts()
@@ -246,7 +250,7 @@ class PerceptionPipeline:
                 candidates[index] = entity_id
                 used.add(entity_id)
 
-        tracks = self._tracker.update(boxes, candidates)
+        tracks = self._tracker.update(boxes, candidates, arrived_at=arrived_at)
         ids = [track for track, _ in tracks]
         self._latest = dict(zip(ids, zip(kinds, boxes, strict=True), strict=True))
         items = [
@@ -256,6 +260,7 @@ class PerceptionPipeline:
                 self._items[entity_id].name if entity_id is not None else None,
                 float(min(1, max(0, score))),
                 (box[0] / width, box[1] / height, box[2] / width, box[3] / height),
+                self._tracker.confirmed_since(track_id),
             )
             for box, (_, score), (track_id, entity_id) in zip(boxes, matches, tracks, strict=True)
         ]

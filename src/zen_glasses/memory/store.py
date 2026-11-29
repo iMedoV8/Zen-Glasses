@@ -15,6 +15,7 @@ import numpy as np
 
 from zen_glasses.memory.database import MemoryStartError, lock_data_dir, open_database, write_transaction
 from zen_glasses.memory.snapshots import Closeups, Snapshots
+from zen_glasses.reminders.records import Delivery, ReminderRecord, ReminderStatus, RequestStatus
 
 logger = logging.getLogger(__name__)
 MIN_SIGHTING_GAP = timedelta(seconds=10)
@@ -126,6 +127,28 @@ def clean_name(name: str) -> str:
     return name
 
 
+def clean_reminder_text(text: str) -> str:
+    if any(category(letter) in {"Cc", "Cs"} for letter in text):
+        raise ValueError("Reminder text cannot contain control characters or invalid Unicode.")
+    text = text.strip()
+    if not 1 <= len(text) <= 280:
+        raise ValueError("Reminder text must be 1–280 characters.")
+    return text
+
+
+def _reminder(row: sqlite3.Row) -> ReminderRecord:
+    return ReminderRecord(
+        row["id"],
+        row["entity_id"],
+        row["text"],
+        row["status"],
+        bool(row["repeat"]),
+        row["created_at"],
+        row["delivered_at"],
+        row["revision"],
+    )
+
+
 class MemoryStore:
     def __init__(
         self,
@@ -232,6 +255,92 @@ class MemoryStore:
         return Entity(
             row["id"], row["name"], row["type"], row["kind"], row["detector_prompt"], row["lookalike_group"]
         )
+
+    def create_reminder(self, entity_id: int, text: str, repeat: bool = False) -> ReminderRecord | None:
+        text = clean_reminder_text(text)
+        with self._lock, write_transaction(self._db):
+            entity = self._db.execute("SELECT type FROM entity WHERE id = ?", (entity_id,)).fetchone()
+            if entity is None:
+                return None
+            if entity["type"] != "item":
+                raise ValueError("Choose an item for the reminder.")
+            row = self._db.execute(
+                "INSERT INTO reminder (entity_id, text, status, repeat, created_at) "
+                "VALUES (?, ?, 'pending', ?, ?) RETURNING *",
+                (entity_id, text, repeat, utc_text(self.clock())),
+            ).fetchone()
+            return _reminder(row)
+
+    def list_reminders(self, status: ReminderStatus | None = None) -> list[ReminderRecord]:
+        with self._lock:
+            if status is None:
+                rows = self._db.execute("SELECT * FROM reminder ORDER BY id").fetchall()
+            else:
+                rows = self._db.execute(
+                    "SELECT * FROM reminder WHERE status = ? ORDER BY id", (status,)
+                ).fetchall()
+        return [_reminder(row) for row in rows]
+
+    def patch_reminder(
+        self,
+        reminder_id: int,
+        *,
+        text: str | None = None,
+        repeat: bool | None = None,
+        status: RequestStatus | None = None,
+        delivery: Delivery | None = None,
+    ) -> ReminderRecord | None:
+        if text is not None:
+            text = clean_reminder_text(text)
+        with self._lock, write_transaction(self._db):
+            row = self._db.execute("SELECT * FROM reminder WHERE id = ?", (reminder_id,)).fetchone()
+            if row is None:
+                return None
+            old = _reminder(row)
+            next_status, delivered_at = old.status, old.delivered_at
+            if (
+                delivery is not None
+                and delivery.reminder_id == old.id
+                and delivery.revision == old.revision
+                and old.status == "pending"
+            ):
+                delivered_at = delivery.delivered_at
+                if not old.repeat:
+                    next_status = "delivered"
+            if status is not None:
+                next_status = status
+                if status == "pending":
+                    delivered_at = None
+            elif repeat is True and next_status == "delivered":
+                next_status = "pending"
+            elif repeat is False and next_status == "pending" and delivered_at is not None:
+                next_status = "delivered"
+            row = self._db.execute(
+                "UPDATE reminder SET text = ?, status = ?, repeat = ?, delivered_at = ?, "
+                "revision = revision + 1 WHERE id = ? RETURNING *",
+                (
+                    old.text if text is None else text,
+                    next_status,
+                    old.repeat if repeat is None else repeat,
+                    delivered_at,
+                    reminder_id,
+                ),
+            ).fetchone()
+            return _reminder(row)
+
+    def delete_reminder(self, reminder_id: int) -> bool:
+        with self._lock, write_transaction(self._db):
+            return self._db.execute("DELETE FROM reminder WHERE id = ?", (reminder_id,)).rowcount == 1
+
+    def save_delivery(self, reminder_id: int, revision: int, delivered_at: str) -> bool:
+        with self._lock, write_transaction(self._db):
+            result = self._db.execute(
+                "UPDATE reminder SET delivered_at = ?, "
+                "status = CASE WHEN repeat THEN 'pending' ELSE 'delivered' END "
+                "WHERE id = ? AND revision = ? AND status = 'pending'",
+                (delivered_at, reminder_id, revision),
+            )
+            return result.rowcount == 1
 
     def save_examples(
         self,

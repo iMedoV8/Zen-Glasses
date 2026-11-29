@@ -24,7 +24,7 @@
 | 2 | 0:30 | Watch it learn | Animation: the lookalikes' fingerprints move apart as training goes on; the ladder chart with error ranges | The training ladder | `train-evaluate`, `train-learning-animation` |
 | 3 | 1:30 | Which one is mine | The TA marks their bottle and shuffles; the wearer looks → only the TA's bottle gets a label. The presenter switches to the **untrained** model → wrong or no label. Switch back | Trained vs untrained | `mine-name-only-if-sure`, `mine-model-switch` |
 | 4 | 2:45 | Meet the TA | Wearer: "this is Dr. X" → the glasses learn the face → the name follows the face | Learning a person | `faces-learn-on-naming`, `faces-name-if-sure`, `teach-start` |
-| 5 | 3:30 | Person reminder | "Remind me to ask Dr. X about the deadline" → the TA steps out and back in → the reminder pops up and is read aloud | Person reminder | `remind-on-person`, `remind-fire` |
+| 5 | 3:30 | Person reminder | The TA steps out → "Remind me to ask Dr. X about the deadline" → the TA comes back → the reminder pops up and is read aloud (the TA steps out first, because a reminder about someone already in view appears right away) | Person reminder | `remind-on-person`, `remind-fire` |
 | 6 | 4:15 | Reminder on a lookalike | A reminder on the TA's bottle ("refill me") → only that bottle triggers it | The right lookalike | `remind-right-lookalike` |
 | 7 | 5:00 | Teach a new item | "This is my charger" → learned in seconds → labelled | Learning from a few pictures | `teach-start`, `teach-no-retraining` |
 | 8 | 5:30 | Did I do it today? | Earlier the wearer held the medicine up close; now asks → "seen held up close at …" + snapshot | The up-close rule | `did-i-log-up-close`, `did-i-answer` |

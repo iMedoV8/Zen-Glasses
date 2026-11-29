@@ -48,7 +48,7 @@ Tell the wearer's own item apart from near-identical lookalikes, with **our trai
 |---|---|---|---|
 | `remind-on-item` | The wearer can create an item reminder (which item + a note of 1–280 characters) by typing or voice. Reminders are waiting, delivered, dismissed or cancelled, and can be listed, edited and deleted. | Must | Test |
 | `remind-on-person` | The wearer can create a person reminder that fires when an enrolled person is seen. | Must | Test; demo check "Person reminder" |
-| `remind-fire` | A waiting reminder fires when its item or person is recognised confidently for at least 1 second. It appears as a glass card and is read aloud. It fires once and is marked delivered, unless set to repeat. | Must | Test; demo check "Person reminder" |
+| `remind-fire` | A waiting reminder fires when its item or person has been recognised confidently for at least 1 second, counted from the first of the matches in a row, and never before the name is confirmed on the third. This includes a reminder created while its item or person is already in view. It appears as a glass card and is read aloud. It fires once and is marked delivered. If it is set to repeat, it stays waiting and fires again only after its item or person has been out of view (not recognised) for 5 minutes. | Must | Test; demo check "Person reminder" |
 | `remind-right-lookalike` | An item reminder fires only on its own item, never on a lookalike. | Must | Trial; demo check "Lookalike item reminder" |
 
 ## 5. Faces

@@ -70,6 +70,21 @@ MIGRATIONS = (
         )
         """,
     ),
+    (
+        """
+        CREATE TABLE reminder (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            entity_id INTEGER NOT NULL REFERENCES entity (id) ON DELETE CASCADE,
+            text TEXT NOT NULL CHECK (length(text) BETWEEN 1 AND 280),
+            status TEXT NOT NULL CHECK (status IN ('pending', 'delivered', 'dismissed', 'cancelled')),
+            repeat INTEGER NOT NULL CHECK (repeat IN (0, 1)),
+            created_at TEXT NOT NULL,
+            delivered_at TEXT,
+            revision INTEGER NOT NULL DEFAULT 1
+        )
+        """,
+        "CREATE INDEX reminder_by_entity ON reminder (entity_id)",
+    ),
 )
 VERSION_ONE_COLUMNS = {
     "entity": "id name name_key type kind detector_prompt lookalike_group",
@@ -81,6 +96,11 @@ VERSION_TWO_COLUMNS = {
     **VERSION_ONE_COLUMNS,
     "example": "entity_id closeup_path model_name model_key fingerprint",
 }
+VERSION_THREE_COLUMNS = {
+    **VERSION_TWO_COLUMNS,
+    "reminder": "id entity_id text status repeat created_at delivered_at revision",
+}
+COLUMNS_BY_VERSION = ({}, VERSION_ONE_COLUMNS, VERSION_TWO_COLUMNS, VERSION_THREE_COLUMNS)
 
 
 class MemoryStartError(RuntimeError):
@@ -116,8 +136,12 @@ def _check_database(connection: sqlite3.Connection) -> int:
         raise MemoryStartError("The memory database is from a newer version of the brain.")
     if version < 0 or connection.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
         raise MemoryStartError("The memory database is damaged.")
-    tables = {name for (name,) in connection.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")}
-    required_tables = VERSION_TWO_COLUMNS if version >= 2 else VERSION_ONE_COLUMNS if version else {}
+    tables = {
+        name
+        for (name,) in connection.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")
+        if not name.startswith("sqlite_")
+    }
+    required_tables = COLUMNS_BY_VERSION[version]
     if (version == 0 and tables) or not required_tables.keys() <= tables:
         raise MemoryStartError("The memory database has a damaged schema.")
     for table, required in required_tables.items():
@@ -163,18 +187,19 @@ def open_database(data_dir: Path) -> sqlite3.Connection:
         connection.execute("PRAGMA user_version").fetchone()
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("PRAGMA secure_delete = ON")
-        for next_version, statements in enumerate(MIGRATIONS[version:], start=version + 1):
+        if version < len(MIGRATIONS):
             with write_transaction(connection):
-                for statement in statements:
-                    connection.execute(statement)
-                connection.execute(f"PRAGMA user_version = {next_version}")
+                for next_version, statements in enumerate(MIGRATIONS[version:], start=version + 1):
+                    for statement in statements:
+                        connection.execute(statement)
+                    connection.execute(f"PRAGMA user_version = {next_version}")
         connection.row_factory = sqlite3.Row
         return connection
     except sqlite3.Error as exc:
         connection.close()
         if not existed:
             # A failed first migration can leave the empty file sqlite3.connect created.
-            # Keep any committed migration and leave SQLite's journal alone.
+            # Leave SQLite's journal alone.
             with suppress(OSError):
                 if path.stat().st_size == 0 and not path.with_suffix(".db-journal").exists():
                     path.unlink()

@@ -16,7 +16,7 @@ def test_reliable_demo_twice_memory_database_reopens_with_safety_settings(tmp_pa
     for _ in range(2):
         with closing(open_database(data)) as connection:
             assert connection.isolation_level is None
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 3
             assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
             assert connection.execute("PRAGMA secure_delete").fetchone()[0] == 1
         if os.name != "nt":
@@ -28,7 +28,7 @@ def test_reliable_demo_twice_failed_migration_rolls_back_schema_and_version(tmp_
     from zen_glasses.memory import database
 
     with closing(database.open_database(tmp_path)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 3
     path = tmp_path / "zen.db"
     original = path.read_bytes()
     monkeypatch.setattr(
@@ -38,7 +38,7 @@ def test_reliable_demo_twice_failed_migration_rolls_back_schema_and_version(tmp_
         database.open_database(tmp_path)
     assert path.read_bytes() == original
     with closing(sqlite3.connect(path)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 3
         assert connection.execute("SELECT name FROM sqlite_schema WHERE name = 'partial'").fetchone() is None
 
 
@@ -111,7 +111,7 @@ def test_reliable_demo_twice_failed_first_migration_leaves_a_retryable_folder(tm
         with pytest.raises(database.MemoryStartError, match="migration"):
             database.open_database(tmp_path)
     with closing(database.open_database(tmp_path)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 3
         assert connection.execute("SELECT name FROM sqlite_schema WHERE name = 'partial'").fetchone() is None
 
 
@@ -133,7 +133,7 @@ def test_reliable_demo_twice_examples_migrate_version_one_and_cascade(tmp_path):
 
     _version_one(tmp_path / "zen.db")
     with closing(open_database(tmp_path)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 3
         assert connection.execute("SELECT name FROM entity WHERE id = 1").fetchone()[0] == "Bottle"
         connection.execute("INSERT INTO example VALUES (1, 'crop.jpg', 'model', 'key', x'0102')")
         connection.execute("DELETE FROM entity WHERE id = 1")
@@ -166,4 +166,56 @@ def test_reliable_demo_twice_version_two_requires_example_columns(tmp_path, dama
     original = path.read_bytes()
     with pytest.raises(MemoryStartError, match="damaged schema"):
         open_database(tmp_path)
+    assert path.read_bytes() == original
+
+
+def _version_two(path):
+    from zen_glasses.memory.database import MIGRATIONS
+
+    _version_one(path)
+    with closing(sqlite3.connect(path)) as connection, connection:
+        for statement in MIGRATIONS[1]:
+            connection.execute(statement)
+        connection.execute("INSERT INTO example VALUES (1, 'crop.jpg', 'model', 'key', x'0102')")
+        connection.execute("PRAGMA user_version = 2")
+
+
+@pytest.mark.parametrize("legacy", [_version_one, _version_two], ids=["v1", "v2"])
+def test_remind_on_item_migration_preserves_rows_and_cascades(tmp_path, legacy):
+    from zen_glasses.memory.database import open_database
+
+    legacy(tmp_path / "zen.db")
+    with closing(open_database(tmp_path)) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert db.execute("SELECT name FROM entity").fetchone()[0] == "Bottle"
+        if legacy is _version_two:
+            assert db.execute("SELECT fingerprint FROM example").fetchone()[0] == b"\x01\x02"
+        insert = (
+            "INSERT INTO reminder (entity_id, text, status, repeat, created_at) "
+            "VALUES (1, ?, ?, ?, '2026-11-29T08:12:00.000000Z')"
+        )
+        for values in [("", "pending", 0), ("x" * 281, "pending", 0), ("x", "other", 0), ("x", "pending", 2)]:
+            with pytest.raises(sqlite3.IntegrityError):
+                db.execute(insert, values)
+        first = db.execute(insert, ("first", "pending", 0)).lastrowid
+        db.execute("DELETE FROM reminder")
+        assert db.execute(insert, ("second", "pending", 1)).lastrowid > first
+        db.execute("DELETE FROM entity")
+        assert db.execute("SELECT COUNT(*) FROM reminder").fetchone()[0] == 0
+    with closing(open_database(tmp_path)) as db:
+        assert db.execute("SELECT name FROM sqlite_schema WHERE name = 'sqlite_sequence'").fetchone()
+
+
+@pytest.mark.parametrize("legacy", [_version_one, _version_two], ids=["v1", "v2"])
+def test_reliable_demo_twice_failed_reminder_migration_is_atomic(tmp_path, monkeypatch, legacy):
+    from zen_glasses.memory import database
+
+    path = tmp_path / "zen.db"
+    legacy(path)
+    original = path.read_bytes()
+    monkeypatch.setattr(
+        database, "MIGRATIONS", (*database.MIGRATIONS[:2], ("CREATE TABLE reminder (id INT)", "bad SQL"))
+    )
+    with pytest.raises(database.MemoryStartError, match="migration"):
+        database.open_database(tmp_path)
     assert path.read_bytes() == original
