@@ -13,7 +13,7 @@ Every plan says which privacy rules (section 2), experiment rules (section 3) an
 
 ## 2. Privacy and security (never break these; if a task seems to need it, stop and ask)
 
-- **Strangers stay unknown.** A face is learned only when the wearer names it ("this is Dr. X"); no "yes" is asked ([Decision 18](docs/design.md#decisions)). Anyone never learned shows as "unknown", and no fingerprint is stored for them.
+- **Strangers stay unknown.** A face is learned only when the wearer names it ("this is Dr. X"); no "yes" is asked ([Decision 18](docs/design.md#decisions)). Anyone never learned shows as "unknown", with no fingerprint, sighting or snapshot of their own. They may only appear in the background of a snapshot saved for an item or an enrolled person ([Decision 19](docs/design.md#decisions)).
 - **Forget means forget.** "Forget X" removes every fingerprint, sighting, snapshot, reminder and file about X, and a test proves it.
 - **Cloud on request** ([Decision 13](docs/design.md#decisions)). The live stream, face fingerprints and the memory database stay on the laptop. Only these go to the cloud, each only when the wearer speaks or asks: the command audio (to cloud speech-to-text), the command text (to the cloud language model), one picture per explicit "ask" (not blurred; at most 1024 px, metadata removed), and the sightings and snapshots that match a memory question (to the cloud language model). Free tiers are allowed. One setting turns all cloud use off, and everything we trained still works. The phone talks only to the laptop, over HTTPS on the local network.
 - **Store little.** Small snapshots at events only, never video; kept 7 days.

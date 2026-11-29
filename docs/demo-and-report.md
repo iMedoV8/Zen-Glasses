@@ -51,7 +51,7 @@ The demo is **ready** when all 15 checks pass in two rehearsals in a row.
 | Forget | The label is gone from the next frame; the database and files hold nothing about the person | `forget-delete-all` |
 | Voice works without the cloud | Every demo phrase works by voice; with the cloud off, they still work through the simple rules | `voice-fallback-parser` |
 | Runs twice | The whole script runs twice without restarting the brain | `reliable-demo-twice` |
-| Stranger stays unknown | A stranger walks through the view: no name, nothing stored | `faces-strangers-unknown` |
+| Stranger stays unknown | A stranger walks through the view: no name, and no fingerprint, sighting or snapshot of their own (they may be in the background of an item's snapshot) | `faces-strangers-unknown` |
 | Ask with a person in view | Answer in under 5 seconds; one shrunk picture is sent; the sending sign shows; nothing stored | `ask-question`, `ask-one-picture`, `speed-ask` |
 | Cards stay on the right thing | Turning the head fast hides every card; they come back on the right things with the next answer; the wearer sees one picture, not two | `screen-cards-steady`, `screen-stereo-view` |
 | No internet | With the internet cut: "ask" says "I can't reach the cloud right now", and every other demo command still works | `ask-cloud-switch`, `voice-fallback-parser` |

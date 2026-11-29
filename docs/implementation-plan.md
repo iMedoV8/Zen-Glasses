@@ -2626,7 +2626,7 @@ def test_forget_delete_all(tmp_path):
 **New ideas:**
 - **Face detection vs face recognition:** detection finds *where* faces are (YuNet); recognition says *whose* face it is by comparing face fingerprints (SFace). Both are pretrained models from OpenCV, not trained by us.
 - **Learning on naming:** "this is Dr. X" learns the face straight away; there is no consent step ([Decision 18](design.md#decisions)).
-- **Stranger:** anyone not enrolled. Never named, never stored.
+- **Stranger:** anyone not enrolled. Never named, and nothing is stored about them; they may only appear in the background of a snapshot ([Decision 19](design.md#decisions)).
 
 **You need first:** Phase 3.5.
 
@@ -2636,7 +2636,7 @@ def test_forget_delete_all(tmp_path):
 
 **Steps:**
 1. Test with teammates.
-2. Test that a stranger walking through stays "unknown" and leaves nothing in the database.
+2. Test that a stranger walking through stays "unknown" and leaves nothing of their own in the database (no row, snapshot or fingerprint).
 
 **Code to start from.** Face fingerprints with the two pretrained OpenCV models:
 
@@ -2656,7 +2656,7 @@ def face_fingerprints(frame) -> list:
     return [(face[:4], recognizer.feature(recognizer.alignCrop(frame, face))) for face in faces]
 ```
 
-Strangers: a face below the threshold gets no name and **no** row, snapshot or fingerprint.
+Strangers: a face below the threshold gets no name and **no** row, snapshot or fingerprint of its own (it may be in the background of another snapshot, [Decision 19](design.md#decisions)).
 
 ```python
 entity_id, score = person_gallery.best_match(fingerprint)

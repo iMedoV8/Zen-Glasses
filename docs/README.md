@@ -274,7 +274,7 @@ For the final score, use one up-to-date copy of the repository for the whole tea
 
 ## 8. Rules everyone follows
 
-- **Privacy:** only people you named are recognised; strangers stay "unknown"; "forget" deletes everything; the cloud gets command audio and text, one picture per ask and matching memory records, only when you speak or ask; the live stream never leaves the laptop; the API key (the password for the cloud service) lives in a `.env` file, never in git; no face, voice, recording or dataset is ever put in git.
+- **Privacy:** only people you named are recognised; strangers stay "unknown" (they may appear in the background of a saved snapshot, [Decision 19](design.md#decisions)); "forget" deletes everything; the cloud gets command audio and text, one picture per ask and matching memory records, only when you speak or ask; the live stream never leaves the laptop; the API key (the password for the cloud service) lives in a `.env` file, never in git; no face, voice, recording or dataset is ever put in git.
 - **Honest experiments:** fixed data splits; test data used once; every number can be reproduced (config file, seed, code version); always say what is pretrained and what we trained; report failures too.
 - **A wrong name is worse than no name:** when unsure, the glasses say "not sure".
 - **Write plain:** short sentences, names instead of codes, every new term explained.

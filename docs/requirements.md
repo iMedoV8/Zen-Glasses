@@ -32,7 +32,7 @@ Tell the wearer's own item apart from near-identical lookalikes, with **our trai
 
 | Tag | What it must do | Priority | Checked by |
 |---|---|---|---|
-| `where-log-sightings` | Every confidently recognised item or enrolled person is logged as a sighting, at most once every 10 seconds per thing. A sighting stores the time, the confidence, the box, a small snapshot (640 px at most), the other things in the frame, and the session (live or uploaded video). | Must | Test |
+| `where-log-sightings` | Every confidently recognised item or enrolled person is logged as a sighting, at most once every 10 seconds per thing. A sighting stores the time, the confidence, the box, a small snapshot of the whole picture (640 px at most, [Decision 19](design.md#decisions)), the other things in the frame, and the session (live or uploaded video). | Must | Test |
 | `where-last-seen` | Given a name, the glasses answer with the most recent sighting: "Last seen at 08:12 near the laptop", with the snapshot, or "I haven't seen it". They never claim the thing is there now. | Must | Test; demo check "Where and who" |
 
 ## 3. Teach a new item
@@ -59,7 +59,7 @@ Faces use ready-made (pretrained) models: YuNet finds faces, SFace recognises th
 |---|---|---|---|
 | `faces-learn-on-naming` | A person's face is learned when the wearer names it ("this is Dr. X"), with no consent step ([Decision 18](design.md#decisions)). The enrolment is saved with the date. Only enrolled people are named. | Must | Test; demo check "Enrol a person" |
 | `faces-name-if-sure` | Faces are found in every processed frame. A face gets an enrolled person's name only above the face threshold, and the name follows the face as they move. | Must | Test; trial |
-| `faces-strangers-unknown` | Unknown faces are shown as "unknown" at most. Nothing about them (fingerprint, snapshot or sighting) is ever stored. | Must | Test; demo check "Stranger stays unknown" |
+| `faces-strangers-unknown` | Unknown faces are shown as "unknown" at most. They never get a name, fingerprint, sighting or snapshot of their own. They may only appear in the background of a snapshot saved for an item or an enrolled person ([Decision 19](design.md#decisions)). | Must | Test; demo check "Stranger stays unknown" |
 | `faces-who-today` | "Who did I see today?" lists the enrolled people seen since midnight, with the first and last time. | Must | Test; demo check "Where and who" |
 
 ## 6. Voice assistant
@@ -165,7 +165,7 @@ These are covered by the requirements above; they are listed so tests check them
 
 | Must never | Covered by |
 |---|---|
-| Name or store a stranger | `faces-strangers-unknown` |
+| Name a stranger, or store anything about one (except in the background of a snapshot, [Decision 19](design.md#decisions)) | `faces-strangers-unknown` |
 | Run a command hidden in speech, a sign in view, or a model's answer, outside the fixed list | `voice-fixed-commands` |
 | Delete anything without a clear "yes" | `voice-fixed-commands`, `forget-by-name` |
 | Send the live video, or a stream of pictures, to the cloud | `ask-one-picture`, `privacy-stays-on-laptop` |
