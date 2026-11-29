@@ -4,6 +4,7 @@ import logging
 import os
 import sqlite3
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
@@ -13,7 +14,7 @@ from unicodedata import category, normalize
 import numpy as np
 
 from zen_glasses.memory.database import MemoryStartError, lock_data_dir, open_database, write_transaction
-from zen_glasses.memory.snapshots import Snapshots
+from zen_glasses.memory.snapshots import Closeups, Snapshots
 
 logger = logging.getLogger(__name__)
 MIN_SIGHTING_GAP = timedelta(seconds=10)
@@ -33,6 +34,11 @@ MONTHS = (
     "December",
 )
 Box = tuple[float, float, float, float]
+NewExample = tuple[bytes, dict[str, tuple[str, bytes]]]  # JPEG, then model key -> (name, fingerprint)
+
+
+class NameTaken(ValueError):
+    """This name already belongs to an entity."""
 
 
 @dataclass(frozen=True)
@@ -111,6 +117,15 @@ def _name_key(name: str) -> str:
     return normalize("NFKC", normalize("NFKC", name).casefold())
 
 
+def clean_name(name: str) -> str:
+    if any(category(letter) in {"Cc", "Cs"} for letter in name):
+        raise ValueError("An entity name cannot contain control characters or invalid Unicode.")
+    name = name.strip()
+    if not 1 <= len(name) <= 60:
+        raise ValueError("An entity name must be 1–60 characters.")
+    return name
+
+
 class MemoryStore:
     def __init__(
         self,
@@ -127,6 +142,7 @@ class MemoryStore:
         self._writes = 0
         self._closing = False
         self._snapshots = Snapshots(data_dir)
+        self._closeups = Closeups(data_dir)
         self._folder_lock = lock_data_dir(data_dir)
         try:
             self._db = open_database(data_dir)
@@ -149,6 +165,8 @@ class MemoryStore:
             self._db.execute("DELETE FROM capture_session WHERE id NOT IN (SELECT session_id FROM sighting)")
         kept = {path for (path,) in self._db.execute("SELECT snapshot_path FROM sighting")}
         self._snapshots.remove_unreferenced(kept)
+        kept = {path for (path,) in self._db.execute("SELECT DISTINCT closeup_path FROM example")}
+        self._closeups.remove_unreferenced(kept)
 
     def __enter__(self):
         return self
@@ -180,17 +198,16 @@ class MemoryStore:
         detector_prompt: str | None = None,
         lookalike_group: str | None = None,
     ) -> Entity:
-        if any(category(letter) in {"Cc", "Cs"} for letter in name):
-            raise ValueError("An entity name cannot contain control characters or invalid Unicode.")
-        name = name.strip()
-        if not 1 <= len(name) <= 60:
-            raise ValueError("An entity name must be 1–60 characters.")
+        name = clean_name(name)
         with self._lock, write_transaction(self._db):
-            result = self._db.execute(
-                "INSERT INTO entity (name, name_key, type, kind, detector_prompt, lookalike_group) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                (name, _name_key(name), type, kind, detector_prompt, lookalike_group),
-            )
+            return self._insert_entity(name, type, kind, detector_prompt, lookalike_group)
+
+    def _insert_entity(self, name, type, kind, detector_prompt, lookalike_group) -> Entity:
+        result = self._db.execute(
+            "INSERT INTO entity (name, name_key, type, kind, detector_prompt, lookalike_group) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (name, _name_key(name), type, kind, detector_prompt, lookalike_group),
+        )
         return Entity(result.lastrowid, name, type, kind, detector_prompt, lookalike_group)
 
     def get_entity(self, entity_id: int) -> Entity | None:
@@ -200,9 +217,12 @@ class MemoryStore:
 
     def get_entity_by_name(self, name: str) -> Entity | None:
         with self._lock:
-            row = self._db.execute(
-                "SELECT * FROM entity WHERE name_key = ?", (_name_key(name.strip()),)
-            ).fetchone()
+            return self._get_by_name(name)
+
+    def _get_by_name(self, name: str) -> Entity | None:
+        row = self._db.execute(
+            "SELECT * FROM entity WHERE name_key = ?", (_name_key(name.strip()),)
+        ).fetchone()
         return self._entity(row)
 
     @staticmethod
@@ -212,6 +232,119 @@ class MemoryStore:
         return Entity(
             row["id"], row["name"], row["type"], row["kind"], row["detector_prompt"], row["lookalike_group"]
         )
+
+    def save_examples(
+        self,
+        name: str,
+        kind: str,
+        existing_id: int | None,
+        examples: list[NewExample],
+        *,
+        bind_entity: Callable[[int], None] = lambda _: None,
+        may_commit: Callable[[], bool] = lambda: True,
+    ) -> Entity:
+        name = clean_name(name)
+        if not examples or any(not models or "" in models for _, models in examples):
+            raise ValueError("Examples need a fingerprint from a verified model.")
+
+        paths: list[str] = []
+        created_folder = commit_started = False
+        with self._lock:
+            try:
+                with write_transaction(self._db):
+                    entity = self._get_by_name(name)
+                    if existing_id is None:
+                        if entity is not None:
+                            raise NameTaken("That name is already in use.")
+                        entity = self._insert_entity(name, "item", kind, None, None)
+                    elif (
+                        entity is None
+                        or entity.id != existing_id
+                        or entity.type != "item"
+                        or entity.kind != kind
+                    ):
+                        raise NameTaken("That item changed while teaching.")
+                    bind_entity(entity.id)
+                    created_folder = self._closeups.create_folder(entity.id)
+                    for jpeg, models in examples:
+                        path = self._closeups.write(entity.id, jpeg)
+                        paths.append(path)
+                        self._db.executemany(
+                            "INSERT INTO example VALUES (?, ?, ?, ?, ?)",
+                            [(entity.id, path, name, key, blob) for key, (name, blob) in models.items()],
+                        )
+                    if not may_commit():
+                        raise ValueError("Teaching was cancelled.")
+                    commit_started = True
+            except BaseException:
+                # COMMIT can report an error after reaching disk. Keep the files unless no row names them.
+                # If the database cannot say, the clean-up at the next start decides.
+                if self._db.in_transaction:
+                    raise
+                if commit_started:
+                    # All the rows are saved together or not at all, so one row answers for all of them.
+                    saved = self._db.execute(
+                        "SELECT 1 FROM example WHERE entity_id = ? AND closeup_path = ?",
+                        (entity.id, paths[0]),
+                    ).fetchone()
+                    if saved is not None:
+                        return entity
+                for path in paths:
+                    try:
+                        self._closeups.delete(path)
+                    except OSError:
+                        logger.error("Could not remove an unused close-up.")
+                if created_folder:
+                    with suppress(OSError):
+                        self._closeups.remove_empty_folder(entity.id)
+                raise
+        return entity
+
+    def example_rows(self, entity_id: int) -> list[sqlite3.Row]:
+        with self._lock:
+            return self._db.execute(
+                "SELECT * FROM example WHERE entity_id = ? ORDER BY closeup_path, model_key", (entity_id,)
+            ).fetchall()
+
+    def items_with_examples(self) -> list[Entity]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT * FROM entity WHERE type = 'item' "
+                "AND id IN (SELECT entity_id FROM example) ORDER BY id"
+            )
+            return [self._entity(row) for row in rows]
+
+    def read_closeup(self, entity_id: int, relative: str) -> bytes | None:
+        if not isinstance(relative, str):
+            return None
+        root, folder, name = relative.split("/") if relative.count("/") == 2 else ("", "", "")
+        if root != self._closeups.directory or folder != str(entity_id):
+            return None
+        return self._closeups.read(folder, name)
+
+    def save_rebuilt_examples(
+        self,
+        entity_id: int,
+        model_name: str,
+        model_key: str,
+        fingerprints: dict[str, bytes],
+        old_models: set[tuple[str, str]],
+    ) -> None:
+        if not model_key or not fingerprints:
+            raise ValueError("Examples need fingerprints from a verified model.")
+        with self._lock, write_transaction(self._db):
+            self._db.executemany(
+                """
+                INSERT INTO example VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT (entity_id, closeup_path, model_key)
+                DO UPDATE SET model_name = excluded.model_name, fingerprint = excluded.fingerprint
+                """,
+                [(entity_id, path, model_name, model_key, blob) for path, blob in fingerprints.items()],
+            )
+            self._db.executemany(
+                "DELETE FROM example WHERE entity_id = ? AND model_name = ? AND model_key = ?",
+                [(entity_id, name, key) for name, key in old_models],
+            )
 
     def _can_save(self, entity_id: int, seen_at: datetime) -> bool:
         entity = self._db.execute("SELECT type FROM entity WHERE id = ?", (entity_id,)).fetchone()

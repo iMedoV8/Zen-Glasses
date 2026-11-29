@@ -2,8 +2,10 @@
 
 import asyncio
 import logging
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from ipaddress import IPv6Address, ip_address, ip_network
+from time import monotonic
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -12,12 +14,15 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import HTTPConnection
 
+from zen_glasses.api.enrolments import ENROLMENT_PATH, create_enrolment_router
 from zen_glasses.api.live import create_live_router
 from zen_glasses.api.live_memory import LiveMemory
 from zen_glasses.api.memory import is_memory_path, is_snapshot_path
 from zen_glasses.api.memory import router as memory_router
 from zen_glasses.api.pairing import WAIT_SECONDS, Pairing
+from zen_glasses.api.startup import restore_items
 from zen_glasses.config import BrainSettings
+from zen_glasses.enrolment.items import ItemEnrolments
 from zen_glasses.memory.store import MemoryStore
 from zen_glasses.perception.matcher import ModelSlot
 from zen_glasses.perception.pipeline import ModelNotReady, PerceptionPipeline
@@ -92,7 +97,9 @@ def require_token(connection: HTTPConnection) -> None:
 
 def _http_error(exc: StarletteHTTPException, *, path: str = "") -> JSONResponse:
     code = HTTP_ERROR_CODES.get(exc.status_code, "VALIDATION_ERROR")
-    if exc.status_code == 404 and is_memory_path(path):
+    if exc.status_code == 404 and (
+        is_memory_path(path) or (path.startswith(ENROLMENT_PATH + "/") and path.count("/") == 3)
+    ):
         code = "ENTITY_NOT_FOUND"
     return JSONResponse(
         {"error": {"code": code, "message": exc.detail}},
@@ -107,20 +114,30 @@ def create_app(
     *,
     pipeline: PerceptionPipeline | None = None,
     store: MemoryStore | None = None,
+    enrolment_clock: Callable[[], float] = monotonic,
 ) -> FastAPI:
     if settings.detections == "fake":
         pipeline = None
         store = None
     memory = LiveMemory(store) if store is not None else None
+    teaching = None
+    if memory is not None and pipeline is not None and pipeline.detector is not None and pipeline.models:
+        teaching = ItemEnrolments(pipeline, store, memory.save_enrolment, clock=enrolment_clock)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         try:
+            if pipeline is not None and pipeline.models and store is not None and store.is_open:
+                await asyncio.to_thread(restore_items, store, pipeline)
             yield
         finally:
-            if memory is not None:
-                await asyncio.to_thread(memory.close)
-                app.state.memory_store = None
+            try:
+                if teaching is not None:
+                    await teaching.close()
+            finally:
+                if memory is not None:
+                    await asyncio.to_thread(memory.close)
+                    app.state.memory_store = None
 
     app = FastAPI(lifespan=lifespan)
     models = pipeline.models if pipeline is not None else {}
@@ -215,8 +232,9 @@ def create_app(
         return {"token": token}
 
     app.include_router(memory_router)
+    app.include_router(create_enrolment_router(teaching))
     app.include_router(
-        create_live_router(settings, pipeline, memory),
+        create_live_router(settings, pipeline, memory, teaching),
         dependencies=[Depends(check_connection), Depends(require_token)],
     )
     return app

@@ -30,8 +30,12 @@ class Gallery:
         self._append(entity_id, self.prepare_examples(vectors))
 
     def _append(self, entity_id: int, prepared: np.ndarray) -> None:
-        self._vectors = np.concatenate((self._vectors, prepared))
-        self._entities = np.concatenate((self._entities, np.full(len(prepared), entity_id, dtype=np.int64)))
+        self._vectors, self._entities = self._with_examples(entity_id, prepared)
+
+    def _with_examples(self, entity_id: int, prepared: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        vectors = np.concatenate((self._vectors, prepared))
+        entities = np.concatenate((self._entities, np.full(len(prepared), entity_id, dtype=np.int64)))
+        return vectors, entities
 
     def remove(self, entity_id: int) -> None:
         keep = self._entities != entity_id

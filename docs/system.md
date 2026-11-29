@@ -211,6 +211,33 @@ A sighting in either JSON response has this shape:
 `GET /api/health` reports `"database": "ready"` when memory is open and `"not_loaded"` otherwise.
 Fake mode opens no database.
 
+**Teaching requests**
+
+Send `{"name":"My charger","type":"item"}` to `POST /api/enrolments`. The request can also include
+`kind`, `track_id` and `add_to_existing`. A track ID selects a box in the connected headset's
+latest processed picture. Without a track, the brain picks the box of that kind nearest the centre.
+Without a kind, it uses the selected box's kind or the last word of the name with end punctuation removed.
+`add_to_existing: true` adds examples to an existing item and keeps its name and kind.
+
+The POST returns HTTP 202. It returns the same fields as `GET /api/enrolments/{id}`.
+
+```json
+{
+  "id": "en_8f2",
+  "status": "collecting",
+  "message": "Keep the item in view and turn it slowly.",
+  "collected": 0,
+  "wanted": 10,
+  "entity_id": null
+}
+```
+
+Both routes need the pairing token and return `Cache-Control: no-store`. Errors include
+`NAME_TAKEN` (409) for a used name, `ENTITY_NOT_FOUND` (404) for an unknown enrolment or item,
+and `VALIDATION_ERROR` (409) if teaching is already under way. A stale track, mismatched kind
+or a request to teach a person returns `VALIDATION_ERROR` (422). Fake mode and missing
+recognition or memory return `MODEL_NOT_READY` (503).
+
 ### 3.2 Live messages (WebSocket)
 
 **`/ws/glasses?token=…`** (the headset page). Page → brain:
@@ -230,7 +257,7 @@ Brain → page:
   { "track_id": 10, "entity_id": null, "label": null, "type": "item", "confidence": 0.41, "state": "unsure", "box": [0.20, 0.55, 0.29, 0.88] }
 ] }
 { "type": "reminder", "reminder_id": 21, "text": "Ask about the deadline", "trigger": { "id": 3, "name": "Omar" }, "speak": true }
-{ "type": "enrolment", "id": "en_8f2", "status": "collecting", "message": "Learning Omar: look at them for a few seconds." }
+{ "type": "enrolment", "id": "en_8f2", "status": "collecting", "message": "Keep the item in view and turn it slowly." }
 { "type": "assistant", "reply": "Last seen at 08:12 near the laptop.", "speak": true, "evidence": [{ "snapshot_url": "/api/snapshots/2026-11-23/8c1e.jpg" }] }
 { "type": "cloud", "state": "sending" }
 { "type": "assistant", "reply": "It looks like a digital multimeter.", "speak": true, "source": "cloud_vision", "trained_by": "pretrained" }
@@ -240,6 +267,10 @@ Brain → page:
 
 - `cloud` messages drive the "sending to cloud" sign; `state` is `sending`, `idle` or `unavailable`.
 - Unknown faces are never sent with a name: at most `{"type": "person", "label": null, "state": "unknown"}`.
+- Teaching goes from `collecting` to `saving` after 10 clear close-ups, then to `learned` when the item
+  is in every loaded model's gallery. A timeout, loss of the item or save error results in `failed`.
+  The headset and audience can receive these updates between pictures. A slow audience page keeps
+  its latest unsent teaching status separately from its latest picture.
 
 **`/ws/audience?token=…`** (the audience page) gets the same messages, plus:
 
@@ -301,31 +332,38 @@ during processing is dropped with an error.
 Memory uses one SQLite file, `data/zen.db`, on the demo laptop only. The `data_dir`
 setting in `configs/app.yaml` changes its folder. Times are stored as UTC text with microseconds.
 
-| Table in task 303 | Holds | Key columns |
+| Table | Holds | Key columns |
 |---|---|---|
 | `entity` | An item or person known to the brain | name (1–60 characters), Unicode name key (unique across capitals), type (person/item), kind, detector prompt, lookalike group |
 | `capture_session` | One connection that successfully saved a sighting; deleted at start when none of its sightings are left | device (up to 100 characters from hello), mode, start, end |
 | `sighting` | One sighting | entity, session, time received by the brain, confidence, box, snapshot file, model, optional video offset |
 | `sighting_other` | Other known entities seen in the same picture | sighting, entity, position (nearest box centre first) |
+| `example` | An item's close-up and a fingerprint made by one model | entity, close-up file, model name, model key, fingerprint |
 
-Live saving in task 303 records confirmed items that already exist in `entity`. Enrolment and
-recognition of people come later. Each saved item gets its own whole-picture JPEG and sighting,
+Live saving records confirmed items that already exist in `entity`. Teaching items adds their
+examples. Recognition of people comes later. Each sighting gets its own whole-picture JPEG,
 even when two items are found in the same picture. The first successful sighting creates the
 session row. The end time is written after any in-progress save once the headset disconnects.
 
-Deleting an entity cascades to its sightings and to its entries in `sighting_other`. The later
+Deleting an entity cascades to its examples, sightings and its entries in `sighting_other`. The later
 forget task will remove files for forgotten entities. The database never stores the cloud API key.
 
 At startup the brain takes an exclusive lock on the data folder, checks and migrates SQLite, then
-deletes sightings older than seven days and their snapshots. It also removes generated snapshot
-files that have no row. Files that could not be removed are retried at the next start. A brain
-that runs for more than seven days keeps older sightings until it restarts.
+deletes sightings older than seven days and their snapshots. It removes generated snapshots and
+close-ups that have no row. Files that could not be removed are retried at the next start. A brain
+that runs for more than seven days keeps older sightings until it restarts. Teaching close-ups
+are kept until the item is forgotten.
+
+Each 256 × 256 teaching JPEG has one row per model key. The key identifies the verified weights and
+inference settings. Fingerprints are saved as little-endian 32-bit floats. At startup the brain
+uses valid fingerprints made with the loaded key and rebuilds missing or damaged ones from the
+JPEG. It skips unreadable close-ups and reports counts. It replaces old keys for a loaded model
+name only when it can save current fingerprints for every close-up of that item.
 
 Later tasks add these tables:
 
 | Planned table | Holds |
 |---|---|
-| `example` | Saved fingerprints for each entity, with the model and crop file. Items get fingerprints for both object models so the switch works |
 | `upclose_event` | "Held up close" evidence, with entity, start, time logged (after 2 s), area share and snapshot file |
 | `reminder` | Trigger entity, text (1–280), status (pending/delivered/dismissed/cancelled), repeat and delivery time |
 | `video_job` | Session, stored file (generated name), status and frames done |
@@ -339,7 +377,7 @@ data/                               # never committed
   zen.db                            # the memory
   .memory.lock                      # held by the running brain
   snapshots/YYYY-MM-DD/<uuid>.jpg   # whole-picture sightings (≤ 640 px)
-  examples/<entity_id>/<uuid>.jpg   # future: teaching crops
+  examples/<entity_id>/<uuid>.jpg   # private 256 × 256 teaching close-ups
   videos/<uuid>.mp4                 # future: videos (deleted after processing)
 artifacts/                          # model packages for the brain (never committed)
   zen-ft/  dinov3-frozen/  sface/  yunet/

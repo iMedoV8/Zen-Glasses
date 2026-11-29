@@ -1,6 +1,7 @@
 """Save live sightings on a separate worker with no backlog of pictures."""
 
 import logging
+from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
@@ -75,6 +76,14 @@ class LiveMemory:
             if session.scheduled and not self._closing:
                 # Only the session end can wait behind a save. The next picture is never queued.
                 self._job = self._executor.submit(self._end_session, session, ended_at)
+
+    def save_enrolment(self, write: Callable[[], int]) -> Future[int]:
+        with self._lock:
+            if self._closing:
+                raise RuntimeError("Memory is closing.")
+            job = self._executor.submit(write)
+            self._job = job
+            return job
 
     def _end_session(self, session: LiveSession, ended_at: datetime) -> None:
         if session.id is not None:

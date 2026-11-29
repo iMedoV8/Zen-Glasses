@@ -3,8 +3,10 @@
 import asyncio
 import logging
 from collections import deque
+from contextlib import asynccontextmanager
 from datetime import datetime
 from statistics import median
+from threading import Event
 from time import monotonic
 
 import numpy as np
@@ -17,6 +19,7 @@ from zen_glasses.api.messages import (
     HEADSET_MESSAGE,
     DetectionItem,
     Detections,
+    Enrolment,
     Frame,
     FramePreview,
     Hello,
@@ -26,7 +29,9 @@ from zen_glasses.api.messages import (
 )
 from zen_glasses.api.pictures import PictureError, decode_frame, frame_bytes
 from zen_glasses.config import BrainSettings
+from zen_glasses.enrolment.items import ItemEnrolments, Status
 from zen_glasses.perception.pipeline import ModelNotReady, PerceptionPipeline
+from zen_glasses.perception.teaching import CaptureUpdate
 
 logger = logging.getLogger(__name__)
 
@@ -45,10 +50,18 @@ class _FrameWorker:
         return self.job is not None and not self.job.done()
 
     def process(
-        self, message: Frame, max_bytes: int, arrived_at: float, reset_tracks: bool
-    ) -> tuple[Detections, ObjectModel, float, np.ndarray]:
+        self,
+        message: Frame,
+        max_bytes: int,
+        arrived_at: float,
+        reset_tracks: bool,
+        connection: Event | None,
+    ) -> tuple[Detections, ObjectModel, float, np.ndarray, CaptureUpdate | None]:
         if reset_tracks and self.pipeline is not None:
-            self.pipeline.reset_tracks()
+            if connection is None:
+                self.pipeline.reset_tracks()
+            else:
+                self.pipeline.reset_tracks(connection)
         frame = decode_frame(message.jpeg_b64, max_bytes)
         if self.pipeline is None:
             raise ModelNotReady
@@ -71,7 +84,7 @@ class _FrameWorker:
             ],
         )
         model = ObjectModel(name=result.model_name, trained_by=result.trained_by)
-        return detections, model, finished_at, frame
+        return detections, model, finished_at, frame, result.teaching
 
 
 class _Measurements:
@@ -102,21 +115,45 @@ class _Measurements:
 
 
 def create_live_router(
-    settings: BrainSettings, pipeline: PerceptionPipeline | None, memory: LiveMemory | None = None
+    settings: BrainSettings,
+    pipeline: PerceptionPipeline | None,
+    memory: LiveMemory | None = None,
+    teaching: ItemEnrolments | None = None,
 ) -> APIRouter:
-    router = APIRouter()
     headsets = 0
-    audience: dict[WebSocket, asyncio.Queue] = {}
+    audience: dict[WebSocket, _Audience] = {}
     worker = _FrameWorker(pipeline)
+    headset_status: asyncio.Queue[dict] | None = None
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        try:
+            yield
+        finally:
+            if worker.busy():
+                await asyncio.gather(worker.job, return_exceptions=True)
+
+    router = APIRouter(lifespan=lifespan)
+
+    def notify(status: Status) -> None:
+        # The service runs this on the event loop, including after the memory worker finishes.
+        payload = Enrolment(id=status.id, status=status.status, message=status.message).model_dump()
+        if headset_status is not None:
+            headset_status.put_nowait(payload)
+        for page in audience.values():
+            page.status(payload)
+
+    if teaching is not None:
+        teaching.notify = notify
 
     @router.websocket("/ws/audience")
     async def audience_socket(websocket: WebSocket) -> None:
         if len(audience) >= settings.max_audience:
             raise HTTPException(429, "The audience connections are full.")
-        latest = audience[websocket] = asyncio.Queue(maxsize=1)  # Reserve a place before accepting.
+        page = audience[websocket] = _Audience()  # Reserve a place before accepting.
         try:
             await websocket.accept()
-            sender = asyncio.create_task(_send_latest(websocket, latest))
+            sender = asyncio.create_task(page.send(websocket))
             try:
                 while (await websocket.receive())["type"] != "websocket.disconnect":
                     pass
@@ -128,29 +165,57 @@ def create_live_router(
 
     @router.websocket("/ws/glasses")
     async def headset_socket(websocket: WebSocket) -> None:
-        nonlocal headsets
+        nonlocal headsets, headset_status
         if headsets >= settings.max_headsets:
             raise HTTPException(429, "A headset is already connected.")
         headsets += 1
+        connection = None
         try:
             await websocket.accept()
-            await _receive_frames(websocket, audience, settings, worker, memory)
+            if teaching is not None:
+                headset_status = asyncio.Queue()
+                connection = teaching.connected()
+            await _receive_frames(
+                websocket, audience, settings, worker, memory, teaching, connection, headset_status
+            )
         except WebSocketDisconnect:
             pass
         finally:
+            headset_status = None
             headsets -= 1
 
     return router
 
 
-async def _send_latest(websocket: WebSocket, latest: asyncio.Queue) -> None:
-    """Send to one audience page at its own speed, so a slow page never delays the headset."""
-    try:
-        while True:
-            for message in await latest.get():
-                await websocket.send_json(message)
-    except WebSocketDisconnect:
-        pass
+class _Audience:
+    """One waiting picture and one waiting status, both sent at the page's own speed."""
+
+    def __init__(self):
+        self._changed = asyncio.Event()
+        self._batch: tuple[dict, ...] = ()
+        self._status: dict | None = None
+
+    def picture(self, batch: tuple[dict, ...]) -> None:
+        self._batch = batch
+        self._changed.set()
+
+    def status(self, status: dict) -> None:
+        self._status = status
+        self._changed.set()
+
+    async def send(self, websocket: WebSocket) -> None:
+        try:
+            while True:
+                await self._changed.wait()
+                self._changed.clear()
+                status, self._status = self._status, None
+                batch, self._batch = self._batch, ()
+                if status is not None:
+                    await websocket.send_json(status)
+                for message in batch:
+                    await websocket.send_json(message)
+        except WebSocketDisconnect:
+            pass
 
 
 def _publish(audience, message: Frame, detections: dict, metrics: Metrics | None = None) -> None:
@@ -158,18 +223,19 @@ def _publish(audience, message: Frame, detections: dict, metrics: Metrics | None
     batch = (detections, preview)
     if metrics is not None:
         batch += (metrics.model_dump(),)
-    for latest in audience.values():
-        if latest.full():
-            latest.get_nowait()  # This page is behind: skip to the newest picture.
-        latest.put_nowait(batch)
+    for page in audience.values():
+        page.picture(batch)
 
 
 async def _receive_frames(
     websocket: WebSocket,
-    audience: dict[WebSocket, asyncio.Queue],
+    audience: dict[WebSocket, _Audience],
     settings: BrainSettings,
     worker: _FrameWorker,
     memory: LiveMemory | None,
+    teaching: ItemEnrolments | None,
+    connection: Event | None,
+    statuses: asyncio.Queue[dict] | None,
 ) -> None:
     accepted_at: deque[float] = deque(maxlen=settings.max_frames_per_second)
     measurements = _Measurements()
@@ -188,17 +254,23 @@ async def _receive_frames(
                 return False
             return True
 
+    async def send_statuses() -> None:
+        while await send(await statuses.get()):
+            pass
+
     async def process(
         message: Frame, arrived_at: float, reset_tracks: bool, seen_at: datetime | None, device: str
     ) -> None:
         try:
-            detections, model, finished_at, picture = await asyncio.to_thread(
-                worker.process, message, settings.max_frame_bytes, arrived_at, reset_tracks
+            detections, model, finished_at, picture, update = await asyncio.to_thread(
+                worker.process, message, settings.max_frame_bytes, arrived_at, reset_tracks, connection
             )
         except PictureError as exc:
             await send(LiveError(code=exc.code, message=str(exc)).model_dump())
             return
         except Exception as exc:
+            if teaching is not None and connected:
+                teaching.recognition_failed(connection)
             # A pipeline error could contain input details. Log only its kind and send a general message.
             if not isinstance(exc, ModelNotReady):
                 logger.error("Recognition failed: %s", type(exc).__name__)
@@ -207,6 +279,8 @@ async def _receive_frames(
             )
             return
 
+        if teaching is not None and connected:
+            teaching.picture(update)
         payload = detections.model_dump()
         if await send(payload) and connected:
             metrics = measurements.record(model, detections.latency_ms, arrived_at, finished_at)
@@ -214,6 +288,7 @@ async def _receive_frames(
             if memory is not None and session is not None and seen_at is not None:
                 memory.save_after_send(session, device, picture, detections, model.name, seen_at)
 
+    status_sender = asyncio.create_task(send_statuses()) if statuses is not None else None
     try:
         while True:
             incoming = await websocket.receive()
@@ -262,5 +337,10 @@ async def _receive_frames(
     finally:
         # The worker thread cannot be cancelled. Its result will be dropped by send().
         connected = False
+        if teaching is not None and connection is not None:
+            teaching.disconnected(connection)
+        if status_sender is not None:
+            status_sender.cancel()
+            await asyncio.gather(status_sender, return_exceptions=True)
         if memory is not None and session is not None and session.scheduled:
             memory.disconnect(session, memory.store.clock())

@@ -64,3 +64,43 @@ def test_mine_model_switch_retains_exported_cosine_threshold_precision(package_f
     manifest["threshold"] = 1.00000012
     manifest_path.write_text(dumps(manifest))
     assert ObjectMatcher.load(package_folder, "untrained", "cpu").threshold == 1.00000012
+
+
+@pytest.mark.parametrize(
+    "field,replacement",
+    [
+        ("weights_sha256", "b" * 64),
+        ("kind", "other"),
+        ("backbone", "other"),
+        ("image_size", 256),
+        ("dim", 512),
+        ("lora", {"rank": 8, "alpha": 8}),
+    ],
+)
+def test_mine_model_switch_key_tracks_fingerprint_settings(field, replacement):
+    from zen_glasses.perception.matcher import model_key
+
+    manifest = {
+        "weights_sha256": "a" * 64,
+        "kind": "embedding_model",
+        "backbone": "resnet18",
+        "image_size": 224,
+        "dim": 32,
+        "unfreeze_blocks": 2,
+        "lora": {"rank": 4, "alpha": 8},
+        "name": "zen-ft",
+        "threshold": 0.65,
+    }
+    original = model_key(manifest)
+    same = {**manifest, "name": "new name", "threshold": 0.9, "unfreeze_blocks": "all"}
+    assert original == model_key(dict(reversed(list(same.items()))))
+    assert original != model_key({**manifest, field: replacement})
+    assert len(original) == 64
+
+
+def test_mine_model_switch_loaded_matcher_exposes_verified_model_key(package_folder):
+    from zen_glasses.perception.matcher import ObjectMatcher
+
+    first = ObjectMatcher.load(package_folder, "untrained", "cpu")
+    second = ObjectMatcher.load(package_folder, "untrained", "cpu")
+    assert first.model_key and first.model_key == second.model_key
