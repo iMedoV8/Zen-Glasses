@@ -4,16 +4,14 @@ import csv
 import hashlib
 import io
 import json
-import os
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 
 import numpy as np
 
 from zen_glasses import common
 from zen_glasses.evaluate.intervals import BOOTSTRAP_SEED, RESAMPLES, bootstrap_intervals
-from zen_glasses.evaluate.locking import lock_folder
+from zen_glasses.evaluate.locking import lock_folder, write_atomic
 from zen_glasses.models.backbones import short_name
 from zen_glasses.train.records import git_commit
 
@@ -170,17 +168,6 @@ def _csv_text(columns, rows):
     return buffer.getvalue()
 
 
-def _write_atomic(path, contents):
-    with NamedTemporaryFile(dir=path.parent, delete=False) as temporary:
-        temp_path = Path(temporary.name)
-        try:
-            temporary.write(contents.encode("utf-8"))
-            temporary.close()
-            os.replace(temp_path, path)
-        finally:
-            temp_path.unlink(missing_ok=True)
-
-
 @contextmanager
 def _locks(*folders):
     """Lock each folder once, always in the same order, so two evaluations cannot block each other."""
@@ -245,7 +232,7 @@ def check_can_save_test(run, *, out=None):
     _combine(_read_summary(destination / "ladder_summary.csv"), [key], is_test=True)
     for path in (destination, folder):
         path.mkdir(parents=True, exist_ok=True)
-        _write_atomic(path / ".evaluation-write-check", "")
+        write_atomic(path / ".evaluation-write-check", "")
         (path / ".evaluation-write-check").unlink()
 
 
@@ -262,7 +249,7 @@ def compare_saved_test(run, against, *, out=None):
     with _locks(destination):
         existing = _read_summary(summary)
         if _as_text(row) not in [_as_text(old) for old in existing]:
-            _write_atomic(summary, _csv_text(SUMMARY_COLUMNS, _combine(existing, [row], is_test=True)))
+            write_atomic(summary, _csv_text(SUMMARY_COLUMNS, _combine(existing, [row], is_test=True)))
     return {**report, "metrics": [row], "verdict": verdict}
 
 
@@ -317,7 +304,7 @@ def save_evaluation(run, scored, *, out=None, is_test=False, against=None, repos
         _refuse_saved_test(scores, is_test=is_test)
         combined = _combine(_read_summary(summary), rows, is_test=is_test)
         # Save the run's own files first: the summary can be rebuilt from them.
-        _write_atomic(folder / "per_query.csv", query_csv)
-        _write_atomic(scores, report_json)
-        _write_atomic(summary, _csv_text(SUMMARY_COLUMNS, combined))
+        write_atomic(folder / "per_query.csv", query_csv)
+        write_atomic(scores, report_json)
+        write_atomic(summary, _csv_text(SUMMARY_COLUMNS, combined))
     return report

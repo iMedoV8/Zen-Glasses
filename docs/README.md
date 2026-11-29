@@ -272,6 +272,20 @@ For the final score, use one up-to-date copy of the repository for the whole tea
 4. Commit the updated use record and the results table before the next final score. On each test set, a rung gets one setting with seeds 0, 1 and 2, each used once. Rung 5 gets its 5 losses and rung 6 its 10 variants.
 5. To compare two finished test results, use `--against` **without** `--final`. It reads both saved results and never opens the test set: `uv run python -m zen_glasses.evaluate --run runs/<run> --split test --against runs/<other>`.
 
+### Score the live trials
+
+```sh
+uv run python -m zen_glasses.evaluate.trials new
+uv run python -m zen_glasses.evaluate.trials score
+```
+
+1. `new` makes one blank sheet per trial in `trials/`, with every planned try already numbered ([training and data §9](training-and-data.md#9-live-trials)). It never changes a sheet that already exists. The numbers of tries are in `configs/trials.yaml`. Do not change them after a trial has started.
+2. Fill in the sheets during the trials. Write `right`, `wrong` or `missed` (for `ask`: `right`, `wrong` or `refused`, from each of the two judges). For a stranger, `right` means they stayed "unknown", and `wrong` means the glasses gave them a name. Do not move, add or delete tries. Record failed tries too.
+3. **Use codes such as `P1` or `V1`, never names.** Never write down what someone said, except for the prepared phrases. The sheets can say something about the people who took part, so git ignores `trials/`. Keep them on the team's private drive.
+4. `score` checks every sheet before it saves anything. Then it saves only counts, scores and each sheet's sha256 (a fingerprint of the file) to `results/trials/summary.csv`. An unfinished sheet is marked `complete = no`.
+
+Shares have a Wilson 95% interval, which treats the tries as independent. With the same few items or people, **the real uncertainty is larger**, and the report must say so. The voice command trial gets its own sheets and scorer in task 206.
+
 ## 8. Rules everyone follows
 
 - **Privacy:** only people you named are recognised; strangers stay "unknown" (they may appear in the background of a saved snapshot, [Decision 19](design.md#decisions)); "forget" deletes everything; the cloud gets command audio and text, one picture per ask and matching memory records, only when you speak or ask; the live stream never leaves the laptop; the API key (the password for the cloud service) lives in a `.env` file, never in git; no face, voice, recording or dataset is ever put in git.

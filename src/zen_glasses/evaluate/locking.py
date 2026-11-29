@@ -1,8 +1,9 @@
-"""Let only one evaluation at a time change a results folder."""
+"""Serialize and atomically save evaluation outputs."""
 
 import os
 from contextlib import contextmanager
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 LOCK_NAME = ".evaluation.lock"  # ignored by git, so it never makes the working tree unclean
 
@@ -23,3 +24,14 @@ def lock_folder(folder: Path):
         yield
     finally:
         os.close(fd)
+
+
+def write_atomic(path, contents):
+    with NamedTemporaryFile(dir=path.parent, delete=False) as temporary:
+        temp_path = Path(temporary.name)
+        try:
+            temporary.write(contents.encode("utf-8"))
+            temporary.close()
+            os.replace(temp_path, path)
+        finally:
+            temp_path.unlink(missing_ok=True)

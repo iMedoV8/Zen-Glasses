@@ -1838,10 +1838,10 @@ print(jiwer.wer("where are my keys", "where are my keeps"))  # 0.25: one word in
 
 **Ask Claude Code** (task 207, short name `trial-scoring`):
 
-> System trial kits: a CSV sheet template for each trial in `docs/training-and-data.md` §9 (columns: trial, try number, setup, expected, observed, result right/wrong/missed, notes), and a scorer that turns filled sheets into result tables with Wilson intervals in `results/trials/`.
+> System trial kits: a CSV sheet template for each trial in `docs/training-and-data.md` §9 except the voice commands, which task 206 scores (columns: trial, try number, condition, setup, expected, observed, result right/wrong/missed, notes), and a scorer that turns filled sheets into a result table with Wilson intervals in `results/trials/`. The filled sheets stay in `trials/`, which git ignores.
 
 **Steps:**
-1. Print or share the sheets.
+1. Make the sheets with `uv run python -m zen_glasses.evaluate.trials new`, then print or share them ([how to fill them in](README.md#score-the-live-trials)).
 2. With the team, book time for the trials in stage 10 (see [section 11](#11-whole-team-phases)).
 
 **Code to start from.** The Wilson interval for a share such as "38 right out of 40":
@@ -1867,8 +1867,8 @@ Scoring the filled sheets:
 ```python
 import pandas as pd
 
-sheet = pd.read_csv("results/trials/which_one_is_mine.csv")  # one row per try
-for model, tries in sheet.groupby("model"):
+sheet = pd.read_csv("trials/which_one_is_mine.csv").dropna(subset=["result"])  # only the filled-in tries
+for model, tries in sheet.groupby("condition"):
     right = int((tries["result"] == "right").sum())
     low, high = wilson_interval(right, len(tries))
     print(f"{model}: {right}/{len(tries)} right ({low:.2f} to {high:.2f})")

@@ -290,7 +290,7 @@ s4 and the headset clips are recorded last and not opened until the final evalua
 |---|---|---|---|---|
 | Which one is mine | 4 lookalike bottles shuffled; wearer looks for 3 s | 40 per model (trained, untrained) | Right / wrong / missed | `mine-name-only-if-sure` |
 | Item reminder | Reminder on one bottle of a lookalike group | 40 per model | Right / wrong / missed | `remind-right-lookalike` |
-| Person reminder | 3 enrolled teammates; 2 rooms; 5 consenting non-enrolled volunteers must not trigger | 30 | Right / wrong / missed; false triggers on strangers | `faces-name-if-sure`, `faces-strangers-unknown` |
+| Person reminder | 3 enrolled teammates; 2 rooms; 5 consenting non-enrolled volunteers must not trigger | 30: 20 with enrolled teammates and 10 with the volunteers (the team lead's choice, 2026-11-29, before any try) | Right / wrong / missed; false triggers on strangers | `faces-name-if-sure`, `faces-strangers-unknown` |
 | Where did I leave it | 5 items placed; one walk-through; ask for each | 3 runs × 5 | Right place + snapshot | `where-last-seen` |
 | Did I do it today | 30 scripted actions, including 10 glance decoys | 30 | Accuracy; false events on decoys | `did-i-log-up-close`, `did-i-answer` |
 | Few-shot teaching | 3 held-out items; teach from 1/3/5/10 frames | 3 × 4 | Recall@1 ours vs untrained | `train-evaluate` |

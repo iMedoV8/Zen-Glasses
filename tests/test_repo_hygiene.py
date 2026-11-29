@@ -74,3 +74,8 @@ def test_repeat_run_records_split_files_use_lf_endings():
 def test_gitignore_keeps_personal_and_heavy_files_out(path):
     result = subprocess.run(["git", "check-ignore", "--no-index", "-q", path], cwd=ROOT)
     assert result.returncode == 0, f"{path} is not ignored by .gitignore"
+
+
+def test_privacy_nothing_in_git_filled_trial_sheets_are_ignored():
+    result = subprocess.run(["git", "check-ignore", "--no-index", "-q", "trials/ask.csv"], cwd=ROOT)
+    assert result.returncode == 0
