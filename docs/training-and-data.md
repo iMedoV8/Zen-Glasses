@@ -269,9 +269,9 @@ s4 and the headset clips are recorded last and not opened until the final evalua
 | Precision and coverage at the threshold | Of the names said, how many are right; how often a name is said at all |
 
 **Statistics**
-- **Confidence intervals:** 95% bootstrap over queries (pick queries at random with repeats, 1,000 times), for every score on every test set.
+- **Confidence intervals:** for every score, report two 95% intervals (the team lead's choice, 2026-11-29). The product interval decides, because pictures of one product are alike. With only a few items the intervals are rough, and the report says so. Draw 1,000 samples with replacement using seed 0. For the **product interval**, draw whole products or items and keep all their pictures. Average over all the drawn queries, so products with more pictures contribute more queries. For the **picture interval**, draw one query at a time. Leave an interval blank when fewer than two units can be drawn. Both intervals use the same fixed gallery.
 - **Seeds:** the final setting of each rung runs seeds 0, 1 and 2; report the mean and the range.
-- **Neighbouring rungs:** a paired bootstrap of the Recall@1 difference on the same queries. If its interval includes 0, we write "no clear difference".
+- To compare **neighbouring rungs**, draw the same products or pictures for both rungs and report both intervals for the Recall@1 difference. The product interval decides. If it includes 0 or is unavailable, we write "no clear difference".
 - **Live trials:** shares with Wilson 95% intervals.
 - Rungs 5 and 6 compare several variants: we report all of them and never claim the best of many is significant without the paired interval.
 

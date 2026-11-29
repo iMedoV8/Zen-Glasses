@@ -13,20 +13,32 @@ def p5_correct_val(best_scores: np.ndarray, correct: np.ndarray) -> float:
     return float(np.percentile(best_scores[correct], 5)) if correct.any() else 0.5
 
 
+def leave_one_out_queries(labels):
+    """Find each product's number of other pictures and the queries that have a match."""
+    labels = np.asarray(labels)
+    _, groups, counts = np.unique(labels, return_inverse=True, return_counts=True)
+    matches = counts[groups] - 1
+    return np.flatnonzero(matches), matches
+
+
+def leave_one_out_blocks(emb, queries, block_size=256):
+    """Rank by cosine similarity, breaking ties in the original picture order."""
+    for start in range(0, len(queries), block_size):
+        rows = queries[start : start + block_size]
+        similarities = emb[rows] @ emb.T
+        similarities[np.arange(len(rows)), rows] = -np.inf
+        order = np.argsort(-similarities, axis=1, kind="stable")[:, : len(emb) - 1]
+        yield rows, similarities, order
+
+
 def recall_at_k_leave_one_out(emb: np.ndarray, labels, ks, *, calibrate=False) -> dict[str, float | int]:
     """Rank other crops by cosine similarity and skip queries with no same-product crop."""
     labels = np.asarray(labels)
-    _, groups, counts = np.unique(labels, return_inverse=True, return_counts=True)
-    queries = np.flatnonzero(counts[groups] > 1)
+    queries, _ = leave_one_out_queries(labels)
     hits = dict.fromkeys(ks, 0)
-    max_k = min(max(hits), len(labels) - 1)
     correct_scores = []
-    # Score one block of queries at a time to avoid allocating the full similarity matrix.
-    for start in range(0, len(queries), 256):
-        rows = queries[start : start + 256]
-        similarities = emb[rows] @ emb.T
-        similarities[np.arange(len(rows)), rows] = -np.inf
-        order = np.argsort(-similarities, axis=1, kind="stable")[:, :max_k]
+    for rows, similarities, order in leave_one_out_blocks(emb, queries):
+        order = order[:, : max(hits)]
         matches = labels[order] == labels[rows, None]
         for k in hits:
             hits[k] += int(matches[:, :k].any(axis=1).sum())
