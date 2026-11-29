@@ -29,7 +29,12 @@ def main() -> None:
         raise SystemExit('TLS certificate or key is missing. See "Starting the brain" in docs/README.md.')
 
     pairing = Pairing(announce=lambda code: print(f"Pairing code: {code}", flush=True))
-    app = create_app(settings, pairing)
+    pipeline = None
+    if settings.detections == "real":
+        from zen_glasses.api.startup import load_recognition
+
+        pipeline = load_recognition()
+    app = create_app(settings, pairing, pipeline=pipeline)
     server_log = logging.getLogger("uvicorn.error")
     log_filter = _WebSocketLogFilter()
     server_log.addFilter(log_filter)

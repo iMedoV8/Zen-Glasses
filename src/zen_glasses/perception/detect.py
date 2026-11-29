@@ -3,25 +3,98 @@ This model is pretrained and NOT trained by us; it only cuts objects out of fram
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
+from threading import Lock
+
 import cv2
 import numpy as np
 from PIL import Image
 
 from zen_glasses.common import ROOT
+from zen_glasses.models.package import weights_sha256
 
 DETECTOR_WEIGHTS = ROOT / "weights" / "yolov8s-worldv2.pt"
 
 
+DETECTOR_SHA256 = "9b2c17ab6124a913e9b3a5c170617920d91b0f01111a8479da69f00e2cf27792"
+DETECTOR_URL = "https://github.com/ultralytics/assets/releases/download/v8.4.0/yolov8s-worldv2.pt"
+CLIP_SHA256 = "40d365715913c9da98579312b702a82c18be219cc2a73407c4526f58eba950af"
+CLIP_URL = f"https://openaipublic.azureedge.net/clip/models/{CLIP_SHA256}/ViT-B-32.pt"
+_LOAD_LOCK = Lock()
+
+
+def _verify(path: Path, expected: str, url: str) -> None:
+    instructions = f"Get the official weights from {url} and save them to {path}."
+    if not path.is_file():
+        raise FileNotFoundError(f"{path.name} is missing. {instructions}")
+    if weights_sha256(path) != expected:
+        raise ValueError(f"{path.name} checksum mismatch. {instructions}")
+
+
 class Detector:
     def __init__(self, prompts: list[str]):
-        from ultralytics import YOLOWorld  # imported here so other scripts start fast
+        weights = DETECTOR_WEIGHTS.absolute()
+        _verify(weights, DETECTOR_SHA256, DETECTOR_URL)
 
-        self.prompts = sorted(set(prompts))
-        self.model = YOLOWorld(str(DETECTOR_WEIGHTS))
-        self.model.set_classes(self.prompts)
+        with _LOAD_LOCK:
+            os.environ["YOLO_AUTOINSTALL"] = "false"
+            os.environ["YOLO_OFFLINE"] = "true"
+            from ultralytics import YOLOWorld, utils
+            from ultralytics.utils import checks, downloads
+
+            # These settings may have been read by an earlier import.
+            utils.AUTOINSTALL = checks.AUTOINSTALL = False
+            utils.ONLINE = checks.ONLINE = False
+            # Ultralytics' CLIP wrapper explicitly uses WEIGHTS_DIR / "clip".
+            self._clip_path = (utils.WEIGHTS_DIR / "clip" / "ViT-B-32.pt").absolute()
+            _verify(self._clip_path, CLIP_SHA256, CLIP_URL)
+            from clip import clip as clip_library
+
+            self._clip_library = clip_library
+
+            def local_detector(path, *args, **kwargs):
+                if Path(path).absolute() != weights:
+                    raise ValueError("Only the verified detector file may be loaded.")
+                return str(weights)
+
+            # If the file disappears, opening it must fail locally.
+            download_asset = downloads.attempt_download_asset
+            downloads.attempt_download_asset = local_detector
+            try:
+                self.model = YOLOWorld(str(weights))
+            finally:
+                downloads.attempt_download_asset = download_asset
+
+        self.prompts: list[str] = []
+        self.set_prompts(prompts)
+
+    def set_prompts(self, prompts: list[str]) -> None:
+        prompts = sorted(set(prompts))
+        if prompts == self.prompts:
+            return
+        if prompts:
+            with _LOAD_LOCK:
+                _verify(self._clip_path, CLIP_SHA256, CLIP_URL)
+
+                def local_clip(url: str, root: str) -> str:
+                    if url != CLIP_URL or Path(root).absolute() != self._clip_path.parent:
+                        raise ValueError("Only the verified CLIP file may be loaded.")
+                    return str(self._clip_path)
+
+                # CLIP's normal loader downloads on a missing file or checksum mismatch.
+                download_clip = self._clip_library._download
+                self._clip_library._download = local_clip
+                try:
+                    self.model.set_classes(prompts)
+                finally:
+                    self._clip_library._download = download_clip
+        self.prompts = prompts
 
     def detect(self, frame_bgr: np.ndarray, conf: float = 0.1) -> list[dict]:
         """Returns a list of {box: (x1,y1,x2,y2), conf, prompt}, best first."""
+        if not self.prompts:
+            return []
         r = self.model.predict(frame_bgr, conf=conf, verbose=False)[0]
         out = []
         for box, c, k in zip(

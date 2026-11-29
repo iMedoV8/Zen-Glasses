@@ -1,0 +1,59 @@
+"""Keep examples for one model and compare them by cosine similarity."""
+
+import numpy as np
+
+
+def _unit_vectors(vectors: np.ndarray) -> np.ndarray:
+    if not np.isfinite(vectors).all():
+        raise ValueError("Fingerprints must be finite.")
+    # Scale first so very large or very small finite inputs still have a usable norm.
+    scale = np.max(np.abs(vectors), axis=-1, keepdims=True)
+    if np.any(scale == 0):
+        raise ValueError("Fingerprints must be nonzero.")
+    scaled = vectors / scale
+    return (scaled / np.linalg.norm(scaled, axis=-1, keepdims=True)).astype(np.float32)
+
+
+class Gallery:
+    def __init__(self, dim: int):
+        self.dim = dim
+        self._vectors = np.empty((0, dim), dtype=np.float32)
+        self._entities = np.empty(0, dtype=np.int64)
+
+    def prepare_examples(self, vectors: np.ndarray) -> np.ndarray:
+        vectors = np.asarray(vectors, dtype=np.float64)
+        if vectors.ndim != 2 or vectors.shape[1] != self.dim or not len(vectors):
+            raise ValueError("Expected one or more fingerprints of the gallery's dimension.")
+        return _unit_vectors(vectors)
+
+    def add(self, entity_id: int, vectors: np.ndarray) -> None:
+        self._append(entity_id, self.prepare_examples(vectors))
+
+    def _append(self, entity_id: int, prepared: np.ndarray) -> None:
+        self._vectors = np.concatenate((self._vectors, prepared))
+        self._entities = np.concatenate((self._entities, np.full(len(prepared), entity_id, dtype=np.int64)))
+
+    def remove(self, entity_id: int) -> None:
+        keep = self._entities != entity_id
+        self._vectors = self._vectors[keep]
+        self._entities = self._entities[keep]
+
+    def best_match(self, query: np.ndarray, eligible: set[int] | None = None) -> tuple[int | None, float]:
+        query = np.asarray(query, dtype=np.float64)
+        if query.shape != (self.dim,):
+            raise ValueError("Expected a fingerprint of the gallery's dimension.")
+        unit = _unit_vectors(query)
+        vectors, entities = self._vectors, self._entities
+        if eligible is not None:
+            keep = np.isin(entities, list(eligible))
+            vectors, entities = vectors[keep], entities[keep]
+        if not len(entities):
+            return None, 0.0
+
+        scores = vectors @ unit
+        best = scores.argmax()
+        score = scores[best]
+        entity = entities[best]
+        if np.any((scores == score) & (entities != entity)):
+            return None, float(score)
+        return int(entity), float(score)

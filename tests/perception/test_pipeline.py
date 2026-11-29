@@ -1,0 +1,123 @@
+import numpy as np
+import pytest
+
+from zen_glasses.perception.detect import square_crop
+
+
+class FakeDetector:
+    def __init__(self):
+        self.calls = []
+        self.prompts = []
+        self.boxes = [(0, 0, 10, 10)]
+
+    def set_prompts(self, prompts):
+        self.prompts.append(prompts)
+
+    def detect(self, frame):
+        self.calls.append(frame.copy())
+        return [{"box": box, "prompt": "bottle", "conf": 0.9} for box in self.boxes]
+
+
+class ColourEmbedder:
+    dim = 2
+
+    def __init__(self, name, swap=False):
+        self.name = name
+        self.swap = swap
+
+    def embed(self, crops):
+        assert all(crop.dtype == np.uint8 for crop in crops)
+        vectors = np.array([crop[crop.shape[0] // 2, crop.shape[1] // 2, [0, 2]] for crop in crops])
+        return vectors[:, ::-1] if self.swap else vectors
+
+
+@pytest.fixture
+def pipeline_setup():
+    from zen_glasses.perception.matcher import ObjectMatcher
+    from zen_glasses.perception.pipeline import PerceptionPipeline
+
+    detector = FakeDetector()
+    models = {
+        "trained": ObjectMatcher(ColourEmbedder("zen-ft"), 0.8, "us", "cpu"),
+        "untrained": ObjectMatcher(ColourEmbedder("dinov3-frozen", swap=True), 0.95, "pretrained", "cpu"),
+    }
+    return PerceptionPipeline(detector, models), detector, models
+
+
+@pytest.fixture
+def frame():
+    picture = np.zeros((10, 20, 3), dtype=np.uint8)
+    picture[:, :10] = [0, 0, 255]  # Red in BGR.
+    picture[:, 10:] = [100, 0, 150]
+    return picture
+
+
+def teach(pipeline, frame, entity=1, name="Ahmed's bottle", kind="bottle"):
+    crop = np.asarray(square_crop(frame, (0, 0, 10, 10)))
+    pipeline.add_item(entity, name, kind, [crop])
+
+
+def test_mine_find_objects_only_taught_kinds_and_prompt_changes(pipeline_setup, frame):
+    pipeline, detector, _ = pipeline_setup
+    assert pipeline.process(frame).items == []
+    assert detector.calls == []
+    teach(pipeline, frame)
+    pipeline.process(frame)
+    pipeline.process(frame)
+    teach(pipeline, frame, 2, "Another bottle")
+    pipeline.process(frame)
+    teach(pipeline, frame, 3, "Bag", "bag")
+    pipeline.process(frame)
+    assert detector.prompts == [["bottle"], ["bag", "bottle"]]
+    np.testing.assert_array_equal(detector.calls[0], frame)
+
+
+def test_mine_name_only_if_sure_uses_rgb_crops_and_three_consecutive_matches(pipeline_setup, frame):
+    pipeline, _, _ = pipeline_setup
+    pipeline.add_item(1, "Ahmed's bottle", "bottle", [np.full_like(frame, [255, 0, 0])])
+    items = [pipeline.process(frame).items[0] for _ in range(3)]
+    assert [item.entity_id for item in items] == [None, None, 1]
+    assert items[-1].label == "Ahmed's bottle"
+    assert items[-1].confidence == pytest.approx(1)
+    assert items[-1].box == (0, 0, 0.5, 1)
+    frame[:, :10] = [255, 0, 0]
+    unsure = pipeline.process(frame).items[0]
+    assert (unsure.entity_id, unsure.label, unsure.confidence) == (None, None, 0)
+    frame[:, :10] = [0, 0, 255]
+    assert pipeline.process(frame).items[0].label is None
+
+
+def test_mine_name_only_if_sure_kind_filter_and_best_lookalike(pipeline_setup, frame):
+    pipeline, detector, _ = pipeline_setup
+    teach(pipeline, frame, 2, "Only a bag", "bag")
+    pipeline.add_item(1, "My bottle", "bottle", [np.full_like(frame, [230, 0, 50])])
+    detector.boxes = [(10, 0, 20, 10), (0, 0, 10, 10)]
+    for _ in range(3):
+        result = pipeline.process(frame)
+    assert [item.entity_id for item in result.items] == [None, 1]
+
+
+def test_mine_find_objects_bad_boxes_are_skipped_and_partial_boxes_clamped(pipeline_setup, frame):
+    pipeline, detector, _ = pipeline_setup
+    teach(pipeline, frame)
+    detector.boxes = [(0, 0, 0, 0), (21, 0, 30, 10), (-2, -3, 10, 12), (np.nan, 0, 10, 12)]
+    result = pipeline.process(frame)
+    assert [item.box for item in result.items] == [(0, 0, 0.5, 1)]
+
+
+def test_mine_model_switch_restarts_names_with_own_gallery_and_threshold(pipeline_setup, frame):
+    pipeline, _, models = pipeline_setup
+    teach(pipeline, frame)
+    for _ in range(3):
+        result = pipeline.process(frame)
+    assert result.items[0].entity_id == 1 and result.model_name == "zen-ft"
+    assert models["trained"].gallery.best_match(np.array([1, 0])) == (1, 1)
+    assert models["untrained"].gallery.best_match(np.array([0, 1])) == (1, 1)
+    pipeline.set_object_model("untrained")
+    results = [pipeline.process(frame) for _ in range(3)]
+    assert [result.items[0].entity_id for result in results] == [None, None, 1]
+    assert results[-1].trained_by == "pretrained"
+    frame[:, :10] = [100, 0, 150]
+    for _ in range(3):
+        result = pipeline.process(frame)
+    assert result.items[0].entity_id is None

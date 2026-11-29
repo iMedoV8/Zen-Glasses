@@ -20,7 +20,8 @@ ORIGIN = {"Origin": "https://testserver"}
 @pytest.fixture
 def paired_client():
     codes = []
-    app = create_app(load_settings(), Pairing(announce=codes.append))
+    settings = load_settings().model_copy(update={"detections": "fake"})
+    app = create_app(settings, Pairing(announce=codes.append))
     with TestClient(app, client=("192.168.1.20", 50000)) as client:
         token = client.post("/api/pair", json={"code": codes[0]}).json()["token"]
         yield client, token
