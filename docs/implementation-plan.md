@@ -131,7 +131,7 @@ We depend on each other. To avoid waiting, we agree on a **contract** for each h
 | A working headset | Screens worker → data worker | The phone in the box, streaming to the laptop | Stage 4 | A phone held at eye level |
 | Cleaned crops of our items | Data worker → team lead | `datasets/zen_lookalikes/crops/` and `splits/lookalikes_v1/` | Stage 4 | SOP only |
 | Trained model package | Team lead: training side → brain side | `artifacts/zen-ft/` | Stage 9 | The untrained package |
-| Results summary | Team lead and data worker → the brain and screens worker | `results/ladder_summary.csv`: `rung, test_set, metric, value, ci_low, ci_high, run` | Stage 9 | Example rows clearly marked "example" |
+| Results summary | Team lead and data worker → the brain and screens worker | `results/ladder_summary.csv`: `rung, test_set, metric, value, ci_low, ci_high, run, ci_low_pictures, ci_high_pictures, trained_by, products, queries` (`ci_low` and `ci_high` come from drawing whole products or items) | Stage 9 | Example rows clearly marked "example" |
 
 ```mermaid
 flowchart LR
@@ -1545,15 +1545,15 @@ def test_data_no_leaks_sop():
 - **Query and gallery:** to score retrieval, each test picture (*query*) searches all the others (*gallery*) for the closest one.
 - **MAP@R:** for each query, look at the R closest results, where R is how many correct matches exist, and reward finding them early. Stricter than Recall@1 (Musgrave et al., 2020).
 - **Lookalike Recall@1:** Recall@1 where the gallery holds only the query's own lookalike group. The hardest version of the question.
-- **Bootstrap confidence interval:** pick queries at random, with repeats, 1,000 times; recompute the score each time; the middle 95% of those scores is the interval.
-- **Paired bootstrap:** the same, but on the *difference* between two models on the same queries. If the interval includes 0, we say "no clear difference".
+- **Bootstrap confidence interval:** draw at random, with repeats, 1,000 times; recompute the score each time; the middle 95% of those scores is the interval. We report two: one draws whole products or items with all their pictures (it decides), and one draws single pictures (shown for comparison).
+- **Paired bootstrap:** the same, but on the *difference* between two models on the same queries. If the product interval includes 0, we say "no clear difference".
 - **Wilson interval:** the confidence interval for a share, such as "38 out of 40 trials correct".
 
 **You need first:** Phase 2.2.
 
 **Ask Claude Code** (task 202, short name `evaluation-toolkit`):
 
-> Evaluation toolkit in `src/zen_glasses/evaluate/` (`train-evaluate`): Recall@1, Recall@5, MAP@R, lookalike Recall@1 (gallery limited to the query's group), a 95% percentile bootstrap over queries (1,000 resamples), a paired bootstrap of the Recall@1 difference between two models, Wilson intervals for trial shares, and writing `results/ladder_summary.csv` with columns `rung, test_set, metric, value, ci_low, ci_high, run`. Tests check tiny examples worked out by hand. Command: `uv run python -m zen_glasses.evaluate --run runs/<run> --split val`. Scoring a test split needs an explicit `--final` flag and writes a log line saying the test set was used, by which run, and when (`train-tune-on-validation`). Details: `docs/training-and-data.md` §8.
+> Evaluation toolkit in `src/zen_glasses/evaluate/` (`train-evaluate`): Recall@1, Recall@5, MAP@R, lookalike Recall@1 (gallery limited to the query's group), two 95% percentile bootstraps (1,000 resamples): one over whole products or items, which decides, and one over single queries, shown for comparison; a paired bootstrap of the Recall@1 difference between two models, Wilson intervals for trial shares, and writing `results/ladder_summary.csv` with columns `rung, test_set, metric, value, ci_low, ci_high, run, ci_low_pictures, ci_high_pictures, trained_by, products, queries`. Tests check tiny examples worked out by hand. Command: `uv run python -m zen_glasses.evaluate --run runs/<run> --split val`. Scoring a test split needs an explicit `--final` flag, a clean git tree, committed targets and a setting and seed not used before. The use (which run, and when) is saved in `results/test_set_uses.csv` before any test picture is opened (`train-tune-on-validation`). Details: `docs/training-and-data.md` §8.
 
 **Recording steps (no code), sessions s1, s2 and s3:**
 1. Follow [training and data §4](training-and-data.md#4-recording-zen-lookalikes): s1 at a desk in daylight, s2 in a kitchen with a warm lamp, s3 in another room with mixed light.
@@ -1562,7 +1562,7 @@ def test_data_no_leaks_sop():
 4. Save as `raw/<session>/<item_id>/<clip>.mov` on your laptop, and copy to the team's private shared drive. Never into the repository.
 5. **If a person appears in a clip, delete it and record again.**
 
-**Code to start from.** The scores, with one True/False per query, so the bootstrap can resample queries.
+**Code to start from.** The scores, with one True/False per query, so the bootstrap can resample them. This `bootstrap_ci` draws single pictures. The finished one in `evaluate/intervals.py` also draws whole products.
 
 ```python
 import numpy as np
@@ -1607,7 +1607,7 @@ def test_train_evaluate_recall_at_1_on_a_tiny_example():
     assert recall_at_k(similarities(embeddings), labels, k=1).mean() == 1.0
 ```
 
-The guard that keeps the test set for the end:
+The simplest guard that keeps the test set for the end (the finished one in `evaluate/final.py` also checks git, the targets and earlier uses):
 
 ```python
 if args.split == "test" and not args.final:

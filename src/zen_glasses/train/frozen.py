@@ -17,8 +17,7 @@ from zen_glasses.train.records import FROZEN_BACKBONE_SEED, write_run_metadata
 KS = (1, 5)
 
 
-def _fingerprints(model, cfg, device, paths, crops, cache_file, cache_settings):
-    labels = np.array([crop.object_id for crop in crops])
+def read_cached_fingerprints(cache_file, cache_settings):
     if cache_file.is_file():
         try:
             with np.load(cache_file, allow_pickle=False) as cached:
@@ -26,6 +25,24 @@ def _fingerprints(model, cfg, device, paths, crops, cache_file, cache_settings):
                     return cached["emb"], cached["labels"]
         except (BadZipFile, OSError, ValueError, KeyError):
             pass  # Rebuild an incomplete cache from the original pictures.
+    return None
+
+
+def fingerprint_cache(cfg, run_dir, name, fingerprint, versions):
+    backbone = cfg["backbone"]
+    path = run_dir / "cache" / f"{name}-{backbone['name']}-{fingerprint[:12]}.npz"
+    settings = json.dumps(
+        [cfg["data_dir"], backbone["pretrained"], cfg["image_size"], versions, fingerprint],
+        sort_keys=True,
+    )
+    return path, settings
+
+
+def _fingerprints(model, cfg, device, paths, crops, cache_file, cache_settings):
+    stored = read_cached_fingerprints(cache_file, cache_settings)
+    if stored is not None:
+        return stored
+    labels = np.array([crop.object_id for crop in crops])
 
     emb = common.embed_images(model, paths, cfg["image_size"], device)
     with NamedTemporaryFile(dir=cache_file.parent, suffix=".npz", delete=False) as temporary:
@@ -55,21 +72,20 @@ def _run_fingerprints(cfg, run_dir, *, need_train):
 
     device = common.pick_device()
     metadata = write_run_metadata(run_dir, cfg, device, paths)
-    backbone = cfg["backbone"]
-    torch.manual_seed(FROZEN_BACKBONE_SEED)
-    model = build_backbone(image_size=cfg["image_size"], **backbone).to(device).eval()
+    model = frozen_backbone(cfg, device)
     cache = run_dir / "cache"
     cache.mkdir(exist_ok=True)
     fingerprints = {}
     for name in used:
         fingerprint = metadata["splits"][name]["sha256"]
-        cache_file = cache / f"{name}-{backbone['name']}-{fingerprint[:12]}.npz"
-        settings = json.dumps(
-            [cfg["data_dir"], backbone["pretrained"], cfg["image_size"], metadata["versions"], fingerprint],
-            sort_keys=True,
-        )
+        cache_file, settings = fingerprint_cache(cfg, run_dir, name, fingerprint, metadata["versions"])
         fingerprints[name] = _fingerprints(model, cfg, device, paths[name], crops[name], cache_file, settings)
     return fingerprints, crops, device
+
+
+def frozen_backbone(cfg, device):
+    torch.manual_seed(FROZEN_BACKBONE_SEED)
+    return build_backbone(image_size=cfg["image_size"], **cfg["backbone"]).to(device).eval()
 
 
 def validation_protocol(cfg):
@@ -157,7 +173,7 @@ def run_frozen_knn(cfg, run_dir):
     return _save_scores(run_dir, cfg, protocol, scores)
 
 
-def _fit_probe(train, labels, settings, device):
+def fit_probe(train, labels, settings, device):
     torch.manual_seed(settings["seed"])
     object_ids, indexes = np.unique(labels, return_inverse=True)
     features = torch.from_numpy(train).to(device)
@@ -181,7 +197,7 @@ def run_linear_probe(cfg, run_dir):
     protocol = validation_protocol(cfg)
     fingerprints, crops, device = _run_fingerprints(cfg, run_dir, need_train=True)
     train, train_labels = fingerprints["train"]
-    probe, object_ids = _fit_probe(train, train_labels, cfg["probe"], device)
+    probe, object_ids = fit_probe(train, train_labels, cfg["probe"], device)
     val, _ = fingerprints["val"]
     with torch.inference_mode():
         logits = probe(torch.from_numpy(val).to(device))

@@ -24,16 +24,23 @@ def split_fingerprint(paths: list[Path], root: Path) -> str:
     return digest.hexdigest()
 
 
-def _git_commit() -> str:
+def git_commit(root=ROOT) -> str:
     if git := shutil.which("git"):
         with suppress(OSError, subprocess.CalledProcessError):
             return (
                 subprocess.run(  # noqa: S603 - Resolved Git executable and fixed arguments.
-                    [git, "rev-parse", "HEAD"], cwd=ROOT, check=True, capture_output=True, text=True
+                    [git, "rev-parse", "HEAD"], cwd=root, check=True, capture_output=True, text=True
                 ).stdout.strip()
                 or "unknown"
             )
     return "unknown"
+
+
+def software_versions() -> dict[str, str]:
+    return {
+        "python": platform.python_version(),
+        **{package: version(package) for package in ("torch", "torchvision", "timm", "numpy")},
+    }
 
 
 def write_run_metadata(
@@ -62,11 +69,8 @@ def write_run_metadata(
     metadata = {
         "config": {key: value for key, value in cfg.items() if key not in ("run_dir", "objects_by_id")},
         "seed": seed,
-        "git_commit": _git_commit(),
-        "versions": {
-            "python": platform.python_version(),
-            **{package: version(package) for package in ("torch", "torchvision", "timm", "numpy")},
-        },
+        "git_commit": git_commit(),
+        "versions": software_versions(),
         "device": str(device),
         "started_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
         "splits": split_records,

@@ -252,7 +252,25 @@ uv run python -m zen_glasses.evaluate --config configs/prototype.yaml
 uv run python -m zen_glasses.perception.video_memory VIDEO OBJECT_ID --config configs/prototype.yaml
 ```
 
-The crop command uses YOLO-World by default. Add `--no-detect` to take centre crops or `--min-conf F` to change the detection threshold from `0.05`. The video search command also uses the detector. Replace `VIDEO` and `OBJECT_ID` with a video path and an item ID. Evaluation uses validation by default. Pass `--split test` once, for the final score.
+The crop command uses YOLO-World by default. Add `--no-detect` to take centre crops or `--min-conf F` to change the detection threshold from `0.05`. The video search command also uses the detector. Replace `VIDEO` and `OBJECT_ID` with a video path and an item ID. The prototype's `--config` evaluation command uses validation only.
+
+### Evaluate a saved run
+
+```sh
+uv run python -m zen_glasses.evaluate --run runs/rung1 --split val
+uv run python -m zen_glasses.evaluate --run runs/rung1-dinov2 --split val
+uv run python -m zen_glasses.evaluate --run runs/rung1 --split val --against runs/rung1-dinov2
+```
+
+Use the names of your saved run folders. The toolkit rebuilds the model from the run record and checks that it reproduces the saved validation score. Use `--data-dir DIR` if the data is on a different path on your computer. It saves `scores.json` and `per_query.csv` under `runs/<run>/eval/<split>/` and updates `results/ladder_summary.csv`. With `--against`, the other run must already have saved scores on the same split and pictures. Read the product interval to decide whether the difference is clear. Fake data, stand-in models and random weights that nobody trained need an `--out DIR` outside `results/`. Rung 0 is a real run: we train it from random weights. The smoke run writes its summary to `runs/fake/eval/`.
+
+For the final score, use one up-to-date copy of the repository for the whole team.
+
+1. Choose the setting on validation. Write and commit the targets in `results/targets.md`. Make sure the working tree is clean, including untracked files.
+2. Run `uv run python -m zen_glasses.evaluate --run runs/<run> --split test --final`. The toolkit checks Git, the targets and prior uses, then reproduces validation.
+3. The toolkit appends and syncs the use in `results/test_set_uses.csv` before it opens or hashes the test split. A later failure still counts as a use. In that case, tell the team lead and keep the record.
+4. Commit the updated use record and the results table before the next final score. On each test set, a rung gets one setting with seeds 0, 1 and 2, each used once. Rung 5 gets its 5 losses and rung 6 its 10 variants.
+5. To compare two finished test results, use `--against` **without** `--final`. It reads both saved results and never opens the test set: `uv run python -m zen_glasses.evaluate --run runs/<run> --split test --against runs/<other>`.
 
 ## 8. Rules everyone follows
 

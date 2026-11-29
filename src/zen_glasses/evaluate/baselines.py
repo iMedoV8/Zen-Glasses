@@ -1,12 +1,11 @@
 """Compare our trained model with two frozen-backbone baselines.
 
-Scores use validation by default. Pass --split test for the final test score.
+Scores use validation. See the saved-run command for guarded final evaluation.
 Both CSV files go into the run folder.
 """
 
 from __future__ import annotations
 
-import argparse
 from collections import Counter
 from pathlib import Path
 
@@ -17,7 +16,6 @@ from sklearn.linear_model import LogisticRegression
 from zen_glasses.common import (
     ROOT,
     embed_images,
-    gallery_sessions,
     list_crops,
     load_config,
     object_scores,
@@ -25,6 +23,7 @@ from zen_glasses.common import (
     set_seed,
 )
 from zen_glasses.evaluate.metrics import recall_at_k
+from zen_glasses.evaluate.runs import check_crops, is_test_list, require_validation_inputs
 from zen_glasses.models.backbones import build_backbone
 from zen_glasses.models.embedding import load_trained
 
@@ -48,21 +47,22 @@ def summarize(method, scores, true_idx, lookalike_mask, threshold=None):
     return row
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--config", default="configs/prototype.yaml")
-    ap.add_argument("--split", choices=("val", "test"), default="val")
-    args = ap.parse_args()
-
-    cfg = load_config(args.config)
+def evaluate_config(config):
+    if is_test_list(str(config)):
+        raise ValueError("The config path refers to a test split.")
+    cfg = load_config(config)
+    require_validation_inputs(cfg, "train", "val")
+    split = "val"
     size, device = cfg["image_size"], pick_device()
     backbone = cfg["backbone"]
     backbone_label = "pretrained" if backbone["pretrained"] else "stand-in (random weights)"
-    sessions = cfg["splits"]["train"] if args.split == "val" else gallery_sessions(cfg)
+    sessions = cfg["splits"]["train"]
     memory = list_crops(cfg, sessions)
-    queries = list_crops(cfg, cfg["splits"][args.split])
+    queries = list_crops(cfg, cfg["splits"][split])
+    check_crops(memory, cfg)
+    check_crops(queries, cfg)
     if not queries:
-        raise SystemExit(f"No {args.split} crops found. Check splits.{args.split} in {args.config}.")
+        raise SystemExit(f"No {split} crops found. Check splits.{split} in {config}.")
 
     model, ckpt = load_trained(cfg["run_dir"], device)
     object_ids = ckpt["object_ids"]
@@ -71,7 +71,7 @@ def main():
     group_size = Counter(cfg["objects_by_id"][o]["group"] for o in object_ids)
     lookalike = np.array([group_size[cfg["objects_by_id"][c.object_id]["group"]] > 1 for c in queries])
     mem_labels = [c.object_id for c in memory]
-    print(f"Gallery crops: {len(memory)} | {args.split} crops: {len(queries)} | lookalike: {lookalike.sum()}")
+    print(f"Gallery crops: {len(memory)} | {split} crops: {len(queries)} | lookalike: {lookalike.sum()}")
 
     # Baseline A: no training.
     if not backbone["pretrained"]:
@@ -98,7 +98,7 @@ def main():
         summarize("Ours: fine-tuned (triplet loss)", scores_c, true_idx, lookalike, ckpt.get("threshold")),
     ]
     out = Path(cfg["run_dir"])
-    summary = pd.DataFrame(rows).assign(split=args.split, backbone=backbone_label)
+    summary = pd.DataFrame(rows).assign(split=split, backbone=backbone_label)
     summary.to_csv(out / "summary.csv", index=False)
 
     per_query = []
@@ -107,7 +107,7 @@ def main():
             per_query.append(
                 {
                     "method": name,
-                    "split": args.split,
+                    "split": split,
                     "backbone": backbone_label,
                     "image": str(c.path.relative_to(ROOT)),
                     "session": c.session,
@@ -121,7 +121,7 @@ def main():
     pd.DataFrame(per_query).to_csv(out / "per_query.csv", index=False)
 
     pd.set_option("display.width", 200)
-    print(f"\nResults on the {args.split} split:\n")
+    print(f"\nResults on the {split} split:\n")
     print(summary.round(3).to_string(index=False))
     mistakes = pd.DataFrame(per_query).query("method == 'Ours' and not correct")
     if len(mistakes):
