@@ -457,11 +457,12 @@ What leaves the laptop, and what never does:
 
 | Data | Leaves the laptop? | Protection |
 |---|---|---|
-| Camera pictures | The live stream: no. One picture (not blurred) on an explicit ask | Secure WebSocket, pairing; only event snapshots kept, 7 days |
+| Camera pictures | The live stream: no. One picture (not blurred) on an explicit ask | Secure WebSocket, pairing; event snapshots kept 7 days; teaching close-ups kept until the item is forgotten ([Decision 20](design.md#decisions)) |
 | Audio | To cloud speech-to-text, only when cloud is on | Deleted on the laptop right after it becomes text; faster-whisper when cloud is off |
 | Command text | To the cloud language model, only when cloud is on | The text and the command list; provider terms read first |
 | Sightings, snapshots | Only the records that match a memory question, to the cloud language model | 7-day keep, forget |
 | Face fingerprints, the memory database | No | 7-day keep, forget |
+| Teaching close-ups and item fingerprints | No | Kept until the item is forgotten ([Decision 20](design.md#decisions)) |
 | Model weights, datasets | Downloaded once | Official sources, checksums |
 
 | Measure | Requirement | Checked by |
@@ -472,7 +473,7 @@ What leaves the laptop, and what never does:
 | Cloud switch and working offline | `ask-cloud-switch` | Test |
 | API key only from `.env`, never logged; secret scan | `privacy-nothing-in-git` | Secret scan in CI |
 | A face is learned only when the wearer names it | `faces-learn-on-naming` | Test |
-| Strangers never named, and nothing stored about them (they may appear in the background of a snapshot, [Decision 19](design.md#decisions)) | `faces-strangers-unknown` | Test |
+| Strangers never named, and nothing stored about them (they may appear in the background of a snapshot, [Decision 19](design.md#decisions), or of a teaching close-up, [Decision 20](design.md#decisions)) | `faces-strangers-unknown` | Test |
 | Forget deletes everything | `forget-delete-all` | Test scanning the database and files |
 | 7-day keep | `privacy-no-video-stored` | Test with a fake clock |
 | Audio deleted on the laptop, even on failure; faster-whisper when cloud is off | `voice-speech-to-text` | Test |

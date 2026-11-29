@@ -222,7 +222,7 @@ Signed forms are kept on paper or as a photo **outside the repository**.
 | SOP | Laptops / training machine | May be kept |
 | Zen Lookalikes | Recorder's laptop → team's private shared drive until release | Kept and released (objects only) |
 | Headset clips, voice audio | One laptop each, disk encryption on, never uploaded | Voice: right after the voice evaluation. Clips: at course end |
-| The brain's memory (`data/` on the demo laptop) | Never uploaded | 7-day keep; "forget" on request; everything at course end |
+| The brain's memory (`data/` on the demo laptop) | Never uploaded | 7-day keep (teaching close-ups are kept until forgotten, [Decision 20](design.md#decisions)); "forget" on request; everything at course end |
 | Face enrolments | The demo laptop | On "forget"; at course end at the latest |
 | Splits, configs, results | Git | — (no personal data) |
 | Model weights | `runs/`, `artifacts/` (not in git) | Checksums recorded |

@@ -2449,7 +2449,7 @@ async def handle_frame(frame):
 - **Transaction:** a group of changes that either all happen or none do, so the database is never half-changed.
 - **Sighting:** a record that an item was seen, with the time, place and a small snapshot.
 - **Retention:** sightings older than 7 days are deleted automatically.
-- **Enrolment:** teaching the glasses a new item (or, later, a person) from a few pictures. The new fingerprints go into the gallery: no retraining.
+- **Enrolment:** teaching the glasses a new item (or, later, a person) from a few pictures. The new fingerprints go into the gallery: no retraining. An item's close-ups are kept until it is forgotten ([Decision 20](design.md#decisions)), so the brain can learn it again when the model changes.
 
 **You need first:** Phase 3.3.
 
@@ -2533,7 +2533,7 @@ def collect_examples(crops, embedder, min_side: int = 64, min_sharpness: float =
 - [ ] Both tasks merged
 - [ ] You can teach "my charger", walk away, and ask where it was last seen
 
-**Rules it touches:** store little; "last seen" is never "it is there now"; speed targets: teaching in about 10 pictures, memory answers under 200 ms.
+**Rules it touches:** store little (close-ups: [Decision 20](design.md#decisions)); "last seen" is never "it is there now"; speed targets: teaching in about 10 pictures, memory answers under 200 ms.
 
 ### Phase 3.5: Reminders and forget (code, tasks 305 and 306, second review)
 
@@ -2626,7 +2626,7 @@ def test_forget_delete_all(tmp_path):
 **New ideas:**
 - **Face detection vs face recognition:** detection finds *where* faces are (YuNet); recognition says *whose* face it is by comparing face fingerprints (SFace). Both are pretrained models from OpenCV, not trained by us.
 - **Learning on naming:** "this is Dr. X" learns the face straight away; there is no consent step ([Decision 18](design.md#decisions)).
-- **Stranger:** anyone not enrolled. Never named, and nothing is stored about them; they may only appear in the background of a snapshot ([Decision 19](design.md#decisions)).
+- **Stranger:** anyone not enrolled. Never named, and nothing is stored about them; they may only appear in the background of a snapshot ([Decision 19](design.md#decisions)) or of a teaching close-up ([Decision 20](design.md#decisions)).
 
 **You need first:** Phase 3.5.
 
@@ -2656,7 +2656,7 @@ def face_fingerprints(frame) -> list:
     return [(face[:4], recognizer.feature(recognizer.alignCrop(frame, face))) for face in faces]
 ```
 
-Strangers: a face below the threshold gets no name and **no** row, snapshot or fingerprint of its own (it may be in the background of another snapshot, [Decision 19](design.md#decisions)).
+Strangers: a face below the threshold gets no name and **no** row, snapshot or fingerprint of its own (it may be in the background of another snapshot, [Decision 19](design.md#decisions), or of a teaching close-up, [Decision 20](design.md#decisions)).
 
 ```python
 entity_id, score = person_gallery.best_match(fingerprint)
