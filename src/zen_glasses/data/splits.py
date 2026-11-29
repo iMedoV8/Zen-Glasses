@@ -22,7 +22,7 @@ def read_split_file(path: Path, data_dir: Path, label_rule: str) -> list[Crop]:
         if not picture.resolve().is_relative_to(root):
             raise ValueError(f"{path}: picture is outside the dataset: {line}")
         if not picture.is_file():
-            raise ValueError(f"{path}: missing picture {picture}")
+            raise ValueError(f"{path}: missing picture {line} (looked in {root})")
         crops.append(Crop(picture, relative.stem.split("_", 1)[0], path.stem))
     if not crops:
         raise ValueError(f"{path}: split file is empty")

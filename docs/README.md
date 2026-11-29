@@ -197,7 +197,7 @@ The team lead's Legion laptop (6 GB of GPU memory, 32 GB of memory) can run the 
 
 3. Train with `uv run --no-sync` so uv does not put the CPU build back: `uv run --no-sync python -m zen_glasses.train --config configs/rung3.yaml`. The run's `metadata.json` should say `cuda`. Run `uv sync` again before `make check`.
 
-RTX 30 and 40 series GPUs support bf16 natively, so the configs' `mixed_precision: bf16` is used there. On GPUs without it (the free Kaggle and Colab T4 and P100) a run trains in full precision and records that bf16 was skipped.
+RTX 30 and 40 series GPUs support bf16 natively, so the configs' `mixed_precision: bf16` is used there. On GPUs without native bf16 (such as the T4 and P100), a run trains in full precision and records `"precision_used": "float32"` in `metadata.json`. When a run uses bf16, it records `"precision_used": "bf16"`.
 
 The [task 101 data model](../specs/101-model-parts/data-model.md#config-configsyaml) shows how to write a training config. A wrong config stops the command at once, with a message naming the setting to fix.
 

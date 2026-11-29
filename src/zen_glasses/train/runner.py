@@ -230,6 +230,9 @@ def train(
         batches = max(1, len(train_crops) // (p * k))
     scheduler = make_scheduler(optimizer, schedule_cfg, batches, tcfg["epochs"])
     autocast, bf16_skipped = autocast_context(device, precision)
+    _update_metadata(
+        run_dir, precision_used="bf16" if precision == "bf16" and not bf16_skipped else "float32"
+    )
     if bf16_skipped:
         print(f"bf16 was skipped on {device}. Training in float32.")
 

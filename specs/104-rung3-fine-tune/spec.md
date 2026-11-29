@@ -4,6 +4,8 @@
 
 **Input**: Phase 1.4, task 104: "Rung 3 (`train-ladder`): DINOv2-small with the last 2 blocks unfrozen, plus the projection head to 128 numbers; triplet loss with random triplets; AdamW, head learning rate 1e-3, backbone 1e-5, weight decay 0.05, cosine schedule with 1 warm-up epoch; settings from `docs/training-and-data.md` §3. Config `configs/rung3.yaml`. Same early stopping, checkpoints and curves as rung 0."
 
+> **Later change.** Task 113 changed [Decision 2](../../docs/design.md#decisions) to DINOv3-small (`dinov3_small`, `vit_small_patch16_dinov3.lvd1689m`). `configs/rung3.yaml` uses it; the DINOv2 wording below is how this task was first written.
+
 ## In short
 
 Rung 3 shows what fine-tuning adds over the frozen model (rung 1): DINOv2's last 2 blocks and a new head learn from SOP. Most of it already exists (model parts from task 101, random triplets, early stopping and curves from task 103). This task adds the learning-rate schedule (one epoch of warm-up, then a cosine decay) and mixed precision on NVIDIA GPUs, plus the rung 3 config. Done means `configs/rung3.yaml` is ready for SOP, its fake twin runs in tests, and the schedule is proven by a test.
