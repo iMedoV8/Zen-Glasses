@@ -3,6 +3,7 @@
 import os
 from ipaddress import IPv6Address
 from pathlib import Path
+from typing import Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -23,6 +24,7 @@ class BrainSettings(BaseModel):
     max_frames_per_second: int = Field(ge=1, le=4)
     max_headsets: int = Field(ge=1, le=1)
     max_audience: int = Field(ge=1, le=3)
+    detections: Literal["real", "fake"] = "real"
 
     @field_validator("host")
     @classmethod

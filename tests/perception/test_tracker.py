@@ -1,0 +1,45 @@
+import pytest
+
+BOX = (0, 0, 10, 10)
+
+
+def test_mine_find_objects_tracks_use_best_overlap_one_to_one():
+    from zen_glasses.perception.tracker import Tracker, iou
+
+    assert iou(BOX, (5, 0, 15, 10)) == pytest.approx(1 / 3)
+    assert iou(BOX, (10, 0, 20, 10)) == 0
+    assert iou((0, 0, 0, 0), (0, 0, 0, 0)) == 0
+    tracker = Tracker()
+    first = tracker.update([BOX, (5, 0, 15, 10)], [None, None])
+    second = tracker.update([(4, 0, 14, 10), BOX, BOX], [None] * 3)
+    assert [track for track, _ in second[:2]] == [first[1][0], first[0][0]]
+    assert len({track for track, _ in second}) == 3
+
+
+def test_mine_name_only_if_sure_track_gap_breaks_run_without_losing_id():
+    from zen_glasses.perception.tracker import Tracker
+
+    tracker = Tracker()
+    track, name = tracker.update([BOX], [7])[0]
+    assert name is None
+    assert tracker.update([BOX], [7]) == [(track, None)]
+    tracker.update([], [])
+    assert tracker.update([BOX], [7]) == [(track, None)]
+    assert tracker.update([BOX], [7]) == [(track, None)]
+    assert tracker.update([BOX], [7]) == [(track, 7)]
+    assert tracker.update([BOX], [8]) == [(track, None)]
+    for _ in range(10):
+        tracker.update([], [])
+    new_track, name = tracker.update([BOX], [7])[0]
+    assert new_track > track and name is None
+    tracker.reset()
+    assert tracker.update([BOX], [7])[0][0] > new_track
+
+
+def test_mine_find_objects_tracks_refuse_overlap_below_point_three():
+    from zen_glasses.perception.tracker import Tracker
+
+    tracker = Tracker()
+    first, _ = tracker.update([BOX], [None])[0]
+    second, _ = tracker.update([(6, 0, 16, 10)], [None])[0]
+    assert second != first

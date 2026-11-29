@@ -131,6 +131,24 @@ Still open: **which cloud company** (quick test "Cloud provider": Gemini or Groq
 4. Run `make brain` and open `https://<laptop-ip>:8000/api/health`.
 5. To pair, send the six-digit code printed in the terminal to `POST /api/pair` as JSON, for example `{"code":"123456"}`.
 
+Real detections use local files. The brain checks their checksums and never downloads them. `/api/health` shows
+which models are ready, and the terminal says why one is not.
+
+- Save the [official YOLO-World release weight](https://github.com/ultralytics/assets/releases/download/v8.4.0/yolov8s-worldv2.pt)
+  at `weights/yolov8s-worldv2.pt` in this repository. YOLO-World is pretrained.
+- Save the [official CLIP text model](https://openaipublic.azureedge.net/clip/models/40d365715913c9da98579312b702a82c18be219cc2a73407c4526f58eba950af/ViT-B-32.pt)
+  as `clip/ViT-B-32.pt` inside Ultralytics' configured weights directory. The usual path is
+  `weights/clip/ViT-B-32.pt` when starting from the repository root. Check `weights_dir` in Ultralytics'
+  settings if you changed it.
+- Keep each recognizer's manifest and weights together in `artifacts/zen-ft/` (trained by us) and
+  `artifacts/dinov3-frozen/` (pretrained). If only the frozen package loads, it starts in the untrained slot.
+
+To make the untrained package, finish rung 1 and run
+`uv run python -m zen_glasses.export --config configs/rung1.yaml`.
+
+For page work without weights or packages, run `ZEN_DETECTIONS=fake make brain`. `/api/health` shows
+`"detections": "fake"`.
+
 ## Run the pipeline
 
 From the repository root, run `make setup` once. Then run `make smoke` to generate fake recordings, take centre crops, train a tiny model on CPU, and score it on validation. Smoke needs no downloaded model weights. Its scores only show that the pipeline runs.

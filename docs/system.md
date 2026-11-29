@@ -143,6 +143,37 @@ class AskService:  # assistant/ask.py
 | `GET /api/training/summary` | Ladder results for the audience chart | `screen-audience-mirror` |
 | `POST /api/admin/forget-everything` | Delete all memory (two confirmations) | `forget-by-name` |
 
+**Object model settings**
+
+Both requests need the pairing token. Send `{"object_model":"trained"}` or `{"object_model":"untrained"}` to
+`PUT /api/settings/object-model`. It returns the same JSON. A missing slot returns `MODEL_NOT_READY` (HTTP 503)
+and the current model stays active.
+
+`GET /api/models` returns the active slot and the loaded object models. The active slot is `null` when no object
+model is loaded. For example, with only the frozen model available, it returns
+
+```json
+{
+  "object_model": "untrained",
+  "models": [
+    {
+      "slot": "untrained",
+      "name": "dinov3-frozen",
+      "trained_by": "pretrained",
+      "device": "cpu",
+      "threshold": 0.75
+    }
+  ]
+}
+```
+
+The example threshold is illustrative. The brain uses the value in each model's manifest.
+
+`GET /api/health` reports the detector and both model slots under `models`, with `ready` or `not_loaded`
+for each. If one is not loaded, the laptop's terminal says why. `detections` is `real` by default. For page work,
+set `detections: fake` in `configs/app.yaml` or run with `ZEN_DETECTIONS=fake`. Then `detections` is `fake` and
+the brain sends example detections without running models.
+
 ### 3.2 Live messages (WebSocket)
 
 **`/ws/glasses?token=…`** (the headset page). Page → brain:
@@ -181,6 +212,10 @@ Brain → page:
 { "type": "metrics", "fps": 4.2, "latency_ms_p50": 230, "object_model": { "name": "zen-ft", "trained_by": "us" } }
 ```
 
+In real mode, `latency_ms` measures the time from receipt of a picture until its result is ready.
+The audience gets `metrics` about once a second while pictures are being processed. FPS counts completed pictures.
+The median latency and the model used travel with the same detection and preview update. Fake mode sends no metrics.
+
 ### 3.3 The fixed command list
 
 The cloud language model may only pick one of these; its choice is checked on the laptop before anything runs. The simple rules produce the same commands.
@@ -202,7 +237,7 @@ The cloud language model may only pick one of these; its choice is checked on th
 
 | What | Limit |
 |---|---|
-| Pictures from the headset | ≤ 4 per second, one in flight, ≤ 2 MB each |
+| Pictures from the headset | ≤ 4 per second, one in flight, ≤ 2 MB and ≤ 12 megapixels each |
 | Audio | ≤ 15 s, ≤ 2 MB |
 | Typed message | ≤ 500 characters |
 | Video upload | ≤ 200 MB, ≤ 2 minutes |
@@ -210,6 +245,10 @@ The cloud language model may only pick one of these; its choice is checked on th
 | Cloud language model | Timeout 5 s, then the simple rules |
 | Cloud speech-to-text | Timeout 5 s, then faster-whisper on the laptop |
 | Headset connections | 1 (a second one is refused); audience pages ≤ 3 |
+
+Real pictures must be JPEGs. The brain checks their dimensions from the JPEG header before decoding the pixels.
+A broken JPEG gets `UNSUPPORTED_MEDIA` and an oversized picture gets `FILE_TOO_LARGE`. A picture received
+during processing is dropped with an error.
 
 ### 3.5 Hand-overs between the training side and the brain
 

@@ -42,6 +42,7 @@ def test_privacy_stays_on_laptop_logs_exclude_pairing_and_picture_data(
     from zen_glasses.api import __main__ as brain
 
     monkeypatch.setenv("ZEN_HOST", "127.0.0.1")
+    monkeypatch.setenv("ZEN_DETECTIONS", "fake")
     for path in cert_paths:
         path.touch()
     caplog.set_level(logging.INFO)

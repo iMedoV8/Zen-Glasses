@@ -48,3 +48,13 @@ def test_reliable_demo_twice_invalid_environment_names_setting(monkeypatch, sett
     monkeypatch.setenv(setting, value)
     with pytest.raises(ValueError, match=setting):
         load_settings()
+
+
+def test_reliable_demo_twice_detections_default_real_with_explicit_fake_override(monkeypatch):
+    monkeypatch.delenv("ZEN_DETECTIONS", raising=False)
+    assert load_settings().detections == "real"
+    monkeypatch.setenv("ZEN_DETECTIONS", "fake")
+    assert load_settings().detections == "fake"
+    monkeypatch.setenv("ZEN_DETECTIONS", "typo")
+    with pytest.raises(ValueError, match="ZEN_DETECTIONS"):
+        load_settings()

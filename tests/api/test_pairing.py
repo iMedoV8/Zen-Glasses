@@ -29,7 +29,7 @@ def test_reliable_demo_twice_health_without_token(pairing_client):
     response = client.get("/api/health")
     assert response.status_code == 200
     health = response.json()
-    assert set(health) == {"status", "models", "database"}
+    assert set(health) == {"status", "models", "database", "detections"}
     assert health["status"] == "ok"
     assert health["models"] and set(health["models"].values()) == {"not_loaded"}
     assert health["database"] == "not_loaded"

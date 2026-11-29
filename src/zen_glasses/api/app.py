@@ -12,6 +12,8 @@ from starlette.requests import HTTPConnection
 from zen_glasses.api.live import create_live_router
 from zen_glasses.api.pairing import WAIT_SECONDS, Pairing
 from zen_glasses.config import BrainSettings
+from zen_glasses.perception.matcher import ModelSlot
+from zen_glasses.perception.pipeline import ModelNotReady, PerceptionPipeline
 
 PUBLIC_REQUESTS = {("GET", "/api/health"), ("POST", "/api/pair")}
 LOCAL_NETWORKS = tuple(
@@ -38,6 +40,12 @@ class PairRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     code: str = Field(pattern=r"^[0-9]{6}$")
+
+
+class ObjectModelRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    object_model: ModelSlot
 
 
 def _is_local(host: str) -> bool:
@@ -82,8 +90,16 @@ def _http_error(exc: StarletteHTTPException) -> JSONResponse:
     )
 
 
-def create_app(settings: BrainSettings, pairing: Pairing | None = None) -> FastAPI:
+def create_app(
+    settings: BrainSettings,
+    pairing: Pairing | None = None,
+    *,
+    pipeline: PerceptionPipeline | None = None,
+) -> FastAPI:
     app = FastAPI()
+    if settings.detections == "fake":
+        pipeline = None
+    models = pipeline.models if pipeline is not None else {}
     app.state.pairing = pairing if pairing is not None else Pairing()
 
     @app.middleware("http")
@@ -106,16 +122,47 @@ def create_app(settings: BrainSettings, pairing: Pairing | None = None) -> FastA
 
     @app.get("/api/health")
     async def health():
+        detector_ready = pipeline is not None and pipeline.detector is not None
         return {
             "status": "ok",
             "models": {
-                "object_detector": "not_loaded",
-                "object_matcher": "not_loaded",
+                "object_detector": "ready" if detector_ready else "not_loaded",
+                "object_matcher": "ready" if models else "not_loaded",
+                "trained": "ready" if "trained" in models else "not_loaded",
+                "untrained": "ready" if "untrained" in models else "not_loaded",
                 "face_detector": "not_loaded",
                 "face_recognizer": "not_loaded",
             },
             "database": "not_loaded",
+            "detections": settings.detections,
         }
+
+    @app.get("/api/models")
+    async def model_list():
+        return {
+            "object_model": pipeline.active_slot if pipeline is not None else None,
+            "models": [
+                {
+                    "slot": slot,
+                    "name": model.name,
+                    "trained_by": model.trained_by,
+                    "device": model.device,
+                    "threshold": model.threshold,
+                }
+                for slot, model in models.items()
+            ],
+        }
+
+    @app.put("/api/settings/object-model")
+    def set_object_model(request: ObjectModelRequest) -> ObjectModelRequest:
+        # FastAPI runs this synchronous route in a thread. The switch can wait for a picture.
+        try:
+            if pipeline is None:
+                raise ModelNotReady
+            pipeline.set_object_model(request.object_model)
+        except ModelNotReady:
+            raise HTTPException(503, "That object model is not ready.") from None
+        return request
 
     @app.post("/api/pair")
     async def pair(request: PairRequest):
@@ -130,6 +177,7 @@ def create_app(settings: BrainSettings, pairing: Pairing | None = None) -> FastA
         return {"token": token}
 
     app.include_router(
-        create_live_router(settings), dependencies=[Depends(check_connection), Depends(require_token)]
+        create_live_router(settings, pipeline),
+        dependencies=[Depends(check_connection), Depends(require_token)],
     )
     return app
