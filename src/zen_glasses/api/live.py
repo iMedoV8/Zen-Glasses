@@ -3,19 +3,23 @@
 import asyncio
 import logging
 from collections import deque
+from datetime import datetime
 from statistics import median
 from time import monotonic
 
+import numpy as np
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
 
 from zen_glasses.api.fake import fake_detections
+from zen_glasses.api.live_memory import LiveMemory, LiveSession
 from zen_glasses.api.messages import (
     HEADSET_MESSAGE,
     DetectionItem,
     Detections,
     Frame,
     FramePreview,
+    Hello,
     LiveError,
     Metrics,
     ObjectModel,
@@ -42,7 +46,7 @@ class _FrameWorker:
 
     def process(
         self, message: Frame, max_bytes: int, arrived_at: float, reset_tracks: bool
-    ) -> tuple[Detections, ObjectModel, float]:
+    ) -> tuple[Detections, ObjectModel, float, np.ndarray]:
         if reset_tracks and self.pipeline is not None:
             self.pipeline.reset_tracks()
         frame = decode_frame(message.jpeg_b64, max_bytes)
@@ -66,7 +70,8 @@ class _FrameWorker:
                 for item in result.items
             ],
         )
-        return detections, ObjectModel(name=result.model_name, trained_by=result.trained_by), finished_at
+        model = ObjectModel(name=result.model_name, trained_by=result.trained_by)
+        return detections, model, finished_at, frame
 
 
 class _Measurements:
@@ -96,7 +101,9 @@ class _Measurements:
         return metrics
 
 
-def create_live_router(settings: BrainSettings, pipeline: PerceptionPipeline | None) -> APIRouter:
+def create_live_router(
+    settings: BrainSettings, pipeline: PerceptionPipeline | None, memory: LiveMemory | None = None
+) -> APIRouter:
     router = APIRouter()
     headsets = 0
     audience: dict[WebSocket, asyncio.Queue] = {}
@@ -127,7 +134,7 @@ def create_live_router(settings: BrainSettings, pipeline: PerceptionPipeline | N
         headsets += 1
         try:
             await websocket.accept()
-            await _receive_frames(websocket, audience, settings, worker)
+            await _receive_frames(websocket, audience, settings, worker, memory)
         except WebSocketDisconnect:
             pass
         finally:
@@ -162,12 +169,14 @@ async def _receive_frames(
     audience: dict[WebSocket, asyncio.Queue],
     settings: BrainSettings,
     worker: _FrameWorker,
+    memory: LiveMemory | None,
 ) -> None:
     accepted_at: deque[float] = deque(maxlen=settings.max_frames_per_second)
     measurements = _Measurements()
     send_lock = asyncio.Lock()
     connected = True
     first_picture = True
+    session = LiveSession(memory.store.clock()) if memory is not None else None
 
     async def send(message: dict) -> bool:
         async with send_lock:
@@ -179,9 +188,11 @@ async def _receive_frames(
                 return False
             return True
 
-    async def process(message: Frame, arrived_at: float, reset_tracks: bool) -> None:
+    async def process(
+        message: Frame, arrived_at: float, reset_tracks: bool, seen_at: datetime | None, device: str
+    ) -> None:
         try:
-            detections, model, finished_at = await asyncio.to_thread(
+            detections, model, finished_at, picture = await asyncio.to_thread(
                 worker.process, message, settings.max_frame_bytes, arrived_at, reset_tracks
             )
         except PictureError as exc:
@@ -200,6 +211,8 @@ async def _receive_frames(
         if await send(payload) and connected:
             metrics = measurements.record(model, detections.latency_ms, arrived_at, finished_at)
             _publish(audience, message, payload, metrics)
+            if memory is not None and session is not None and seen_at is not None:
+                memory.save_after_send(session, device, picture, detections, model.name, seen_at)
 
     try:
         while True:
@@ -207,6 +220,7 @@ async def _receive_frames(
             if incoming["type"] == "websocket.disconnect":
                 return
             arrived_at = monotonic()
+            seen_at = memory.store.clock() if memory is not None else None
             try:
                 message = HEADSET_MESSAGE.validate_json(incoming.get("text") or "")
             except ValidationError:
@@ -214,7 +228,8 @@ async def _receive_frames(
                 await send(error.model_dump())
                 continue
 
-            # The skeleton accepts hello and tap. Later tasks will act on them.
+            if isinstance(message, Hello) and session is not None:
+                session.device = message.device[:100]
             if not isinstance(message, Frame):
                 continue
             if len(accepted_at) == accepted_at.maxlen and arrived_at - accepted_at[0] < 1 - JITTER_SECONDS:
@@ -241,8 +256,11 @@ async def _receive_frames(
                 continue
 
             accepted_at.append(arrived_at)
-            worker.job = asyncio.create_task(process(message, arrived_at, first_picture))
+            device = session.device if session is not None else ""
+            worker.job = asyncio.create_task(process(message, arrived_at, first_picture, seen_at, device))
             first_picture = False
     finally:
         # The worker thread cannot be cancelled. Its result will be dropped by send().
         connected = False
+        if memory is not None and session is not None and session.scheduled:
+            memory.disconnect(session, memory.store.clock())

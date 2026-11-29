@@ -129,7 +129,7 @@ class AskService:  # assistant/ask.py
 | `DELETE /api/entities/{id}?confirm=true` | Forget; returns the deletion report | `forget-by-name`, `forget-delete-all` |
 | `POST /api/enrolments` · `GET /api/enrolments/{id}` | Start teaching an item or person; check progress | `teach-start`, `teach-no-retraining`, `faces-learn-on-naming` |
 | `GET /api/entities/{id}/last-seen` | Last sighting with snapshot | `where-last-seen` |
-| `GET /api/sightings?entity_id&type&since&until` | Sightings list | `screen-memory-page` |
+| `GET /api/sightings?entity_id&type&since&until&limit` | Sightings list | `screen-memory-page` |
 | `GET /api/people/seen?since` | Who did I see (default: since midnight) | `faces-who-today` |
 | `GET /api/did-i?entity_id&since` | Up-close events | `did-i-answer` |
 | `GET /api/reminders` · `POST` · `PATCH /{id}` · `DELETE /{id}` | List, create, edit, delete reminders | `remind-on-item`, `remind-on-person` |
@@ -173,6 +173,43 @@ The example threshold is illustrative. The brain uses the value in each model's 
 for each. If one is not loaded, the laptop's terminal says why. `detections` is `real` by default. For page work,
 set `detections: fake` in `configs/app.yaml` or run with `ZEN_DETECTIONS=fake`. Then `detections` is `fake` and
 the brain sends example detections without running models.
+
+**Memory requests**
+
+All three routes need a pairing token. If the memory database is unavailable, they return 503
+(`MODEL_NOT_READY`). A missing entity or snapshot returns 404 (`ENTITY_NOT_FOUND`). All API
+responses carry `Cache-Control: no-store`, including errors.
+
+A sighting in either JSON response has this shape:
+
+```json
+{
+  "id": 42,
+  "entity_id": 12,
+  "session_id": 3,
+  "seen_at": "2026-11-29T08:12:00.000000Z",
+  "confidence": 0.93,
+  "box": [0.62, 0.55, 0.71, 0.88],
+  "snapshot_url": "/api/snapshots/2026-11-29/1cbf95f87c9547d689c88e1344d0e58e.jpg",
+  "other_entity_ids": [14],
+  "model": "zen-ft",
+  "video_offset": null
+}
+```
+
+- `GET /api/entities/{id}/last-seen` returns `entity_id`, `answer` (text in the laptop's local time)
+  and `sighting` (the most recent sighting, or `null` if there is none). For example, the answer
+  can be "Last seen at 08:12 near the laptop."
+- `GET /api/sightings` returns `{"sightings": [...]}`, newest first. All filters are optional.
+  `type` accepts `item` or `person`. `since` and `until` are inclusive ISO dates and times with a
+  time zone, for example `2026-11-29T08:00:00Z`. `limit` defaults to 100 and accepts 1 to 500.
+- `GET /api/snapshots/{date}/{file}` returns `image/jpeg` with `X-Content-Type-Options: nosniff`.
+  The date is a real UTC date in `YYYY-MM-DD` form. The file name is 32 lowercase hex characters
+  followed by `.jpg`. The path must match a sighting and point to a regular JPEG file inside the
+  snapshots folder.
+
+`GET /api/health` reports `"database": "ready"` when memory is open and `"not_loaded"` otherwise.
+Fake mode opens no database.
 
 ### 3.2 Live messages (WebSocket)
 
@@ -261,30 +298,49 @@ during processing is dropped with an error.
 
 ## 4. What the brain stores
 
-All in one SQLite file, `data/zen.db`, on the demo laptop only. Times are UTC.
+Memory uses one SQLite file, `data/zen.db`, on the demo laptop only. The `data_dir`
+setting in `configs/app.yaml` changes its folder. Times are stored as UTC text with microseconds.
 
-| Table | Holds | Key columns |
+| Table in task 303 | Holds | Key columns |
 |---|---|---|
-| `entity` | Each taught item or enrolled person | name (unique, 1–60 characters), type (person/item), kind, detector prompt, lookalike group |
-| `example` | Saved fingerprints for each entity | entity, model name, embedding, crop file. Items get fingerprints for **both** object models, so the switch works |
-| `capture_session` | A live session or an uploaded video | device, mode (headset/laptop/video), start, end |
-| `sighting` | One sighting | entity, session, time, confidence, box, snapshot file, other names in the picture, model, video offset |
-| `upclose_event` | "Held up close" evidence | entity, start, time logged (after 2 s), area share, snapshot file |
-| `reminder` | A reminder | trigger entity, text (1–280), status (pending/delivered/dismissed/cancelled), repeat, delivered at |
-| `video_job` | An uploaded video's progress | session, stored file (generated name), status, frames done |
-| `model_artifact` | Each loaded model | name, kind, trained_by (us/pretrained), threshold, checksum |
-| `command_log`, `app_setting` | Handled commands (no transcript); settings such as `object_model`, `retention_days = 7`, `upclose_area_share = 0.15`, `cloud_enabled` | — |
+| `entity` | An item or person known to the brain | name (1–60 characters), Unicode name key (unique across capitals), type (person/item), kind, detector prompt, lookalike group |
+| `capture_session` | One connection that successfully saved a sighting; deleted at start when none of its sightings are left | device (up to 100 characters from hello), mode, start, end |
+| `sighting` | One sighting | entity, session, time received by the brain, confidence, box, snapshot file, model, optional video offset |
+| `sighting_other` | Other known entities seen in the same picture | sighting, entity, position (nearest box centre first) |
 
-Deleting an entity deletes its examples, sightings, up-close events and reminders with it (database `ON DELETE CASCADE`); `forget` then removes the files. Database changes happen completely or not at all. The cloud API key is never stored in the database.
+Live saving in task 303 records confirmed items that already exist in `entity`. Enrolment and
+recognition of people come later. Each saved item gets its own whole-picture JPEG and sighting,
+even when two items are found in the same picture. The first successful sighting creates the
+session row. The end time is written after any in-progress save once the headset disconnects.
+
+Deleting an entity cascades to its sightings and to its entries in `sighting_other`. The later
+forget task will remove files for forgotten entities. The database never stores the cloud API key.
+
+At startup the brain takes an exclusive lock on the data folder, checks and migrates SQLite, then
+deletes sightings older than seven days and their snapshots. It also removes generated snapshot
+files that have no row. Files that could not be removed are retried at the next start. A brain
+that runs for more than seven days keeps older sightings until it restarts.
+
+Later tasks add these tables:
+
+| Planned table | Holds |
+|---|---|
+| `example` | Saved fingerprints for each entity, with the model and crop file. Items get fingerprints for both object models so the switch works |
+| `upclose_event` | "Held up close" evidence, with entity, start, time logged (after 2 s), area share and snapshot file |
+| `reminder` | Trigger entity, text (1–280), status (pending/delivered/dismissed/cancelled), repeat and delivery time |
+| `video_job` | Session, stored file (generated name), status and frames done |
+| `model_artifact` | Model name, kind, who trained it, threshold and checksum |
+| `command_log`, `app_setting` | Handled commands (no transcript) and settings such as `object_model`, `retention_days = 7`, `upclose_area_share = 0.15` and `cloud_enabled` |
 
 **Files**
 
 ```text
 data/                               # never committed
   zen.db                            # the memory
-  snapshots/YYYY-MM-DD/<uuid>.jpg   # sighting and up-close evidence (≤ 640 px)
-  examples/<entity_id>/<uuid>.jpg   # teaching crops
-  videos/<uuid>.mp4                 # uploaded videos (deleted after processing)
+  .memory.lock                      # held by the running brain
+  snapshots/YYYY-MM-DD/<uuid>.jpg   # whole-picture sightings (≤ 640 px)
+  examples/<entity_id>/<uuid>.jpg   # future: teaching crops
+  videos/<uuid>.mp4                 # future: videos (deleted after processing)
 artifacts/                          # model packages for the brain (never committed)
   zen-ft/  dinov3-frozen/  sface/  yunet/
 datasets/                           # training and test data (never committed)
