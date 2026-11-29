@@ -113,10 +113,11 @@ Claude Code is the main coding assistant. Codex may help through the `codex-dele
 - `make setup`: install the environment with `uv sync`
 - `make check`: lint, formatting and tests (what the pipeline runs)
 - `make smoke`: run the fake-data pipeline on CPU
+- `make brain`: start the brain over HTTPS
 - `make security`: secret scan of the repository history (`gitleaks`)
 - `make format`: apply formatting
 
-Not built yet: `make brain`, `make bench` and the web checks. Each is added by the task that first needs it, and joins `make check` and `checks.yml` there.
+Not built yet: `make bench` and the web checks. Each is added by the task that first needs it, and joins `make check` and `checks.yml` there.
 
 ## When you finish
 

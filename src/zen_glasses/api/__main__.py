@@ -1,0 +1,52 @@
+"""Start the brain over HTTPS with the local certificate."""
+
+import logging
+from pathlib import Path
+
+import uvicorn
+
+from zen_glasses.api.app import create_app
+from zen_glasses.api.pairing import Pairing
+from zen_glasses.config import load_settings
+
+
+class _WebSocketLogFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        # Uvicorn logs WebSocket handshakes on uvicorn.error even with access logging off.
+        if isinstance(record.args, tuple) and str(record.msg).startswith('%s - "WebSocket %s"'):
+            client, path, *rest = record.args
+            record.args = (client, path.partition("?")[0], *rest)
+        return True
+
+
+def main() -> None:
+    try:
+        settings = load_settings()
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from None
+
+    if not all(Path(path).is_file() for path in (settings.ssl_certfile, settings.ssl_keyfile)):
+        raise SystemExit('TLS certificate or key is missing. See "Starting the brain" in docs/README.md.')
+
+    pairing = Pairing(announce=lambda code: print(f"Pairing code: {code}", flush=True))
+    app = create_app(settings, pairing)
+    server_log = logging.getLogger("uvicorn.error")
+    log_filter = _WebSocketLogFilter()
+    server_log.addFilter(log_filter)
+    try:
+        uvicorn.run(
+            app,
+            host=settings.host,
+            port=settings.port,
+            ssl_certfile=settings.ssl_certfile,
+            ssl_keyfile=settings.ssl_keyfile,
+            access_log=False,
+            log_level="info",
+            proxy_headers=False,
+        )
+    finally:
+        server_log.removeFilter(log_filter)
+
+
+if __name__ == "__main__":
+    main()

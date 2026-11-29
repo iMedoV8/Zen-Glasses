@@ -2,7 +2,7 @@
 
 > **In short.** Smart glasses made from a phone in a VR box. You can ask them anything about what you see, and unlike other smart glasses they know **your** things: which bottle is yours, where you left your keys, what you wanted to remember. The part that recognises your things is a model **we train ourselves**, and that training is what the course grades most.
 >
-> Read this page first, then your section of the [build plan](implementation-plan.md). Status: plans done, no product code yet.
+> Read this page first, then your section of the [build plan](implementation-plan.md).
 
 ## 1. The documents
 
@@ -117,6 +117,19 @@ Laptop browser (/memory page) ◀── items, people, timeline, reminders, forg
 | Quality | ruff, pytest, gitleaks, GitHub Actions | Style checks, tests, a secret scanner, automatic checks on every pull request |
 
 Still open: **which cloud company** (quick test "Cloud provider": Gemini or Groq). The backbone is DINOv3-small ([Decision 2](design.md#decisions)); quick test "Backbone" still compares it with DINOv2-small. Training runs in Kaggle or Colab notebooks ([Decision 11](design.md#decisions)).
+
+## Starting the brain
+
+1. Install mkcert with `brew install mkcert` on macOS or `choco install mkcert` on Windows.
+2. From the repository root, run `mkcert -install` and create a `certs/` folder.
+3. Run this command with your laptop's local network address in place of `<laptop-ip>`.
+
+   ```sh
+   mkcert -cert-file certs/brain.pem -key-file certs/brain-key.pem <laptop-ip> localhost 127.0.0.1
+   ```
+
+4. Run `make brain` and open `https://<laptop-ip>:8000/api/health`.
+5. To pair, send the six-digit code printed in the terminal to `POST /api/pair` as JSON, for example `{"code":"123456"}`.
 
 ## Run the pipeline
 

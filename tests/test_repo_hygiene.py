@@ -35,6 +35,8 @@ MUST_BE_IGNORED = [
     "memory.db",
     "recording.wav",
     ".env",
+    "certs/brain.pem",
+    "certs/brain-key.pem",
 ]
 
 

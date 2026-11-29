@@ -1,0 +1,8 @@
+host: 0.0.0.0
+port: 8000
+ssl_certfile: certs/brain.pem
+ssl_keyfile: certs/brain-key.pem
+max_frame_bytes: 2097152
+max_frames_per_second: 4
+max_headsets: 1
+max_audience: 3
