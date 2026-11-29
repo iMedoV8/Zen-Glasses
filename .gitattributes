@@ -1,3 +1,4 @@
 # Keep LF on Windows because frozen split files are hashed into run metadata.
 splits/** text eol=lf
 results/*.csv text eol=lf
+results/*.md text eol=lf

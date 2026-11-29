@@ -556,11 +556,15 @@ def object_scores(
 ) -> np.ndarray:
     """Score of each object for each query = best cosine similarity to any of that object's gallery images.
     Returns array [num_queries, num_objects]."""
-    sims = query @ gallery.T
+    return best_object_scores(query @ gallery.T, gallery_labels, object_ids)
+
+
+def best_object_scores(similarities, gallery_labels, object_ids) -> np.ndarray:
+    """Keep the best gallery picture score for each object."""
     labels = np.array(gallery_labels)
-    scores = np.full((len(query), len(object_ids)), -1.0, dtype=np.float32)
+    scores = np.full((len(similarities), len(object_ids)), -1.0, dtype=np.float32)
     for j, oid in enumerate(object_ids):
         mask = labels == oid
         if mask.any():
-            scores[:, j] = sims[:, mask].max(axis=1)
+            scores[:, j] = similarities[:, mask].max(axis=1)
     return scores

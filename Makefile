@@ -30,3 +30,4 @@ smoke:
 	ZEN_DEVICE=cpu uv run --locked python -m zen_glasses.data.crop --config configs/fake.yaml --no-detect
 	ZEN_DEVICE=cpu uv run --locked python -m zen_glasses.train --config configs/fake.yaml
 	ZEN_DEVICE=cpu uv run --locked python -m zen_glasses.evaluate --config configs/fake.yaml
+	ZEN_DEVICE=cpu uv run --locked python -m zen_glasses.evaluate --run runs/fake --split val --out runs/fake/eval

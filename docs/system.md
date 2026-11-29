@@ -255,7 +255,7 @@ during processing is dropped with an error.
 | What | From → to | Shape |
 |---|---|---|
 | Model package | `export` → brain | `artifacts/<name>/manifest.json`: name, kind, trained_by, dim, threshold, weights, weights_sha256, source_run, created_at |
-| Results summary | `evaluate` → brain, report | `results/ladder_summary.csv`: rung, test_set, metric, value, ci_low, ci_high, run |
+| Results summary | `evaluate` → brain, report | `results/ladder_summary.csv` has the columns `rung, test_set, metric, value, ci_low, ci_high, run, ci_low_pictures, ci_high_pictures, trained_by, products, queries` in that order. The first interval draws whole products or items. |
 | Split files | `data` → `train`, `evaluate` | `splits/<dataset>_v<k>/<split>.txt`, one picture path per line |
 | Run records | `train` → everyone | `runs/<run>/metadata.json`: config, seeds, commit, versions, device, split hashes |
 
