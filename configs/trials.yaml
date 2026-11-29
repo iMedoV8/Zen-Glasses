@@ -1,0 +1,31 @@
+# Planned live trials (training-and-data.md §9). Voice commands have their own scorer.
+which_one_is_mine:
+  trained by us: 40
+  pretrained (untrained): 40
+item_reminder:
+  trained by us: 40
+  pretrained (untrained): 40
+person_reminder:
+  # The team lead chose this split on 2026-11-29, before any try.
+  enrolled: 20
+  stranger: 10
+where_did_i_leave_it:
+  all: 15
+did_i_do_it:
+  real action: 20
+  glance decoy: 10
+few_shot:
+  "trained by us, 1 teaching picture": 3
+  "trained by us, 3 teaching pictures": 3
+  "trained by us, 5 teaching pictures": 3
+  "trained by us, 10 teaching pictures": 3
+  "pretrained (untrained), 1 teaching picture": 3
+  "pretrained (untrained), 3 teaching pictures": 3
+  "pretrained (untrained), 5 teaching pictures": 3
+  "pretrained (untrained), 10 teaching pictures": 3
+ask:
+  all: 30
+hostile_phrases:
+  all: 20
+speed:
+  all: 3
