@@ -1,0 +1,69 @@
+"""Read the brain settings without importing training or the web server."""
+
+import os
+from ipaddress import IPv6Address
+from pathlib import Path
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+
+# Other parts of the project read these; they are not brain settings.
+NOT_SETTINGS = {"ZEN_DEVICE", "ZEN_CLOUD_API_KEY"}
+APP_CONFIG = Path(__file__).resolve().parents[2] / "configs" / "app.yaml"
+
+
+class BrainSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True, frozen=True)
+
+    host: str = Field(min_length=1, pattern=r"^[a-zA-Z0-9.:%_-]+$")
+    port: int = Field(ge=1, le=65535)
+    ssl_certfile: str = Field(min_length=1)
+    ssl_keyfile: str = Field(min_length=1)
+    max_frame_bytes: int = Field(ge=1, le=2 * 1024 * 1024)
+    max_frames_per_second: int = Field(ge=1, le=4)
+    max_headsets: int = Field(ge=1, le=1)
+    max_audience: int = Field(ge=1, le=3)
+
+    @field_validator("host")
+    @classmethod
+    def host_without_port(cls, host: str) -> str:
+        if ":" in host:
+            try:
+                IPv6Address(host)
+            except ValueError:
+                raise ValueError("use a hostname or IP address without a port") from None
+        return host
+
+
+def load_settings(path: Path = APP_CONFIG) -> BrainSettings:
+    """Load YAML and apply ZEN_<SETTING> overrides before validating."""
+    try:
+        values = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise ValueError(f"{path}: {exc}") from exc
+    if not isinstance(values, dict):
+        raise ValueError(f"{path}: expected a mapping of settings")
+
+    overrides = {}
+    for name, value in os.environ.items():
+        if not name.startswith("ZEN_") or name in NOT_SETTINGS:
+            continue
+        field = name.removeprefix("ZEN_").lower()
+        if name != f"ZEN_{field.upper()}" or field not in BrainSettings.model_fields:
+            raise ValueError(f"{name}: unknown brain setting")
+        if BrainSettings.model_fields[field].annotation is int:
+            try:
+                value = int(value)
+            except ValueError:
+                raise ValueError(f"{name}: expected an integer") from None
+        overrides[field] = value
+
+    try:
+        return BrainSettings.model_validate(values | overrides)
+    except ValidationError as exc:
+        problems = []
+        for error in exc.errors(include_input=False):
+            field = str(error["loc"][0])
+            name = f"ZEN_{field.upper()}" if field in overrides else field
+            problems.append(f"{name}: {error['msg']}")
+        raise ValueError(f"{path}: " + ", ".join(problems)) from None

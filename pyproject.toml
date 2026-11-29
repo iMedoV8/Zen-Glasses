@@ -5,6 +5,7 @@ description = "Zen Glasses: smart glasses that tell lookalike belongings apart, 
 requires-python = ">=3.11,<3.14"
 dependencies = [
     "clip",
+    "fastapi>=0.165.0",
     "matplotlib>=3.8",
     "numpy>=1.26",
     "opencv-python>=4.9",
@@ -20,6 +21,8 @@ dependencies = [
     "torch>=2.4",
     "torchvision>=0.19",
     "ultralytics>=8.3",
+    "uvicorn>=0.54.0",
+    "websockets>=17.4",
 ]
 
 [build-system]
@@ -31,6 +34,7 @@ packages = ["src/zen_glasses"]
 
 [dependency-groups]
 dev = [
+    "httpx>=0.29.0",
     "pytest>=8.3",
     "ruff>=0.8",
 ]

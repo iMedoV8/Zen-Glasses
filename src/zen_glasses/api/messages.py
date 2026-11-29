@@ -1,0 +1,128 @@
+"""The WebSocket message shapes in docs/system.md section 3.2."""
+
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+
+ErrorCode = Literal[
+    "VALIDATION_ERROR", "NOT_PAIRED", "FILE_TOO_LARGE", "UNSUPPORTED_MEDIA", "MODEL_NOT_READY"
+]
+UnitFloat = Annotated[float, Field(ge=0, le=1)]
+
+
+class Message(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class Hello(Message):
+    type: Literal["hello"]
+    device: str = Field(min_length=1)
+    mode: Literal["headset"]
+
+
+class Frame(Message):
+    type: Literal["frame"]
+    frame_id: int
+    ts: int
+    jpeg_b64: str
+
+
+class Tap(Message):
+    type: Literal["tap"]
+    track_id: int
+
+
+HEADSET_MESSAGE = TypeAdapter(Annotated[Hello | Frame | Tap, Field(discriminator="type")])
+
+
+class DetectionItem(Message):
+    track_id: int
+    entity_id: int | None
+    label: str | None
+    type: Literal["item", "person"]
+    confidence: UnitFloat
+    state: Literal["confirmed", "unsure", "unknown"]
+    box: list[UnitFloat] = Field(min_length=4, max_length=4)
+
+
+class Detections(Message):
+    type: Literal["detections"] = "detections"
+    frame_id: int
+    latency_ms: int
+    items: list[DetectionItem]
+
+
+class Trigger(Message):
+    id: int
+    name: str
+
+
+class Reminder(Message):
+    type: Literal["reminder"] = "reminder"
+    reminder_id: int
+    text: str
+    trigger: Trigger
+    speak: bool
+
+
+class Enrolment(Message):
+    type: Literal["enrolment"] = "enrolment"
+    id: str
+    status: str
+    message: str
+
+
+class Evidence(Message):
+    snapshot_url: str
+
+
+class Assistant(Message):
+    type: Literal["assistant"] = "assistant"
+    reply: str
+    speak: bool
+    evidence: list[Evidence] | None = None
+    source: Literal["cloud_vision"] | None = None
+    trained_by: Literal["pretrained"] | None = None
+
+
+class Cloud(Message):
+    type: Literal["cloud"] = "cloud"
+    state: Literal["sending", "idle", "unavailable"]
+
+
+class LiveError(Message):
+    type: Literal["error"] = "error"
+    code: ErrorCode
+    message: str
+
+
+class FramePreview(Message):
+    type: Literal["frame_preview"] = "frame_preview"
+    frame_id: int
+    jpeg_b64: str
+
+
+class Log(Message):
+    type: Literal["log"] = "log"
+    ts: str
+    line: str
+
+
+class ObjectModel(Message):
+    name: str
+    trained_by: Literal["us", "pretrained"]
+
+
+class Metrics(Message):
+    type: Literal["metrics"] = "metrics"
+    fps: float
+    latency_ms_p50: int
+    object_model: ObjectModel
+
+
+BRAIN_MESSAGE = TypeAdapter(
+    Annotated[
+        Detections | Reminder | Enrolment | Assistant | Cloud | LiveError | FramePreview | Log | Metrics,
+        Field(discriminator="type"),
+    ]
+)

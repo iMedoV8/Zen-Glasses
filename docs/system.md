@@ -114,7 +114,7 @@ class AskService:  # assistant/ask.py
 
 **Basics**
 - Address: `https://<laptop-ip>:8000`, local network only. Data is JSON. Times are UTC. Boxes are `[x1, y1, x2, y2]` scaled 0–1.
-- **Pairing:** at start-up the brain prints a 6-digit code. A page sends it to `POST /api/pair` and gets a token, sent afterwards as `Authorization: Bearer <token>` (requests) or `?token=` (WebSocket address).
+- **Pairing:** at start-up the brain prints a 6-digit code. After 5 wrong codes in a row it prints a new one and refuses every code for 60 seconds, so nobody can guess it. Pages that are already paired keep working. A page sends it to `POST /api/pair` and gets a token, sent afterwards as `Authorization: Bearer <token>` (requests) or `?token=` (WebSocket address).
 - Only the brain's own pages are accepted (origin check). FastAPI shows interactive docs at `/docs` while developing.
 - Errors look like `{"error": {"code": "ENTITY_NOT_FOUND", "message": "No person or item called 'Omer'."}}`. Codes: `VALIDATION_ERROR`, `NOT_PAIRED`, `ENTITY_NOT_FOUND`, `NAME_TAKEN`, `CONFIRMATION_REQUIRED`, `FILE_TOO_LARGE`, `UNSUPPORTED_MEDIA`, `MODEL_NOT_READY`.
 

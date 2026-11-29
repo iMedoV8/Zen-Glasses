@@ -41,6 +41,9 @@ node_modules/
 .DS_Store
 .env
 .env.*
+certs/
+*.pem
+*.key
 .specify/feature.json
 .claude/worktrees/
 .claude/settings.local.json
