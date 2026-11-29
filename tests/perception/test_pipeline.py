@@ -121,3 +121,23 @@ def test_mine_model_switch_restarts_names_with_own_gallery_and_threshold(pipelin
     for _ in range(3):
         result = pipeline.process(frame)
     assert result.items[0].entity_id is None
+
+
+def test_remind_fire_pipeline_model_switch_and_new_connection_reset_run(teaching_pipeline, sharp_picture):
+    pipeline, detector = teaching_pipeline
+    detector.boxes = [("bottle", (0, 0, 200, 200))]
+    pipeline.add_item(1, "Bottle", "bottle", [sharp_picture])
+
+    def confirm(start):
+        first, second, third = (
+            pipeline.process(sharp_picture, arrived_at=start + offset).items[0] for offset in (0, 0.5, 1)
+        )
+        assert first.confirmed_since is None and second.confirmed_since is None
+        assert third.confirmed_since == start
+        return third.track_id
+
+    track = confirm(0)
+    pipeline.set_object_model("untrained")
+    assert confirm(10) == track
+    pipeline.reset_tracks()
+    assert confirm(20) > track

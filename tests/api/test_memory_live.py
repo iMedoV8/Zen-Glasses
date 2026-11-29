@@ -25,7 +25,7 @@ class Pipeline:
     def reset_tracks(self):
         pass
 
-    def process(self, frame):
+    def process(self, frame, **kwargs):
         return FrameResult(self.items, "zen-ft", "us")
 
 
@@ -55,10 +55,10 @@ def test_where_log_sightings_sends_before_saving_and_skips_a_busy_save_across_co
     run_pipeline = pipeline.process
     save = store.save_sighting
 
-    def advance_time(frame):
+    def advance_time(frame, **kwargs):
         arrived.set()
         now[0] += timedelta(seconds=11)
-        return run_pipeline(frame)
+        return run_pipeline(frame, **kwargs)
 
     def hold_first_save(*args, **kwargs):
         if not start_save.is_set():

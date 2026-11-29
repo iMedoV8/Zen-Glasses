@@ -132,7 +132,7 @@ class AskService:  # assistant/ask.py
 | `GET /api/sightings?entity_id&type&since&until&limit` | Sightings list | `screen-memory-page` |
 | `GET /api/people/seen?since` | Who did I see (default: since midnight) | `faces-who-today` |
 | `GET /api/did-i?entity_id&since` | Up-close events | `did-i-answer` |
-| `GET /api/reminders` · `POST` · `PATCH /{id}` · `DELETE /{id}` | List, create, edit, delete reminders | `remind-on-item`, `remind-on-person` |
+| `GET /api/reminders` · `POST /api/reminders` · `PATCH /api/reminders/{id}` · `DELETE /api/reminders/{id}` | List, create, edit and delete reminders (items now; people with task 307) | `remind-on-item`, `remind-on-person` |
 | `POST /api/assistant/chat` | A typed command → reply | `voice-push-to-talk`, `voice-fixed-commands` |
 | `POST /api/assistant/voice` | Recorded audio (webm/ogg/wav/m4a, ≤ 15 s, ≤ 2 MB) → reply | `voice-speech-to-text` |
 | `POST /api/videos` · `GET /api/videos/{id}` · `GET /api/videos/{id}/last-seen?entity_id` | Upload a video, check progress, ask where an item was | `video-last-seen`, `security-upload-checks` |
@@ -238,6 +238,38 @@ and `VALIDATION_ERROR` (409) if teaching is already under way. A stale track, mi
 or a request to teach a person returns `VALIDATION_ERROR` (422). Fake mode and missing
 recognition or memory return `MODEL_NOT_READY` (503).
 
+**Item reminder requests**
+
+Send `{"entity_id":12,"text":"Pack the charger"}` to `POST /api/reminders`. The optional
+`repeat` field defaults to `false`. The brain trims the text and accepts 1–280 characters.
+The response is HTTP 201, with this shape:
+
+```json
+{
+  "id": 21,
+  "entity_id": 12,
+  "text": "Pack the charger",
+  "status": "pending",
+  "repeat": false,
+  "created_at": "2026-11-29T08:12:00.000000Z",
+  "delivered_at": null
+}
+```
+
+- `GET /api/reminders` returns `{"reminders": [...]}` in creation order. The optional
+  `status` filter accepts `pending`, `delivered`, `dismissed` or `cancelled`.
+- `PATCH /api/reminders/{id}` takes at least one of `text`, `repeat` or `status` and
+  returns the updated reminder. Setting `pending` clears the delivery time. Explicit
+  status wins when the same request changes `repeat`. Turning repeat on for a delivered
+  reminder makes it pending. Turning repeat off for a pending reminder that already fired
+  makes it delivered. Both repeat changes keep the delivery time.
+- `DELETE /api/reminders/{id}` returns HTTP 204 with an empty body.
+
+All routes need the pairing token and return `Cache-Control: no-store`. A missing item or
+reminder gives 404 (`ENTITY_NOT_FOUND`). Invalid fields, `null` values in requests and
+person triggers give 422 (`VALIDATION_ERROR`). IDs are positive integers up to 2⁶³ − 1.
+A missing database gives 503 (`MODEL_NOT_READY`).
+
 ### 3.2 Live messages (WebSocket)
 
 **`/ws/glasses?token=…`** (the headset page). Page → brain:
@@ -272,6 +304,15 @@ Brain → page:
   The headset and audience can receive these updates between pictures. A slow audience page keeps
   its latest unsent teaching status separately from its latest picture.
 
+- The headset gets reminders after its detections for the picture, oldest reminder first.
+  The trigger gives the confirmed item's ID and name. The brain checks that a reminder is
+  still waiting just before it sends it. It marks the reminder as sent and schedules a save
+  only after the headset send succeeds.
+- A repeating reminder stays pending. Once sent, it waits for a gap of at least five minutes
+  between confirmed pictures. On restart the clock for that gap starts when the brain
+  starts. Each delivery save checks the reminder's revision, which changes with each edit.
+  A failed save is tried again with a later picture and on close.
+
 **`/ws/audience?token=…`** (the audience page) gets the same messages, plus:
 
 ```json
@@ -279,6 +320,13 @@ Brain → page:
 { "type": "log", "ts": "2026-11-23T10:05:10Z", "line": "Sighting: Sara's bottle (0.93) near laptop" }
 { "type": "metrics", "fps": 4.2, "latency_ms_p50": 230, "object_model": { "name": "zen-ft", "trained_by": "us" } }
 ```
+
+Each audience page receives reminders after the headset sends them successfully. On each turn
+it sends its latest waiting teaching status, then its latest waiting picture batch, then its
+oldest waiting reminder. A batch includes detections, a preview and metrics when available.
+The page keeps up to 20 waiting reminders and drops the oldest waiting one when full. An
+edit or deletion clears that reminder's queued copies. A send that already started can
+finish. Each page sends at its own speed.
 
 In real mode, `latency_ms` measures the time from receipt of a picture until its result is ready.
 The audience gets `metrics` about once a second while pictures are being processed. FPS counts completed pictures.
@@ -339,13 +387,14 @@ setting in `configs/app.yaml` changes its folder. Times are stored as UTC text w
 | `sighting` | One sighting | entity, session, time received by the brain, confidence, box, snapshot file, model, optional video offset |
 | `sighting_other` | Other known entities seen in the same picture | sighting, entity, position (nearest box centre first) |
 | `example` | An item's close-up and a fingerprint made by one model | entity, close-up file, model name, model key, fingerprint |
+| `reminder` | A note triggered by recognising an item | entity, text (1–280 characters), status, repeat, created at, delivered at, revision |
 
 Live saving records confirmed items that already exist in `entity`. Teaching items adds their
 examples. Recognition of people comes later. Each sighting gets its own whole-picture JPEG,
 even when two items are found in the same picture. The first successful sighting creates the
 session row. The end time is written after any in-progress save once the headset disconnects.
 
-Deleting an entity cascades to its examples, sightings and its entries in `sighting_other`. The later
+Deleting an entity cascades to its examples, reminders, sightings and entries in `sighting_other`. The later
 forget task will remove files for forgotten entities. The database never stores the cloud API key.
 
 At startup the brain takes an exclusive lock on the data folder, checks and migrates SQLite, then
@@ -360,12 +409,16 @@ uses valid fingerprints made with the loaded key and rebuilds missing or damaged
 JPEG. It skips unreadable close-ups and reports counts. It replaces old keys for a loaded model
 name only when it can save current fingerprints for every close-up of that item.
 
+Reminder deliveries use the same single worker as sightings and enrolments. A delivery can
+wait behind a sighting. Sightings are skipped when the worker is busy. An edit waits behind
+a submitted delivery and uses the last successful send time if writing that delivery failed.
+Only the brain sets `delivered`. A reminder ID is never reused after deletion.
+
 Later tasks add these tables:
 
 | Planned table | Holds |
 |---|---|
 | `upclose_event` | "Held up close" evidence, with entity, start, time logged (after 2 s), area share and snapshot file |
-| `reminder` | Trigger entity, text (1–280), status (pending/delivered/dismissed/cancelled), repeat and delivery time |
 | `video_job` | Session, stored file (generated name), status and frames done |
 | `model_artifact` | Model name, kind, who trained it, threshold and checksum |
 | `command_log`, `app_setting` | Handled commands (no transcript) and settings such as `object_model`, `retention_days = 7`, `upclose_area_share = 0.15` and `cloud_enabled` |

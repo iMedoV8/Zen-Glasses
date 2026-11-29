@@ -1,6 +1,7 @@
 """Follow boxes across frames and confirm only steady names."""
 
 from dataclasses import dataclass
+from time import monotonic
 
 Box = tuple[float, float, float, float]
 
@@ -24,6 +25,12 @@ class Track:
     missed: int = 0
     candidate: int | None = None
     streak: int = 0
+    started_at: float | None = None
+
+    def clear_name(self) -> None:
+        self.candidate = None
+        self.streak = 0
+        self.started_at = None
 
 
 class Tracker:
@@ -36,10 +43,19 @@ class Tracker:
 
     def clear_names(self) -> None:
         for track in self._tracks.values():
-            track.candidate = None
-            track.streak = 0
+            track.clear_name()
 
-    def update(self, boxes: list[Box], candidates: list[int | None]) -> list[tuple[int, int | None]]:
+    def confirmed_since(self, track_id: int) -> float | None:
+        track = self._tracks.get(track_id)
+        if track is not None and track.streak >= STEADY_FRAMES:
+            return track.started_at
+        return None
+
+    def update(
+        self, boxes: list[Box], candidates: list[int | None], *, arrived_at: float | None = None
+    ) -> list[tuple[int, int | None]]:
+        if arrived_at is None:
+            arrived_at = monotonic()
         overlaps = []
         for track_id, track in self._tracks.items():
             for index, box in enumerate(boxes):
@@ -57,8 +73,7 @@ class Tracker:
         for track_id in self._tracks.keys() - seen:
             track = self._tracks[track_id]
             track.missed += 1
-            track.candidate = None
-            track.streak = 0
+            track.clear_name()
             if track.missed > MAX_MISSED_FRAMES:
                 del self._tracks[track_id]
 
@@ -73,10 +88,12 @@ class Tracker:
             track.box = box
             track.missed = 0
             if candidate is None:
-                track.streak = 0
+                track.clear_name()
             else:
                 track.streak = track.streak + 1 if candidate == track.candidate else 1
-            track.candidate = candidate
+                if track.streak == 1:
+                    track.started_at = arrived_at
+                track.candidate = candidate
             confirmed = candidate if track.streak >= STEADY_FRAMES else None
             results.append((track_id, confirmed))
         return results

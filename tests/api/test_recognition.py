@@ -184,12 +184,12 @@ def test_reliable_demo_twice_worker_drops_busy_frames_and_keeps_health_responsiv
     original = pipeline.process
     calls = []
 
-    def process(frame):
+    def process(frame, **kwargs):
         calls.append(get_ident())
         started.set()
         if not release.wait(5):
             raise RuntimeError("Worker was never released")
-        return original(frame)
+        return original(frame, **kwargs)
 
     monkeypatch.setattr(pipeline, "process", process)
 
@@ -218,12 +218,12 @@ def test_reliable_demo_twice_reconnected_headset_cannot_overlap_old_worker(pipel
     original = pipeline.process
     calls = []
 
-    def process(frame):
+    def process(frame, **kwargs):
         calls.append(frame.shape)
         started.set()
         if not release.wait(5):
             raise RuntimeError("Worker was never released")
-        return original(frame)
+        return original(frame, **kwargs)
 
     monkeypatch.setattr(pipeline, "process", process)
 
@@ -265,7 +265,7 @@ def test_mine_name_only_if_sure_reconnected_headset_starts_fresh(pipeline):
 def test_security_upload_checks_bad_jpeg_and_pipeline_error_keep_socket_open(pipeline, monkeypatch, caplog):
     original = pipeline.process
 
-    def fail_once(frame):
+    def fail_once(frame, **kwargs):
         monkeypatch.setattr(pipeline, "process", original)
         raise RuntimeError("private content from the picture")
 
@@ -293,9 +293,9 @@ def test_screen_audience_mirror_measured_metrics_travel_with_frame(pipeline, mon
     monkeypatch.setattr(live, "monotonic", lambda: now[0])
     original = pipeline.process
 
-    def process(frame):
+    def process(frame, **kwargs):
         now[0] += 0.125
-        return original(frame)
+        return original(frame, **kwargs)
 
     monkeypatch.setattr(pipeline, "process", process)
 

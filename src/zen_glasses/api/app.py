@@ -17,9 +17,12 @@ from starlette.requests import HTTPConnection
 from zen_glasses.api.enrolments import ENROLMENT_PATH, create_enrolment_router
 from zen_glasses.api.live import create_live_router
 from zen_glasses.api.live_memory import LiveMemory
+from zen_glasses.api.live_reminders import LiveReminders
 from zen_glasses.api.memory import is_memory_path, is_snapshot_path
 from zen_glasses.api.memory import router as memory_router
 from zen_glasses.api.pairing import WAIT_SECONDS, Pairing
+from zen_glasses.api.reminders import REMINDER_PATH
+from zen_glasses.api.reminders import router as reminder_router
 from zen_glasses.api.startup import restore_items
 from zen_glasses.config import BrainSettings
 from zen_glasses.enrolment.items import ItemEnrolments
@@ -98,7 +101,9 @@ def require_token(connection: HTTPConnection) -> None:
 def _http_error(exc: StarletteHTTPException, *, path: str = "") -> JSONResponse:
     code = HTTP_ERROR_CODES.get(exc.status_code, "VALIDATION_ERROR")
     if exc.status_code == 404 and (
-        is_memory_path(path) or (path.startswith(ENROLMENT_PATH + "/") and path.count("/") == 3)
+        is_memory_path(path)
+        or path == REMINDER_PATH
+        or (path.startswith((ENROLMENT_PATH + "/", REMINDER_PATH + "/")) and path.count("/") == 3)
     ):
         code = "ENTITY_NOT_FOUND"
     return JSONResponse(
@@ -115,11 +120,13 @@ def create_app(
     pipeline: PerceptionPipeline | None = None,
     store: MemoryStore | None = None,
     enrolment_clock: Callable[[], float] = monotonic,
+    reminder_clock: Callable[[], float] = monotonic,
 ) -> FastAPI:
     if settings.detections == "fake":
         pipeline = None
         store = None
     memory = LiveMemory(store) if store is not None else None
+    reminders = LiveReminders(memory, reminder_clock()) if memory is not None else None
     teaching = None
     if memory is not None and pipeline is not None and pipeline.detector is not None and pipeline.models:
         teaching = ItemEnrolments(pipeline, store, memory.save_enrolment, clock=enrolment_clock)
@@ -127,21 +134,31 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         try:
+            if reminders is not None and store.is_open:
+                await reminders.load()
             if pipeline is not None and pipeline.models and store is not None and store.is_open:
-                await asyncio.to_thread(restore_items, store, pipeline)
+                try:
+                    await asyncio.to_thread(restore_items, store, pipeline)
+                except Exception as exc:
+                    logger.error("Item fingerprint restoration failed: %s", type(exc).__name__)
             yield
         finally:
             try:
                 if teaching is not None:
                     await teaching.close()
             finally:
-                if memory is not None:
-                    await asyncio.to_thread(memory.close)
-                    app.state.memory_store = None
+                try:
+                    if reminders is not None:
+                        await reminders.close()
+                finally:
+                    if memory is not None:
+                        await asyncio.to_thread(memory.close)
+                        app.state.memory_store = None
 
     app = FastAPI(lifespan=lifespan)
     models = pipeline.models if pipeline is not None else {}
     app.state.memory_store = store
+    app.state.reminders = reminders
     app.state.pairing = pairing if pairing is not None else Pairing()
 
     @app.middleware("http")
@@ -232,9 +249,10 @@ def create_app(
         return {"token": token}
 
     app.include_router(memory_router)
+    app.include_router(reminder_router)
     app.include_router(create_enrolment_router(teaching))
     app.include_router(
-        create_live_router(settings, pipeline, memory, teaching),
+        create_live_router(settings, pipeline, memory, teaching, reminders),
         dependencies=[Depends(check_connection), Depends(require_token)],
     )
     return app

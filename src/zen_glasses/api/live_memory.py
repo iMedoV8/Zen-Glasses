@@ -6,6 +6,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
 from threading import Lock
+from typing import TypeVar
 
 import numpy as np
 
@@ -13,6 +14,7 @@ from zen_glasses.api.messages import Detections
 from zen_glasses.memory.store import MemoryStore, NewSession, SeenItem
 
 logger = logging.getLogger(__name__)
+Result = TypeVar("Result")
 
 
 @dataclass
@@ -28,6 +30,7 @@ class LiveMemory:
         self.store = store
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sightings")
         self._lock = Lock()
+        # The executor runs in order. Its last submitted job represents all work still waiting.
         self._job: Future | None = None
         self._closing = False
 
@@ -74,10 +77,13 @@ class LiveMemory:
     def disconnect(self, session: LiveSession, ended_at: datetime) -> None:
         with self._lock:
             if session.scheduled and not self._closing:
-                # Only the session end can wait behind a save. The next picture is never queued.
+                # Session ends can wait behind a save. The next sighting is never queued.
                 self._job = self._executor.submit(self._end_session, session, ended_at)
 
     def save_enrolment(self, write: Callable[[], int]) -> Future[int]:
+        return self.submit(write)
+
+    def submit(self, write: Callable[[], Result]) -> Future[Result]:
         with self._lock:
             if self._closing:
                 raise RuntimeError("Memory is closing.")
