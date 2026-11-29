@@ -1,12 +1,12 @@
 # Quick test "Training time"
 
-> **In short.** How long one training epoch takes, so we can plan where the ladder runs ([Decision 11 (where training runs)](../design.md#decisions)). On the demo laptop (M5 MacBook Air, 16 GB), one SOP epoch of DINOv3-small with the last 2 blocks trained takes about **8 minutes**. Full fine-tuning at 128 pictures per batch does **not fit** in the laptop's memory. So the ladder runs in Kaggle or Colab notebooks, as planned; their rows are not measured yet.
+> **In short.** How long one training epoch takes, so we can plan where the ladder runs ([Decision 11 (where training runs)](../design.md#decisions)). On the demo laptop (M5 MacBook Air, 16 GB), one SOP epoch of DINOv3-small with the last 2 blocks trained takes about **7 minutes**. Full fine-tuning at 128 pictures per batch does **not fit** in the laptop's memory. So the ladder runs in Kaggle or Colab notebooks, as planned; their rows are not measured yet.
 >
 > **Who reads it:** the team lead, before booking notebook time.
 
 ## How it was measured
 
-A throwaway script (not in the repository) timed 50 training steps after 3 warm-up steps, with batches of 32 items × 4 pictures = 128 pictures of 224 × 224 random pixels, a stand-in loss, and AdamW. It waits for the device after every step, so the times are honest. One SOP epoch is about 465 steps (59,551 training pictures ÷ 128), so minutes per epoch = seconds per step × 465 ÷ 60.
+A throwaway script (not in the repository) timed 50 training steps after 3 warm-up steps, with batches of 32 items × 4 pictures = 128 pictures of 224 × 224 random pixels, a stand-in loss, and AdamW. It waits for the device after every step, so the times are honest. One SOP epoch is 419 steps (our 53,655 training pictures ÷ 128), so minutes per epoch = seconds per step × 419 ÷ 60. (An earlier version of this note used 465 steps, the whole official training list of 59,551 pictures before the validation products are taken out; the minutes and hours below are recomputed from the same measured seconds per step.)
 
 **What it leaves out:** reading and decoding the JPEG pictures, augmentation, and the validation pass after each epoch. Real epochs are slower than these numbers; how much slower is measured on the first real run.
 
@@ -16,10 +16,10 @@ Setup: PyTorch 2.15.0, timm 1.0.31, macOS 27.2.1, device `mps`, 28 November 2026
 
 | Machine | Device | Model and what trains | Seconds per step | Minutes per epoch |
 |---|---|---|---|---|
-| M5 MacBook Air, 16 GB | MPS | DINOv3-small, last 2 blocks (rungs 3, 4, 5, 7) | 1.03 | 7.9 |
-| M5 MacBook Air, 16 GB | MPS | DINOv2-small, last 2 blocks (for comparison) | 1.49 | 11.5 |
+| M5 MacBook Air, 16 GB | MPS | DINOv3-small, last 2 blocks (rungs 3, 4, 5, 7) | 1.03 | 7.2 |
+| M5 MacBook Air, 16 GB | MPS | DINOv2-small, last 2 blocks (for comparison) | 1.49 | 10.4 |
 | M5 MacBook Air, 16 GB | MPS | DINOv3-small, all of it (rung 6 "full") | did not fit: about 20 GB of swap, stopped after 10 minutes | — |
-| M5 MacBook Air, 16 GB | MPS | ResNet-18 from scratch, all of it (rung 0) | 1.84 | 14.2 |
+| M5 MacBook Air, 16 GB | MPS | ResNet-18 from scratch, all of it (rung 0) | 1.84 | 12.8 |
 | Kaggle | GPU | the same cases | not measured yet | — |
 | Colab | GPU | the same cases | not measured yet | — |
 
@@ -31,13 +31,13 @@ From the configs in `configs/`: each fine-tuning rung trains up to 20 epochs (ea
 
 | Rung | Epochs (training + search) | Laptop hours, worst case |
 |---|---|---|
-| 0, ResNet-18 from scratch (no search) | 20 | about 5 |
+| 0, ResNet-18 from scratch (no search) | 20 | about 4 |
 | 3, 4 and 7, last 2 blocks | 38 each | about 5 each |
-| 5, five losses, last 2 blocks | 5 × 38 | about 25 |
-| 6, two "last 2 blocks" variants | 2 × 38 | about 10 |
+| 5, five losses, last 2 blocks | 5 × 38 | about 23 |
+| 6, two "last 2 blocks" variants | 2 × 38 | about 9 |
 | 6, two "full" and six LoRA variants | 8 × 38 | does not fit on the laptop |
 
-The last-2-blocks rungs alone come to roughly 50 laptop hours, before picture loading is counted. Training alone (20 epochs, about 2.6 hours) meets the speed target "one rung trains in under 3 hours" (`speed-rung-training`); training plus its search does not, on the laptop. This is why the ladder runs in notebooks.
+The last-2-blocks rungs alone come to roughly 45 laptop hours, before picture loading is counted. Training alone (20 epochs, about 2.4 hours) meets the speed target "one rung trains in under 3 hours" (`speed-rung-training`); training plus its search does not, on the laptop. This is why the ladder runs in notebooks.
 
 ## Still to do
 

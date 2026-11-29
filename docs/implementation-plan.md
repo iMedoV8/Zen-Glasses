@@ -125,7 +125,7 @@ We depend on each other. To avoid waiting, we agree on a **contract** for each h
 | The prototype, moved into the repository | Team lead → everyone | `src/zen_glasses/` and the command `make smoke` | Stage 2 | Watch the team lead run it |
 | SOP split files | Data worker → team lead | `splits/sop_v1/train.txt`, `val.txt`, `test.txt`: one image path per line | Stage 2 | The fake data |
 | Evaluation functions | Data worker → team lead | `evaluate/retrieval.py`: Recall@1, Recall@5, MAP@R | Stage 3 | The prototype's `evaluate.py` |
-| Untrained model package | Team lead: training side → brain side (the contract keeps the brain from importing training code) | `artifacts/dinov3-frozen/manifest.json` plus weights ([system §3.5](system.md#35-hand-overs-between-the-training-side-and-the-brain)) | Stage 3 | Load DINOv2 directly |
+| Untrained model package | Team lead: training side → brain side (the contract keeps the brain from importing training code) | `artifacts/dinov3-frozen/manifest.json` plus weights ([system §3.5](system.md#35-hand-overs-between-the-training-side-and-the-brain)) | Stage 3 | Load DINOv3-small directly |
 | Live messages to the pages | Team lead → screens worker | The WebSocket messages in [system §3.2](system.md#32-live-messages-websocket) | Stage 3 (with fake detections) | A fake brain inside the page code |
 | Page requests to the brain | Team lead → screens worker | The [endpoint table](system.md#31-requests-rest) | As each feature lands | Made-up answers with the same shape |
 | A working headset | Screens worker → data worker | The phone in the box, streaming to the laptop | Stage 4 | A phone held at eye level |
@@ -245,7 +245,7 @@ git status
 |---|---|
 | **Model** | A big function with millions of adjustable numbers (**weights**). It takes a picture and outputs numbers. |
 | **Training** | Adjusting the weights, step by step, so the model's output gets better on examples. |
-| **Pretrained** | A model someone else already trained on lots of data (DINOv2 was trained by Meta). We always label what is pretrained and what we trained. |
+| **Pretrained** | A model someone else already trained on lots of data (DINOv3 was trained by Meta). We always label what is pretrained and what we trained. |
 | **From scratch** | Training a model that starts with random weights (our rung 0). |
 | **Fingerprint (embedding)** | A list of numbers (we use 128) that describes a picture. Two photos of the same item should give close fingerprints; lookalikes should give far ones. |
 | **Similarity** | How close two fingerprints are. We use *cosine similarity*: 1 means the same direction, 0 means unrelated. |
@@ -632,7 +632,7 @@ You build the **training ladder**, the heart of the grade. Each rung adds one tr
 
 **New ideas:**
 - **Notebook (Kaggle, Colab):** a web page that runs Python on a free cloud GPU for a few hours. Good for speed, but sessions end and quotas apply.
-- **Steps per epoch:** the number of batches in one pass. SOP has 59,551 training pictures; with batches of 32 × 4 = 128 pictures, one epoch is about 465 steps.
+- **Steps per epoch:** the number of batches in one pass. Our SOP training split has 53,655 pictures (the official 59,551 minus the validation products); with batches of 32 × 4 = 128 pictures, one epoch is 419 steps.
 
 **You need first:** the prototype runs on your laptop (it does, in `../Ai project ideas/`).
 
@@ -640,7 +640,7 @@ You build the **training ladder**, the heart of the grade. Each rung adds one tr
 
 1. Download **Stanford Online Products (SOP)** once from its official page, the Stanford CVGL "lifted structured feature embedding" project page: <https://cvgl.stanford.edu/projects/lifted_struct/>. Read its terms first. Keep it outside the repository, for example in `~/datasets/sop/`. (the data worker scripts this properly in Phase 2.2.)
 2. In a throwaway folder, ask Claude Code: *"Write a throwaway script that times 50 training steps of the prototype's DINOv2 triplet model on SOP pictures, with batches of 32 items × 4 pictures, on the fastest device available (CUDA, MPS or CPU). Print seconds per step and the device. Do the same for a ResNet-18 trained from scratch."*
-3. Run it on your laptop. Work out: minutes per epoch = seconds per step × 465 ÷ 60.
+3. Run it on your laptop. Work out: minutes per epoch = seconds per step × 419 ÷ 60.
 4. Run the same script in Kaggle and in Colab. Upload **only SOP**: never faces, voices or headset clips (privacy rule).
 6. Use the parts list in [training and data §3.3](training-and-data.md#33-time-budget-estimates-checked-in-quick-test-training-time) to estimate the whole ladder on each machine.
 7. Write `docs/quick-tests/training-time.md` with a table: machine, device, seconds per step, minutes per epoch, estimated hours for the ladder, and how many GPU hours a week each service gives.
@@ -668,7 +668,7 @@ for _ in range(50):
     optimizer.step()
     loss.item()  # waits for the GPU to finish, so the time is honest
 seconds_per_step = (time.perf_counter() - start) / 50
-print(device, f"{seconds_per_step:.2f} s/step", f"{seconds_per_step * 465 / 60:.0f} min/epoch")
+print(device, f"{seconds_per_step:.2f} s/step", f"{seconds_per_step * 419 / 60:.0f} min/epoch")
 ```
 
 For rung 0, swap the model line for `timm.create_model("resnet18", pretrained=False, num_classes=0)`.
@@ -874,10 +874,10 @@ def write_manifest(
 
 ### Phase 1.4: Rung 0 from scratch and rung 3 fine-tuning (code, tasks 103 and 104)
 
-**Goal:** rung 0 (no pretraining) and rung 3 (fine-tuning the last 2 blocks of DINOv2) have validation scores and training curves.
+**Goal:** rung 0 (no pretraining) and rung 3 (fine-tuning the last 2 blocks of DINOv3-small) have validation scores and training curves.
 
 **New ideas:**
-- **Blocks:** DINOv2 is a stack of 12 layers called blocks. "Fine-tune the last 2 blocks" means only those 2 change; the rest stay frozen.
+- **Blocks:** DINOv3-small is a stack of 12 layers called blocks. "Fine-tune the last 2 blocks" means only those 2 change; the rest stay frozen.
 - **Two learning rates:** the new head learns fast (0.001); the pretrained blocks learn slowly (0.00001), so we do not destroy what they know.
 - **Cosine schedule and warm-up:** the learning rate starts small for one epoch, then slowly decreases along a curve.
 - **Early stopping:** stop when validation Recall@1 has not improved for 3 epochs, and keep the best checkpoint.
@@ -892,7 +892,7 @@ def write_manifest(
 
 **Ask Claude Code** (task 104, short name `rung3-fine-tune`):
 
-> Rung 3 (`train-ladder`): DINOv2-small with the last 2 blocks unfrozen, plus the projection head to 128 numbers; triplet loss with random triplets; AdamW, head learning rate 1e-3, backbone 1e-5, weight decay 0.05, cosine schedule with 1 warm-up epoch; settings from `docs/training-and-data.md` §3. Config `configs/rung3.yaml`. Same early stopping, checkpoints and curves as rung 0.
+> Rung 3 (`train-ladder`): DINOv3-small ([Decision 2](design.md#decisions)) with the last 2 blocks unfrozen, plus the projection head to 128 numbers; triplet loss with random triplets; AdamW, head learning rate 1e-3, backbone 1e-5, weight decay 0.05, cosine schedule with 1 warm-up epoch; settings from `docs/training-and-data.md` §3. Config `configs/rung3.yaml`. Same early stopping, checkpoints and curves as rung 0.
 
 **Steps:**
 1. Run the one-batch check for each rung.
@@ -906,7 +906,7 @@ def write_manifest(
 4. Look at the curves: training loss should fall; validation Recall@1 should rise, then flatten. If validation falls while training loss keeps falling, that is overfitting; early stopping handles it.
 5. Add both rows to the ladder table.
 
-**Code to start from.** The model: DINOv2 with only the last 2 blocks trainable, plus the projection head.
+**Code to start from.** The model: DINOv3-small with only the last 2 blocks trainable, plus the projection head.
 
 ```python
 import timm
@@ -917,7 +917,9 @@ from torch import nn
 class ZenModel(nn.Module):
     def __init__(self, unfreeze_blocks: int = 2, dim: int = 128):
         super().__init__()
-        self.backbone = timm.create_model("vit_small_patch14_dinov2.lvd142m", pretrained=True, num_classes=0)
+        self.backbone = timm.create_model(
+            "vit_small_patch16_dinov3.lvd1689m", pretrained=True, num_classes=0, global_pool="token"
+        )
         for parameter in self.backbone.parameters():
             parameter.requires_grad = False  # frozen
         for block in self.backbone.blocks[-unfreeze_blocks:]:
@@ -946,7 +948,7 @@ Warm-up, then the cosine schedule:
 ```python
 from torch.optim.lr_scheduler import CosineAnnealingLR, LinearLR, SequentialLR
 
-warmup_steps, total_steps = 465, 465 * 20  # one epoch of warm-up, 20 epochs in all
+warmup_steps, total_steps = 419, 419 * 20  # one epoch of warm-up, 20 epochs in all
 scheduler = SequentialLR(
     optimizer,
     schedulers=[
@@ -1484,7 +1486,7 @@ frames_per_second: 5
 **Steps:**
 1. Build the task with the recipe. Run the command once for real, and record the checksum in the config.
 2. Tell the team lead: "`splits/sop_v1/` is merged."
-3. **Quick test "Lookalike difficulty"** (no spec-kit): crop your trial clips with the prototype (`crop` step), then ask Claude Code for a throwaway script that computes the untrained DINOv2's Recall@1 *within the group*. If it is close to 1.0, the items are too easy: choose harder lookalikes before recording. Write `docs/quick-tests/lookalike-difficulty.md`.
+3. **Quick test "Lookalike difficulty"** (no spec-kit): crop your trial clips with the prototype (`crop` step), then ask Claude Code for a throwaway script that computes the untrained DINOv3-small's Recall@1 *within the group*. If it is close to 1.0, the items are too easy: choose harder lookalikes before recording. Write `docs/quick-tests/lookalike-difficulty.md`.
 
 **Code to start from.** A checksum, read in chunks so a 3 GB file does not fill the memory:
 

@@ -5,10 +5,12 @@ import re
 
 import numpy as np
 import pytest
+import torch
 import yaml
 from PIL import Image
 
 from zen_glasses.common import ROOT, load_config
+from zen_glasses.train import runner
 from zen_glasses.train.records import split_fingerprint
 from zen_glasses.train.runner import train
 
@@ -82,6 +84,36 @@ def test_run_records_an_empty_test_split(crop_config, tmp_path):
 
     record = json.loads((run_dir / "metadata.json").read_text())
     assert record["splits"]["test"] == {"crops": 0, "sha256": hashlib.sha256(b"").hexdigest()}
+
+
+@pytest.mark.parametrize(
+    ("requested", "native_bf16", "expected"),
+    [
+        pytest.param("bf16", False, "float32", id="cpu-fallback"),
+        pytest.param("bf16", True, "bf16", id="native-bf16"),
+        pytest.param(None, False, "float32", id="unset"),
+    ],
+)
+def test_repeat_run_records_precision_used(
+    crop_config, tmp_path, monkeypatch, requested, native_bf16, expected
+):
+    config = load_config(crop_config)
+    if requested is None:
+        config["training"].pop("mixed_precision", None)
+    else:
+        config["training"]["mixed_precision"] = requested
+    if native_bf16:
+        # Simulate the native bf16 choice with a real autocast context on CPU.
+        monkeypatch.setattr(
+            runner,
+            "autocast_context",
+            lambda device, mode: (torch.autocast(device.type, dtype=torch.bfloat16), False),
+        )
+
+    run_dir = train(config, run_dir=tmp_path / "run")
+
+    record = json.loads((run_dir / "metadata.json").read_text())
+    assert record["precision_used"] == expected
 
 
 def test_run_records_hash_split_files_without_pictures_and_omit_an_absent_test(tmp_path):

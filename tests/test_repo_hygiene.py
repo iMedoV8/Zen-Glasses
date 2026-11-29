@@ -58,6 +58,16 @@ def test_no_large_files_are_tracked():
     assert not big, f"Files over {MAX_TRACKED_BYTES} bytes must not be in git: {big}"
 
 
+def test_repeat_run_records_split_files_use_lf_endings():
+    paths = [
+        path
+        for path in _tracked_files()
+        if path.is_relative_to(ROOT / "splits") or (path.parent == ROOT / "results" and path.suffix == ".csv")
+    ]
+    bad = [path.relative_to(ROOT) for path in paths if b"\r" in path.read_bytes()]
+    assert not bad, f"These files must use LF line endings: {bad}"
+
+
 @pytest.mark.parametrize("path", MUST_BE_IGNORED)
 def test_gitignore_keeps_personal_and_heavy_files_out(path):
     result = subprocess.run(["git", "check-ignore", "--no-index", "-q", path], cwd=ROOT)
