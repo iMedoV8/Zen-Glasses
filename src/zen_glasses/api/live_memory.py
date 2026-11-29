@@ -1,0 +1,90 @@
+"""Save live sightings on a separate worker with no backlog of pictures."""
+
+import logging
+from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass
+from datetime import datetime
+from threading import Lock
+
+import numpy as np
+
+from zen_glasses.api.messages import Detections
+from zen_glasses.memory.store import MemoryStore, NewSession, SeenItem
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class LiveSession:
+    started_at: datetime
+    device: str = ""
+    scheduled: bool = False
+    id: int | None = None  # Read and written only by the memory worker.
+
+
+class LiveMemory:
+    def __init__(self, store: MemoryStore):
+        self.store = store
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sightings")
+        self._lock = Lock()
+        self._job: Future | None = None
+        self._closing = False
+
+    def save_after_send(
+        self,
+        session: LiveSession,
+        device: str,
+        picture: np.ndarray,
+        detections: Detections,
+        model: str,
+        seen_at: datetime,
+    ) -> None:
+        items = tuple(
+            SeenItem(item.entity_id, item.confidence, tuple(item.box))
+            for item in detections.items
+            if item.state == "confirmed" and item.type == "item" and item.entity_id is not None
+        )
+        if not items:
+            return
+        with self._lock:
+            if self._closing or (self._job is not None and not self._job.done()):
+                return
+            session.scheduled = True
+            self._job = self._executor.submit(self._save, session, device, picture, items, model, seen_at)
+
+    def _save(self, session, device, picture, items, model, seen_at) -> None:
+        for item in items:
+            try:
+                sighting = self.store.save_sighting(
+                    item,
+                    frame=picture,
+                    seen_at=seen_at,
+                    session=session.id
+                    if session.id is not None
+                    else NewSession(device, "headset", session.started_at),
+                    model=model,
+                    others=items,
+                )
+                if sighting is not None:
+                    session.id = sighting.session_id
+            except Exception as exc:
+                logger.error("Memory save failed: %s", type(exc).__name__)
+
+    def disconnect(self, session: LiveSession, ended_at: datetime) -> None:
+        with self._lock:
+            if session.scheduled and not self._closing:
+                # Only the session end can wait behind a save. The next picture is never queued.
+                self._job = self._executor.submit(self._end_session, session, ended_at)
+
+    def _end_session(self, session: LiveSession, ended_at: datetime) -> None:
+        if session.id is not None:
+            try:
+                self.store.end_session(session.id, ended_at)
+            except Exception as exc:
+                logger.error("Memory session end failed: %s", type(exc).__name__)
+
+    def close(self) -> None:
+        with self._lock:
+            self._closing = True
+        self._executor.shutdown(wait=True)
+        self.store.close()

@@ -25,6 +25,7 @@ class BrainSettings(BaseModel):
     max_headsets: int = Field(ge=1, le=1)
     max_audience: int = Field(ge=1, le=3)
     detections: Literal["real", "fake"] = "real"
+    data_dir: str = Field(default="data", min_length=1)
 
     @field_validator("host")
     @classmethod

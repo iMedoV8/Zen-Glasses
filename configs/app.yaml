@@ -7,3 +7,4 @@ max_frames_per_second: 4
 max_headsets: 1
 max_audience: 3
 detections: real  # fake: example detections for building the pages without models
+data_dir: data  # private local memory; ignored by git

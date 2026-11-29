@@ -1,0 +1,404 @@
+"""Local memory. The store owns a SQLite connection shared by its callers."""
+
+import logging
+import os
+import sqlite3
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta, tzinfo
+from pathlib import Path
+from threading import Condition, Lock
+from unicodedata import category, normalize
+
+import numpy as np
+
+from zen_glasses.memory.database import MemoryStartError, lock_data_dir, open_database, write_transaction
+from zen_glasses.memory.snapshots import Snapshots
+
+logger = logging.getLogger(__name__)
+MIN_SIGHTING_GAP = timedelta(seconds=10)
+RETENTION = timedelta(days=7)
+MONTHS = (
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+)
+Box = tuple[float, float, float, float]
+
+
+@dataclass(frozen=True)
+class Entity:
+    id: int
+    name: str
+    type: str
+    kind: str | None
+    detector_prompt: str | None
+    lookalike_group: str | None
+
+
+@dataclass(frozen=True)
+class SeenItem:
+    entity_id: int
+    confidence: float
+    box: Box
+
+
+@dataclass(frozen=True)
+class NewSession:
+    device: str
+    mode: str
+    started_at: datetime
+
+
+@dataclass(frozen=True)
+class CaptureSession(NewSession):
+    id: int
+    ended_at: datetime | None
+
+
+@dataclass(frozen=True)
+class Sighting:
+    id: int
+    entity_id: int
+    session_id: int
+    seen_at: datetime
+    confidence: float
+    box: Box
+    snapshot_path: str
+    model: str
+    video_offset: float | None
+    other_entity_ids: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class LastSeen:
+    entity: Entity
+    sighting: Sighting | None
+    answer: str
+
+
+def _named(entity: Entity) -> str:
+    """Say "the charger", but "Sara's bottle", "my keys" and "Omar" without "the"."""
+    first = entity.name.split()[0].casefold()
+    if entity.type == "person" or first in {"the", "my", "our"} or first.endswith(("'s", "’s")):
+        return entity.name
+    return f"the {entity.name}"
+
+
+def utc_text(value: datetime) -> str:
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("Use a time with a time zone.")
+    return value.astimezone(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
+def _centre_distance(first: Box, second: Box) -> float:
+    x1, y1, x2, y2 = first
+    ox1, oy1, ox2, oy2 = second
+    # Compare squared distances between doubled box centres; that gives the same order.
+    return (x1 + x2 - ox1 - ox2) ** 2 + (y1 + y2 - oy1 - oy2) ** 2
+
+
+def _name_key(name: str) -> str:
+    return normalize("NFKC", normalize("NFKC", name).casefold())
+
+
+class MemoryStore:
+    def __init__(
+        self,
+        data_dir: Path,
+        *,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        local_tz: tzinfo | None = None,
+    ):
+        data_dir = Path(data_dir).absolute()
+        self.clock = clock
+        self._local_tz = local_tz
+        self._lock = Lock()
+        self._idle = Condition(self._lock)
+        self._writes = 0
+        self._closing = False
+        self._snapshots = Snapshots(data_dir)
+        self._folder_lock = lock_data_dir(data_dir)
+        try:
+            self._db = open_database(data_dir)
+            try:
+                self._clean_up()
+            except BaseException:
+                self._db.close()
+                raise
+        except BaseException as exc:
+            os.close(self._folder_lock)
+            if isinstance(exc, sqlite3.Error):
+                raise MemoryStartError(f"Memory clean-up failed ({type(exc).__name__}).") from None
+            raise
+
+    def _clean_up(self) -> None:
+        cutoff = utc_text(self.clock() - RETENTION)
+        with write_transaction(self._db):
+            self._db.execute("DELETE FROM sighting WHERE seen_at < ?", (cutoff,))
+            # A session says when the glasses were used, so it goes with its last sighting.
+            self._db.execute("DELETE FROM capture_session WHERE id NOT IN (SELECT session_id FROM sighting)")
+        kept = {path for (path,) in self._db.execute("SELECT snapshot_path FROM sighting")}
+        self._snapshots.remove_unreferenced(kept)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    @property
+    def is_open(self) -> bool:
+        return self._folder_lock is not None
+
+    def close(self) -> None:
+        with self._idle:
+            self._closing = True
+            self._idle.wait_for(lambda: self._writes == 0)
+            if self.is_open:
+                try:
+                    self._db.close()
+                finally:
+                    os.close(self._folder_lock)
+                    self._folder_lock = None
+
+    def add_entity(
+        self,
+        name: str,
+        type: str,
+        *,
+        kind: str | None = None,
+        detector_prompt: str | None = None,
+        lookalike_group: str | None = None,
+    ) -> Entity:
+        if any(category(letter) in {"Cc", "Cs"} for letter in name):
+            raise ValueError("An entity name cannot contain control characters or invalid Unicode.")
+        name = name.strip()
+        if not 1 <= len(name) <= 60:
+            raise ValueError("An entity name must be 1–60 characters.")
+        with self._lock, write_transaction(self._db):
+            result = self._db.execute(
+                "INSERT INTO entity (name, name_key, type, kind, detector_prompt, lookalike_group) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (name, _name_key(name), type, kind, detector_prompt, lookalike_group),
+            )
+        return Entity(result.lastrowid, name, type, kind, detector_prompt, lookalike_group)
+
+    def get_entity(self, entity_id: int) -> Entity | None:
+        with self._lock:
+            row = self._db.execute("SELECT * FROM entity WHERE id = ?", (entity_id,)).fetchone()
+        return self._entity(row)
+
+    def get_entity_by_name(self, name: str) -> Entity | None:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT * FROM entity WHERE name_key = ?", (_name_key(name.strip()),)
+            ).fetchone()
+        return self._entity(row)
+
+    @staticmethod
+    def _entity(row) -> Entity | None:
+        if row is None:
+            return None
+        return Entity(
+            row["id"], row["name"], row["type"], row["kind"], row["detector_prompt"], row["lookalike_group"]
+        )
+
+    def _can_save(self, entity_id: int, seen_at: datetime) -> bool:
+        entity = self._db.execute("SELECT type FROM entity WHERE id = ?", (entity_id,)).fetchone()
+        if entity is None or entity["type"] != "item":
+            return False
+        row = self._db.execute(
+            "SELECT seen_at FROM sighting WHERE entity_id = ? ORDER BY id DESC LIMIT 1", (entity_id,)
+        ).fetchone()
+        return row is None or abs(seen_at - datetime.fromisoformat(row["seen_at"])) >= MIN_SIGHTING_GAP
+
+    def save_sighting(
+        self,
+        item: SeenItem,
+        *,
+        frame: np.ndarray,
+        seen_at: datetime,
+        session: int | NewSession,
+        model: str,
+        others: tuple[SeenItem, ...] = (),
+    ) -> Sighting | None:
+        stamp = utc_text(seen_at)
+        seen_at = datetime.fromisoformat(stamp)
+        with self._idle:
+            if self._closing or not self._can_save(item.entity_id, seen_at):
+                return None
+            self._writes += 1
+        try:
+            path = self._snapshots.write(frame, seen_at)
+            sighting = None
+            try:
+                sighting = self._insert_sighting(item, stamp, path, session, model, others)
+                return sighting
+            finally:
+                if sighting is None:
+                    self._delete_snapshot(path)
+        finally:
+            with self._idle:
+                self._writes -= 1
+                self._idle.notify_all()
+
+    def _insert_sighting(self, item, stamp, path, session, model, others) -> Sighting | None:
+        with self._lock, write_transaction(self._db):
+            # Another caller can have saved a row while this caller was writing the JPEG.
+            if not self._can_save(item.entity_id, datetime.fromisoformat(stamp)):
+                return None
+            if isinstance(session, NewSession):
+                session = self._db.execute(
+                    "INSERT INTO capture_session (device, mode, started_at) VALUES (?, ?, ?)",
+                    (session.device[:100], session.mode, utc_text(session.started_at)),
+                ).lastrowid
+            sighting_id = self._db.execute(
+                """
+                INSERT INTO sighting (entity_id, session_id, seen_at, confidence, x1, y1, x2, y2,
+                                      snapshot_path, model)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (item.entity_id, session, stamp, item.confidence, *item.box, path, model),
+            ).lastrowid
+            other_ids = []
+            for other in sorted(others, key=lambda other: _centre_distance(item.box, other.box)):
+                if other.entity_id == item.entity_id or other.entity_id in other_ids:
+                    continue
+                exists = self._db.execute("SELECT id FROM entity WHERE id = ?", (other.entity_id,)).fetchone()
+                if exists is not None:
+                    self._db.execute(
+                        "INSERT INTO sighting_other (sighting_id, entity_id, position) VALUES (?, ?, ?)",
+                        (sighting_id, other.entity_id, len(other_ids)),
+                    )
+                    other_ids.append(other.entity_id)
+            return Sighting(
+                sighting_id,
+                item.entity_id,
+                session,
+                datetime.fromisoformat(stamp),
+                item.confidence,
+                item.box,
+                path,
+                model,
+                None,
+                tuple(other_ids),
+            )
+
+    def _delete_snapshot(self, path: str) -> None:
+        try:
+            self._snapshots.delete(path)
+        except OSError as exc:
+            # Startup will try again if an unreferenced file could not be removed.
+            logger.error("Snapshot removal failed: %s", type(exc).__name__)
+
+    def _sighting(self, row) -> Sighting:
+        others = self._db.execute(
+            "SELECT entity_id FROM sighting_other WHERE sighting_id = ? ORDER BY position", (row["id"],)
+        )
+        return Sighting(
+            row["id"],
+            row["entity_id"],
+            row["session_id"],
+            datetime.fromisoformat(row["seen_at"]),
+            row["confidence"],
+            (row["x1"], row["y1"], row["x2"], row["y2"]),
+            row["snapshot_path"],
+            row["model"],
+            row["video_offset"],
+            tuple(other[0] for other in others),
+        )
+
+    def last_sighting(self, entity_id: int) -> Sighting | None:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT * FROM sighting WHERE entity_id = ? ORDER BY seen_at DESC, id DESC LIMIT 1",
+                (entity_id,),
+            ).fetchone()
+            return self._sighting(row) if row is not None else None
+
+    def last_seen(self, entity_id: int) -> LastSeen | None:
+        entity = self.get_entity(entity_id)
+        if entity is None:
+            return None
+        sighting = self.last_sighting(entity_id)
+        if sighting is None:
+            return LastSeen(entity, None, f"I haven't seen {_named(entity)} in the last 7 days.")
+
+        # With no injected zone, astimezone() uses the laptop's offset for each date.
+        seen = sighting.seen_at.astimezone(self._local_tz)
+        today = self.clock().astimezone(self._local_tz).date()
+        day = "" if seen.date() == today else f" on {seen.day} {MONTHS[seen.month - 1]}"
+        reply = f"Last seen{day} at {seen:%H:%M}"
+        nearby = [self.get_entity(other_id) for other_id in sighting.other_entity_ids[:2]]
+        names = [_named(other) for other in nearby if other is not None]
+        if names:
+            reply += " near " + " and ".join(names)
+        return LastSeen(entity, sighting, reply + ".")
+
+    def list_sessions(self) -> list[CaptureSession]:
+        with self._lock:
+            return [
+                CaptureSession(
+                    row["device"],
+                    row["mode"],
+                    datetime.fromisoformat(row["started_at"]),
+                    row["id"],
+                    datetime.fromisoformat(row["ended_at"]) if row["ended_at"] else None,
+                )
+                for row in self._db.execute("SELECT * FROM capture_session ORDER BY id")
+            ]
+
+    def list_sightings(
+        self,
+        *,
+        entity_id: int | None = None,
+        entity_type: str | None = None,
+        since: datetime | None = None,
+        until: datetime | None = None,
+        limit: int = 100,
+    ) -> list[Sighting]:
+        if not 1 <= limit <= 500:
+            raise ValueError("Use a limit from 1 to 500.")
+        filters = (
+            ("sighting.entity_id = ?", entity_id),
+            ("entity.type = ?", entity_type),
+            ("sighting.seen_at >= ?", utc_text(since) if since is not None else None),
+            ("sighting.seen_at <= ?", utc_text(until) if until is not None else None),
+        )
+        conditions = [condition for condition, value in filters if value is not None]
+        parameters = [value for _, value in filters if value is not None]
+        where = "WHERE " + " AND ".join(conditions) if conditions else ""
+        # Only the fixed clauses above become SQL. All input stays in parameters.
+        query = f"""
+            SELECT sighting.* FROM sighting JOIN entity ON entity.id = sighting.entity_id
+            {where}
+            ORDER BY sighting.seen_at DESC, sighting.id DESC LIMIT ?
+        """  # noqa: S608
+        with self._lock:
+            rows = self._db.execute(query, (*parameters, limit)).fetchall()
+            return [self._sighting(row) for row in rows]
+
+    def read_snapshot(self, day: str, file: str) -> bytes | None:
+        if not self._snapshots.valid_date(day) or not self._snapshots.valid_file(file):
+            return None
+        with self._lock:
+            sighting = self._db.execute(
+                "SELECT id FROM sighting WHERE snapshot_path = ?", (f"snapshots/{day}/{file}",)
+            ).fetchone()
+        return self._snapshots.read(day, file) if sighting is not None else None
+
+    def end_session(self, session_id: int, ended_at: datetime) -> None:
+        with self._lock, write_transaction(self._db):
+            self._db.execute(
+                "UPDATE capture_session SET ended_at = ? WHERE id = ?", (utc_text(ended_at), session_id)
+            )

@@ -1,0 +1,115 @@
+import os
+import sqlite3
+import subprocess
+import sys
+from contextlib import closing
+from pathlib import Path
+from stat import S_IMODE
+
+import pytest
+
+
+def test_reliable_demo_twice_memory_database_reopens_with_safety_settings(tmp_path):
+    from zen_glasses.memory.database import open_database
+
+    data = tmp_path / "memory"
+    for _ in range(2):
+        with closing(open_database(data)) as connection:
+            assert connection.isolation_level is None
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 1
+            assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+            assert connection.execute("PRAGMA secure_delete").fetchone()[0] == 1
+        if os.name != "nt":
+            assert S_IMODE(data.stat().st_mode) == 0o700
+            data.chmod(0o755)  # An existing data directory must be made private too.
+
+
+def test_reliable_demo_twice_failed_migration_rolls_back_schema_and_version(tmp_path, monkeypatch):
+    from zen_glasses.memory import database
+
+    with closing(database.open_database(tmp_path)) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 1
+    path = tmp_path / "zen.db"
+    original = path.read_bytes()
+    monkeypatch.setattr(
+        database, "MIGRATIONS", (*database.MIGRATIONS, ("CREATE TABLE partial (id INT)", "bad SQL"))
+    )
+    with pytest.raises(database.MemoryStartError, match="migration"):
+        database.open_database(tmp_path)
+    assert path.read_bytes() == original
+    with closing(sqlite3.connect(path)) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert connection.execute("SELECT name FROM sqlite_schema WHERE name = 'partial'").fetchone() is None
+
+
+@pytest.mark.parametrize("kind", ["newer", "damaged", "missing schema"])
+def test_reliable_demo_twice_memory_database_refuses_invalid_files_unchanged(tmp_path, kind):
+    from zen_glasses.memory.database import MemoryStartError, open_database
+
+    path = tmp_path / "zen.db"
+    if kind == "damaged":
+        path.write_bytes(b"damaged database")
+    else:
+        version = 99 if kind == "newer" else 1
+        with closing(sqlite3.connect(path)) as connection:
+            connection.execute(f"PRAGMA user_version = {version}")
+    original = path.read_bytes()
+    with pytest.raises(MemoryStartError, match="newer|damaged"):
+        open_database(tmp_path)
+    assert path.read_bytes() == original
+
+
+def test_reliable_demo_twice_memory_database_recovers_a_hot_journal(tmp_path, monkeypatch):
+    from zen_glasses.memory import database
+    from zen_glasses.memory.database import open_database
+
+    with closing(open_database(tmp_path)) as connection:
+        connection.execute("CREATE TABLE recovery_check (value TEXT)")
+        connection.execute("INSERT INTO recovery_check VALUES ('committed')")
+    path = tmp_path / "zen.db"
+    # Force uncommitted pages to disk, then exit without letting SQLite close the journal.
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import os, sqlite3, sys
+db = sqlite3.connect(sys.argv[1], isolation_level=None)
+db.execute('PRAGMA cache_size = 2')
+db.execute('BEGIN IMMEDIATE')
+db.execute("UPDATE recovery_check SET value = 'uncommitted'")
+db.executemany("INSERT INTO recovery_check VALUES (?)", [('x' * 8000,)] * 100)
+os._exit(0)
+""",
+            str(path),
+        ],
+        check=True,
+        timeout=10,
+    )
+    assert (tmp_path / "zen.db-journal").is_file()
+
+    # Never check a copy: if the brain crashed again, "forget" could not find that copy.
+    checked = []
+    check = database._check_database
+
+    def record(connection):
+        version = check(connection)
+        checked.append(Path(connection.execute("PRAGMA database_list").fetchone()[2]).resolve())
+        return version
+
+    monkeypatch.setattr(database, "_check_database", record)
+    with closing(open_database(tmp_path)) as connection:
+        assert checked == [path.resolve()]
+        assert [row[0] for row in connection.execute("SELECT value FROM recovery_check")] == ["committed"]
+
+
+def test_reliable_demo_twice_failed_first_migration_leaves_a_retryable_folder(tmp_path, monkeypatch):
+    from zen_glasses.memory import database
+
+    with monkeypatch.context() as patch:
+        patch.setattr(database, "MIGRATIONS", (("CREATE TABLE partial (id INT)", "bad SQL"),))
+        with pytest.raises(database.MemoryStartError, match="migration"):
+            database.open_database(tmp_path)
+    with closing(database.open_database(tmp_path)) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert connection.execute("SELECT name FROM sqlite_schema WHERE name = 'partial'").fetchone() is None

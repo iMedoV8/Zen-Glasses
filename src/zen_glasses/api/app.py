@@ -1,5 +1,8 @@
 """Build the brain's FastAPI application."""
 
+import asyncio
+import logging
+from contextlib import asynccontextmanager
 from ipaddress import IPv6Address, ip_address, ip_network
 
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -10,10 +13,16 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import HTTPConnection
 
 from zen_glasses.api.live import create_live_router
+from zen_glasses.api.live_memory import LiveMemory
+from zen_glasses.api.memory import is_memory_path, is_snapshot_path
+from zen_glasses.api.memory import router as memory_router
 from zen_glasses.api.pairing import WAIT_SECONDS, Pairing
 from zen_glasses.config import BrainSettings
+from zen_glasses.memory.store import MemoryStore
 from zen_glasses.perception.matcher import ModelSlot
 from zen_glasses.perception.pipeline import ModelNotReady, PerceptionPipeline
+
+logger = logging.getLogger(__name__)
 
 PUBLIC_REQUESTS = {("GET", "/api/health"), ("POST", "/api/pair")}
 LOCAL_NETWORKS = tuple(
@@ -81,8 +90,10 @@ def require_token(connection: HTTPConnection) -> None:
         raise HTTPException(401, "Pair with the brain first.")
 
 
-def _http_error(exc: StarletteHTTPException) -> JSONResponse:
+def _http_error(exc: StarletteHTTPException, *, path: str = "") -> JSONResponse:
     code = HTTP_ERROR_CODES.get(exc.status_code, "VALIDATION_ERROR")
+    if exc.status_code == 404 and is_memory_path(path):
+        code = "ENTITY_NOT_FOUND"
     return JSONResponse(
         {"error": {"code": code, "message": exc.detail}},
         status_code=exc.status_code,
@@ -95,26 +106,52 @@ def create_app(
     pairing: Pairing | None = None,
     *,
     pipeline: PerceptionPipeline | None = None,
+    store: MemoryStore | None = None,
 ) -> FastAPI:
-    app = FastAPI()
     if settings.detections == "fake":
         pipeline = None
+        store = None
+    memory = LiveMemory(store) if store is not None else None
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        try:
+            yield
+        finally:
+            if memory is not None:
+                await asyncio.to_thread(memory.close)
+                app.state.memory_store = None
+
+    app = FastAPI(lifespan=lifespan)
     models = pipeline.models if pipeline is not None else {}
+    app.state.memory_store = store
     app.state.pairing = pairing if pairing is not None else Pairing()
 
     @app.middleware("http")
     async def protect_http(request: Request, call_next):
+        path = request.scope["path"]
+        api_request = path == "/api" or path.startswith("/api/")
         try:
             check_connection(request)
-            if (request.method, request.scope["path"]) not in PUBLIC_REQUESTS:
+            if (request.method, path) not in PUBLIC_REQUESTS:
                 require_token(request)
+            response = await call_next(request)
         except HTTPException as exc:
-            return _http_error(exc)
-        return await call_next(request)
+            response = _http_error(exc, path=path)
+        except Exception as exc:
+            if not api_request:
+                raise
+            logger.error("API request failed: %s", type(exc).__name__)
+            response = _http_error(HTTPException(503, "The brain could not answer this request."))
+        if api_request:
+            response.headers["Cache-Control"] = "no-store"
+        if is_snapshot_path(path):
+            response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
 
     @app.exception_handler(StarletteHTTPException)
-    async def http_error(_connection: HTTPConnection, exc: StarletteHTTPException) -> JSONResponse:
-        return _http_error(exc)
+    async def http_error(connection: HTTPConnection, exc: StarletteHTTPException) -> JSONResponse:
+        return _http_error(exc, path=connection.scope["path"])
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(_request: Request, _exc: RequestValidationError) -> JSONResponse:
@@ -122,6 +159,7 @@ def create_app(
 
     @app.get("/api/health")
     async def health():
+        database = app.state.memory_store
         detector_ready = pipeline is not None and pipeline.detector is not None
         return {
             "status": "ok",
@@ -133,7 +171,7 @@ def create_app(
                 "face_detector": "not_loaded",
                 "face_recognizer": "not_loaded",
             },
-            "database": "not_loaded",
+            "database": "ready" if database is not None and database.is_open else "not_loaded",
             "detections": settings.detections,
         }
 
@@ -176,8 +214,9 @@ def create_app(
             raise HTTPException(401, "Wrong pairing code.")
         return {"token": token}
 
+    app.include_router(memory_router)
     app.include_router(
-        create_live_router(settings, pipeline),
+        create_live_router(settings, pipeline, memory),
         dependencies=[Depends(check_connection), Depends(require_token)],
     )
     return app
