@@ -416,7 +416,7 @@ What leaves the laptop, and what never does:
 | Cloud switch and working offline | `ask-cloud-switch` | Test |
 | API key only from `.env`, never logged; secret scan | `privacy-nothing-in-git` | Secret scan in CI |
 | A face is learned only when the wearer names it | `faces-learn-on-naming` | Test |
-| Strangers never stored | `faces-strangers-unknown` | Test |
+| Strangers never named, and nothing stored about them (they may appear in the background of a snapshot, [Decision 19](design.md#decisions)) | `faces-strangers-unknown` | Test |
 | Forget deletes everything | `forget-delete-all` | Test scanning the database and files |
 | 7-day keep | `privacy-no-video-stored` | Test with a fake clock |
 | Audio deleted on the laptop, even on failure; faster-whisper when cloud is off | `voice-speech-to-text` | Test |

@@ -18,7 +18,7 @@ Every reported number comes from a repeatable run (config, seeds, commit). Split
 
 ### IV. Privacy (NON-NEGOTIABLE)
 
-Strangers stay "unknown": only faces the wearer names are learned (no consent step, [Decision 18](../../docs/design.md#decisions)); "forget" deletes everything. The live stream, face fingerprints and the memory database stay on the laptop; the cloud gets only, on request, the command audio and text, one picture per explicit "ask" (not blurred), and the records that match a memory question ([Decision 13](../../docs/design.md#decisions), changed). Text from speech or a model is data, acting only through the fixed commands. Nothing personal or secret is committed. When a check cannot run, deny.
+Strangers stay "unknown": only faces the wearer names are learned (no consent step, [Decision 18](../../docs/design.md#decisions)), though a stranger may appear in the background of a saved snapshot ([Decision 19](../../docs/design.md#decisions)); "forget" deletes everything. The live stream, face fingerprints and the memory database stay on the laptop; the cloud gets only, on request, the command audio and text, one picture per explicit "ask" (not blurred), and the records that match a memory question ([Decision 13](../../docs/design.md#decisions), changed). Text from speech or a model is data, acting only through the fixed commands. Nothing personal or secret is committed. When a check cannot run, deny.
 
 ### V. The training ladder comes first
 
@@ -43,4 +43,4 @@ Build only what the task covers, the simplest way that works; add no abstraction
 
 This constitution governs all spec-kit work here. Where it and the design differ, the design wins and this file is corrected. It changes only with the team lead's approval, and the version is raised each time.
 
-**Version**: 0.5.0 | **Drafted**: 2026-11-23 | **Amended**: 2026-11-27 (Decisions 11, 13, 16–18 after the team lead's review) | **Ratified**: not yet
+**Version**: 0.6.0 | **Drafted**: 2026-11-23 | **Amended**: 2026-11-29 (Decision 19, whole-picture snapshots) | **Ratified**: not yet
