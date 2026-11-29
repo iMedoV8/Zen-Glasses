@@ -2553,7 +2553,7 @@ def collect_examples(crops, embedder, min_side: int = 64, min_sharpness: float =
 
 > Forget (`forget-by-name`, `forget-delete-all`): in one transaction, delete the entity, its examples, its fingerprints in the gallery, its sightings, its snapshot files and its reminders, then return a deletion report; the label disappears from the next frame; `DELETE /api/entities/{id}?confirm=true` and `POST /api/admin/forget-everything` with its two confirmations. A test proves nothing about the forgotten entity remains anywhere: database, gallery and files.
 
-**Code to start from.** A reminder fires once, after the trigger is seen for 1 second:
+**Code to start from.** A reminder fires once, after the trigger is seen for 1 second. This is only a starting point: it leaves out the rules in `remind-fire` for when the second starts and for repeating reminders (5 minutes out of view):
 
 ```python
 def fire_reminders(reminders: list, entity_id: int, seen_for_seconds: float) -> list:
