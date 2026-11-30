@@ -43,7 +43,7 @@ Run our existing training commands as SageMaker training jobs, several at a time
 
 ## Keeping the comparison fair
 
-1. **Same setup:** every job in one rung uses the same computer type, image digest, package versions, code commit, precision and search budget.
+1. **Same setup:** every job in one rung uses the same computer type, image digest, package versions, training code, precision and search budget. The **code commit** may change within a rung, and between the rung 4 check and rung 5, only as decision 7 allows.
 2. **Rung 4 check:** before looking at rung 5's scores, run `rung4_tuned` with seeds 0, 1 and 2 on **rung 5's setup**. Rung 5 is compared with this cloud rung 4. The Legion's rung 4 results are kept and reported too. Differences between the two are differences between whole setups, not just GPUs.
 3. **All versions:** rung 5 runs all five losses, including triplet. Rung 6 runs all ten styles, including `last2`. Failed versions are reported. Rung 6 starts only after rung 5 has a winner. If rung 6's setup differs, rung 5's winner is run there again with the same 3 seeds.
 4. **Choose before the scores:** the Region, computer, image, jobs at once, limits, search trials and the plan for versions that do not fit are all chosen first. If a version does not fit its planned batch, the team lead changes the plan for the whole rung before its scores are seen.
@@ -51,7 +51,7 @@ Run our existing training commands as SageMaker training jobs, several at a time
 
 ## Decisions
 
-Items 2, 3, 4 and 6 are settled. [Decision 21](../../docs/design.md#decisions) has the choices for rungs 5 and 6.
+Items 2, 3, 4, 6 and 7 are settled. [Decision 21](../../docs/design.md#decisions) has the choices for rungs 5 and 6.
 
 1. **Cost:** the credits' expiry date and covered services, the Region, a total spending limit and a limit for each step. The account is on the Paid plan and has credits left. The limits and prices in `us-east-1` are in [research.md](research.md). On 2026-11-30 the team lead set **$10** in total for uploads and paid tests. On 2026-12-01 they set **$40** in total for the rung 4 check and rung 5. Rung 6 needs its own limit. **These limits do not approve any job.** They limit our estimates, not AWS's bill. The launcher has one total limit, which counts uploads, tests and training together. When it is raised to $50 for the first training plan, the $10 and $40 limits must also be checked separately. **Still needed:** the credits' expiry date and covered services, and a limit for each batch. When the credits run out, AWS charges the account's payment method.
 2. **Search trials (decided 2026-12-01):** up to 20 for **each version**. The documents now agree, and the configs already had 20.
@@ -59,7 +59,7 @@ Items 2, 3, 4 and 6 are settled. [Decision 21](../../docs/design.md#decisions) h
 4. **Final models (decided 2026-12-01):** every version gets one full run with its best search settings. The highest full-run validation Recall@1 wins. The winner also gets 3 folds and seeds 0, 1 and 2.
 5. **After the paid tests (proposed, not decided):** `ml.g6.2xlarge`, one job at a time. The team lead decides when approving the first training plan. The account's limit is now **1 job at a time for each computer type**. A rung must use one computer type, so its jobs run one after another unless AWS raises the limit.
 6. **Picture loading (fixed 2026-12-01, [task 123](../123-picture-loading/spec.md)):** tests and comparisons showed the same pictures, order and random edits. On AWS, loading is 1.7 to 1.8 times faster ([research.md](research.md)).
-7. **Same commit (open, the team lead decides before the rung 4 check):** "Keeping the comparison fair" says that every job in a rung uses the same code commit. But each version's tuned config must be added to git between its search and its full run, so the commit changes. **Recommended:** allow the commit to change within a rung, and between the rung 4 check and rung 5, only when nothing but new config files, documents or tests changed. `src/`, `uv.lock`, the split files and all existing configs must be identical. Compare the two commits with `git diff` before every batch, and give both commits in the results. Anything else needs the team lead's decision first.
+7. **Different commits, configs only (decided 2026-12-01, before the rung 4 check):** each version's tuned config is added to git between its search and its full run, so the commit changes. The commit may change within a rung, and between the rung 4 check and rung 5, only when nothing but **new config files, documents or tests** changed. `src/`, `uv.lock`, the split files and all existing configs must be identical. Compare the two commits with `git diff` before every batch, and give both commits in the results. Anything else needs the team lead's decision first. Each new commit also needs its own small code upload, and the approval shows its cost. The launcher does not make this comparison itself, so it is done by hand.
 
 ## Success Criteria *(mandatory)*
 
