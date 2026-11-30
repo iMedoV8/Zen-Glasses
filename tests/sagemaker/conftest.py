@@ -19,6 +19,15 @@ collect_ignore = (
 )
 
 
+GET_OPTIONS = {
+    "Bucket": "--bucket",
+    "Key": "--key",
+    "ExpectedBucketOwner": "--expected-bucket-owner",
+    "IfMatch": "--if-match",
+    "Range": "--range",
+}
+
+
 @pytest.fixture
 def commit_repo(tmp_path):
     repo = tmp_path / "repo"
@@ -225,6 +234,14 @@ def fake_aws(tmp_path, monkeypatch):
                 path = Path(argv[argv.index("--cli-input-json") + 1].removeprefix("file://"))
                 assert path.stat().st_mode & 0o777 == 0o600
                 request = json.loads(path.read_text())
+            if invoked == ("s3api", "get-object"):
+                # The real AWS tool 2.42.7 refuses --cli-input-json here. Each value must be an option.
+                assert "--cli-input-json" not in argv, "Unknown options: --cli-input-json"
+                for field, option in GET_OPTIONS.items():
+                    values = [item.partition("=")[2] for item in argv if item.startswith(option + "=")]
+                    if values:
+                        (request[field],) = values
+                assert {"Bucket", "Key"} <= request.keys(), "Required: --bucket, --key"
             self.calls.append((invoked, request, argv, options))
             assert self.expected, f"Unexpected AWS call: {invoked}"
             expected, reply, params, stderr, body = self.expected.popleft()

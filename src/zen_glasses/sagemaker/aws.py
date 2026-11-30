@@ -56,6 +56,14 @@ _TIMEOUTS = {
     ("sagemaker", "create-training-job"): 60,
     ("sagemaker", "stop-training-job"): 60,
 }
+# get-object is the only listed action that refuses --cli-input-json.
+_GET_OPTIONS = {
+    "Bucket": "--bucket",
+    "Key": "--key",
+    "ExpectedBucketOwner": "--expected-bucket-owner",
+    "IfMatch": "--if-match",
+    "Range": "--range",
+}
 _RUNNING = ("InProgress", "Stopping")
 ENDED = ("Completed", "Failed", "Stopped")
 _BUCKET_BLOCKS = {"BlockPublicAcls", "IgnorePublicAcls", "BlockPublicPolicy", "RestrictPublicBuckets"}
@@ -262,7 +270,7 @@ class Aws:
                 raise ValueError("This SageMaker job is outside the allowed request scope.")
 
     def _call(self, service, action, request=None, *, file=None):
-        """Keep user strings out of CLI options, and recheck all request fields here."""
+        """Recheck all request fields here. Except for get-object, send them in a private file."""
         timeout = _TIMEOUTS.get((service, action))
         if timeout is None:
             raise ValueError("This AWS action is not allowed.")
@@ -303,7 +311,10 @@ class Aws:
             "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS": "true",
         }
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8") as input_file:
-            if request:
+            if action == "get-object":
+                # The checks above limit every value. "--option=value" cannot become another option.
+                command.extend(f"{_GET_OPTIONS[field]}={value}" for field, value in request.items())
+            elif request:
                 input_file.write(canonical_json(request))
                 input_file.flush()
                 command.extend(("--cli-input-json", "file://" + input_file.name))
