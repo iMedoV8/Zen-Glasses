@@ -47,7 +47,7 @@ The price comes from AWS's current calculator for the exact Region and computer.
 
 The user then adds the other costs: pictures and results in S3, requests, data downloaded, logs, and taxes. The team lead approves a highest amount for **each batch** and one **total** amount. The launcher refuses above either amount, counts completed and running jobs, and shows how it worked out the total. It cannot see charges that were not entered or have not reached the bill, so the user must check the actual bill before each batch. Billing alerts are extra warnings, not a hard stop.
 
-**Not yet known:** when the credits expire, whether they cover SageMaker, the approved Region, run times on the chosen computers, storage cost, total cost, or whether every version fits. The Legion's estimates cannot answer these questions.
+**Not yet known:** when the credits expire, whether they cover SageMaker, how long validation takes on the GPU, the real cost, or whether versions that were not tested fit. [research.md](research.md) has the paid tests' results. The training times estimated from them do not include validation.
 
 ## Constitution Check
 

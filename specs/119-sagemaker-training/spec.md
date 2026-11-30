@@ -49,14 +49,17 @@ Run our existing training commands as SageMaker training jobs, several at a time
 4. **Choose before the scores:** the Region, computer, image, jobs at once, limits, search trials and the plan for versions that do not fit are all chosen first. If a version does not fit its planned batch, the team lead changes the plan for the whole rung before its scores are seen.
 5. **Final test:** the test set is used only in the planned final evaluation, on our own computer. It is never used on SageMaker.
 
-## Decisions still needed from the team lead
+## Decisions
 
-1. **Cost:** the credits' expiry date and covered services, the Region, a total spending limit and a limit for each step. The account is on the Paid plan and has credits left. The limits and prices in `us-east-1` are in [research.md](research.md). **No amount has been approved.** When the credits run out, AWS charges the account's payment method.
-2. **Search trials:** `training-and-data.md` §3.1 and the plan say at most 20 trials **per rung**. §8 ("Same tuning budget per variant") and the configs point to up to 20 **per version**. This must be settled, and the documents and configs updated to match, before rung 5. No AWS cost can be worked out without it.
-3. **Folds:** `training-and-data.md` §3.2 asks for 3 folds for rungs 3–7, but Phases 1.6 and 1.7 of the plan list only 3 seeds for the winner. Choose before rung 5.
-4. **Final models:** will every version that does not win get a full run too? The evaluation tools can report all 5 losses and all 10 styles, but the plan clearly asks only the winner to run 3 seeds. Choose before rung 5.
-5. **After the paid test:** the computer type, and the number of jobs at once. The account's limit is now **1 job at a time for each computer type**. A rung must use one computer type, so its jobs run one after another unless AWS raises the limit.
-6. **Picture loading:** if the paid test shows that picture loading slows training too much, the team lead decides whether to fix it. A fix would be its own task, merged before the rung 4 check and rung 5. It must keep the same pictures, order and random edits, shown by a test. If that is not possible, rung 4 is run again with the same code.
+Items 2, 3, 4 and 6 are settled. [Decision 21](../../docs/design.md#decisions) has the choices for rungs 5 and 6.
+
+1. **Cost:** the credits' expiry date and covered services, the Region, a total spending limit and a limit for each step. The account is on the Paid plan and has credits left. The limits and prices in `us-east-1` are in [research.md](research.md). On 2026-11-30 the team lead set **$10** in total for uploads and paid tests. On 2026-12-01 they set **$40** in total for the rung 4 check and rung 5. Rung 6 needs its own limit. **These limits do not approve any job.** They limit our estimates, not AWS's bill. The launcher has one total limit, which counts uploads, tests and training together. When it is raised to $50 for the first training plan, the $10 and $40 limits must also be checked separately. **Still needed:** the credits' expiry date and covered services, and a limit for each batch. When the credits run out, AWS charges the account's payment method.
+2. **Search trials (decided 2026-12-01):** up to 20 for **each version**. The documents now agree, and the configs already had 20.
+3. **Folds (decided 2026-12-01):** 3 folds for the **winner only** in rungs 5 and 6. The detail table in `training-and-data.md` had asked for folds for every version, and now matches.
+4. **Final models (decided 2026-12-01):** every version gets one full run with its best search settings. The highest full-run validation Recall@1 wins. The winner also gets 3 folds and seeds 0, 1 and 2.
+5. **After the paid tests (proposed, not decided):** `ml.g6.2xlarge`, one job at a time. The team lead decides when approving the first training plan. The account's limit is now **1 job at a time for each computer type**. A rung must use one computer type, so its jobs run one after another unless AWS raises the limit.
+6. **Picture loading (fixed 2026-12-01, [task 123](../123-picture-loading/spec.md)):** tests and comparisons showed the same pictures, order and random edits. On AWS, loading is 1.7 to 1.8 times faster ([research.md](research.md)).
+7. **Same commit (open, the team lead decides before the rung 4 check):** "Keeping the comparison fair" says that every job in a rung uses the same code commit. But each version's tuned config must be added to git between its search and its full run, so the commit changes. **Recommended:** allow the commit to change within a rung, and between the rung 4 check and rung 5, only when nothing but new config files, documents or tests changed. `src/`, `uv.lock`, the split files and all existing configs must be identical. Compare the two commits with `git diff` before every batch, and give both commits in the results. Anything else needs the team lead's decision first.
 
 ## Success Criteria *(mandatory)*
 
