@@ -1,0 +1,66 @@
+# Implementation Plan: Train rungs 5 and 6 on SageMaker
+
+**Branch**: `task/119-sagemaker-training` | **Date**: 2026-11-30 | **Spec**: [spec.md](spec.md) | **Research**: [research.md](research.md)
+
+## In short
+
+```text
+user: account, login, GPU quota, terms, private S3, billing alerts, cost limits
+our launcher: show plan → user approves this exact plan and cost → start (once)
+each job: one commit + one config + train/val pictures → our training code
+          run folder and log → /opt/ml/checkpoints (saved during the job) → S3
+back home: check hashes → reproduce validation → report every run, including failures
+```
+
+## Steps, each with its own approval
+
+| Step | What happens | Who approves |
+|---|---|---|
+| 0. Plan | The team lead reviews this plan and the open decisions. No AWS calls | Team lead, before code |
+| 1. Code | Launcher and job script, tested with a fake AWS client. The pull request is reviewed and merged. No AWS calls | Normal pull request rules |
+| 2. Account | The user creates the account, signs in, sets up private storage and limited permissions, checks AWS's and SOP's terms, asks for quotas and adds billing alerts. **Storage may cost money** | The user approves any cost first |
+| 3. Paid test | One short job on each computer type being compared. No results are used to choose a model | Team lead approves each plan and its highest cost |
+| 4. Rung 4 check and rung 5 | Approve the rung 4 check and rung 5 searches together, and any full runs. Then choose the winner using validation. Approve its folds or seeds separately | Team lead, before each batch of jobs |
+| 5. Rung 6 | Set the rung 5 winner's loss in the rung 6 configs and choose the computer. Approve the searches, full runs, and the winner's folds or seeds in separate batches | Team lead, before each batch of jobs |
+
+Rung 4 on the Legion can continue while steps 0 to 3 happen. **No step is approved just because an earlier one was.**
+
+## Design
+
+- **The same code:** the job script calls `train`, or the existing search code for searches, folds and seeds. It changes only `data_dir` and where `runs/` is saved. Single full runs use `record_test=False`.
+- **The code package** comes from one clean commit on GitHub's `main`. It includes `configs/`, `src/`, the train and validation lists and the commit's SHA, but no test list or Git login. The record must use that SHA even without a Git folder. This small change to `records.py` needs its own test.
+- **Pictures:** the package is made only from the train and validation lists. Its file hash list is checked before and after upload. Use File mode, so training starts after all the pictures are on the job's computer. Before making the final package, check whether fewer, larger files download faster. This must not change the pictures themselves.
+- **Software:** choose an official AWS PyTorch image and pin its digest. Install our exact package versions without replacing its GPU PyTorch. PyTorch differs from the Legion's unless the paid test shows an approved image with the same version. Record this difference. The rung 4 check measures how its scores compare.
+- **Outputs:** SageMaker's checkpoint folder holds `runs/`, the log and a list of file hashes. Each job has its own S3 folder. Files still being written when a job fails may be incomplete.
+- **Time limits:** each job's limit comes from the paid test, not from Legion estimates. It includes time to download, train and upload. If it runs out, the job may be stopped and **cannot continue**.
+- **Computers to test:** `ml.g5.2xlarge` and `ml.g6.2xlarge`. EC2's pages list a 24 GB GPU and 8 vCPUs for both sizes. Add a 4xlarge with 16 vCPUs only if the test shows that picture loading needs more CPU. Check that the chosen Region has them, and that the account has quota for them. Any other choice is added here before its paid test. A bigger computer is chosen using time, memory and cost, never scores.
+- **Dependency:** use `boto3` as an optional dependency. Check its licence and pin its version before adding it. No SageMaker-specific training library is needed.
+
+## Cost rule
+
+The price comes from AWS's current calculator for the exact Region and computer. For each batch:
+
+`highest planned job cost = jobs × hours allowed for each job × price per hour`
+
+The user then adds the other costs: pictures and results in S3, requests, data downloaded, logs, and taxes. The team lead approves a highest amount for **each batch** and one **total** amount. The launcher refuses above either amount, counts completed and running jobs, and shows how it worked out the total. It cannot see charges that were not entered or have not reached the bill, so the user must check the actual bill before each batch. Billing alerts are extra warnings, not a hard stop.
+
+**Not yet known:** prices, quotas, Region, run times on the chosen computers, storage cost, total cost, or whether every version fits. The Legion's estimates cannot answer these questions.
+
+## Constitution Check
+
+- Tests first: no real AWS calls, keys, training or test data in automated tests.
+- Privacy: only approved SOP train and validation pictures leave the laptop, to private storage. Our documents say that SOP's official page gives no licence and that its pictures must never be redistributed. Whether they may be copied to private S3 storage has **not** been checked. **The team lead must check this and decide before uploading.** If it is not allowed, use a training service where it is allowed, or keep training locally.
+- Experiments: "the test set is used once", "repeatable runs", "fair comparisons" and "report everything". Validation alone chooses settings. Speed: measured in the paid test.
+- Security: every permission must be as small as possible, and secrets stay outside the project. `RULES.md` asks for a second review of changes to what is sent to the cloud. On 2026-11-29 the team lead decided to continue without the team's review. The pull request says so, and never claims there was a review.
+
+## Risks
+
+| Risk | What we do |
+|---|---|
+| New account has no GPU quota | Ask AWS first. No paid test or large batch starts without it |
+| Cost is too high or unknown | Dry run, time limits, one-time approval and a total limit. Stop and ask before going over |
+| Jobs cannot continue after stopping | Save files during the job. Do not use Spot. A new attempt needs its own approval |
+| Picture loading is slower than the GPU | Measure it in the paid test. Any fix is its own task before rung 4's cloud check |
+| Software differs from the Legion | Run rung 4's 3 seeds in the cloud, with the same image and computer as rung 5. Report both setups |
+| A version does not fit | Report it. The team lead changes the plan for the whole rung before its scores are seen |
+| A private key or private file leaks | Never store keys. Check what is sent, use private S3 and limited permissions, and stop if a check fails |

@@ -1,0 +1,64 @@
+# Feature Specification: Train rungs 5 and 6 on SageMaker
+
+**Feature Branch**: `task/119-sagemaker-training` · **Feature folder**: `specs/119-sagemaker-training` · **Created**: 2026-11-30 · **Status**: Draft. The team lead reviews it before any code is written.
+
+**Input**: On 2026-11-30 the team lead approved SageMaker, after asking to train rungs 5 and 6 on a powerful cloud service in the same way as on the Legion. [Decision 11](../../docs/design.md#decisions) now allows it. **The decision does not approve any spending.**
+
+## In short
+
+Run our existing training commands as SageMaker training jobs, several at a time. Training settings stay the same. Test pictures and the test list never leave the laptop. First comes a short paid test, then rung 4's tuned setting with rung 5, then rung 6. No job can start without the team lead's approved cost.
+
+**Words used here:** a *training job* is one rented computer that runs one command and then shuts down. *S3* is AWS storage. A *quota* is how many computers AWS lets an account use at once. An *image* is the ready-made software a job starts with.
+
+## User Scenarios & Testing *(mandatory)*
+
+1. **Check first.** The launcher only shows its plan unless told to start. It lists each job's commit, config, mode, image, computer type, time limit and highest possible cost. It also adds up the cost of all the jobs.
+2. **Start only approved jobs.** `--start` works only if an approval file outside git matches the plan exactly. The file holds a hash of the full plan, and the price and limit the team lead approved. The launcher refuses if anything changed, the cost is over the limit, the commit is not on GitHub's `main`, tracked files have changed, or a job with that name has already been started. Any approval allows one start only.
+3. **Same training.** A job runs the existing `train`, `--mode search`, `--mode folds` or `--mode seeds` code on one config. It may change only where pictures are read and results are saved. The config's values stay the same, including the batch size and search choices.
+4. **No test set.** The upload contains only the pictures named in `train.txt` and `val.txt`. The code sent to AWS does not include `test.txt`. A single run uses `record_test=False`. A test proves that neither the pictures nor the code include anything from the test split, and that no job opens it.
+5. **Honest records.** Every run record has the real commit (never "unknown"), the config, seed, data hashes, versions, GPU name, image digest, computer type and `precision_used`. A paid training job stops before its first step if the GPU cannot run bf16 itself.
+6. **Keep results.** Run folders and the full log go to SageMaker's checkpoint folder, which is saved to S3 during the job. This protects files that have already been saved. It does **not** let a job continue from where it stopped. A failed job is reported, its files are kept, and it never reuses an old output folder.
+7. **Bring results back.** The downloaded files' hashes are checked against the job's list. Evaluation must reproduce each main run's validation score within the existing limit, and folds are checked against their own records. Nothing is deleted from S3 until the copies are checked and the team lead agrees.
+
+## Requirements *(mandatory)*
+
+| Requirement | Defined in | Shown to be met by |
+|---|---|---|
+| `train-ladder` (rungs 5 and 6) | [docs/requirements.md §13](../../docs/requirements.md#13-training-and-evaluation) | Scenario 3; results come later |
+| `repeat-run-records` | same | Scenarios 2, 5 and 7 |
+| `train-tune-on-validation` | same | Scenario 4 |
+| Nothing personal or secret in git; downloads and licences | [RULES.md §2](../../RULES.md) | Tests; the team lead checks the terms before any upload |
+
+- **FR-001 Launcher**: a small command outside the training code. It shows the plan by default, uses the AWS login set up on the user's computer, and never asks for, prints or saves keys.
+- **FR-002 Job script**: runs inside the job and calls our existing code. It does not copy or change how training works.
+- **FR-003 Private storage**: S3 blocks public access and encrypts files. The job's AWS role can only read its inputs, write its results, use its image and write its own logs. Faces, voices, headset clips, test data and weights from other tasks are never uploaded. The same rules apply to Zen Lookalikes pictures, but they are not part of this task.
+- **FR-004 Safe costs**: one computer per job, no Spot, no automatic retries and no computers kept running between jobs. Every job has a time limit. The launcher counts jobs already running. It refuses to go over the approved number of jobs, up to AWS's limit. The highest cost is `computers × hours allowed × the price the user entered`, plus storage, data transfer, logs and any taxes that apply. This is an estimate, not a bill or a guaranteed limit.
+- **FR-005 Paid test**: runs real training steps, but produces no validation score and no model that is kept. It times picture loading and training steps, measures peak GPU memory, and checks native bf16. It covers 64 × 4 triplet and SupCon batches, and full fine-tuning with the largest batch planned for it. Running out of memory is reported; the batch size is never lowered automatically.
+
+## Keeping the comparison fair
+
+1. **Same setup:** every job in one rung uses the same computer type, image digest, package versions, code commit, precision and search budget.
+2. **Rung 4 check:** before looking at rung 5's scores, run `rung4_tuned` with seeds 0, 1 and 2 on **rung 5's setup**. Rung 5 is compared with this cloud rung 4. The Legion's rung 4 results are kept and reported too. Differences between the two are differences between whole setups, not just GPUs.
+3. **All versions:** rung 5 runs all five losses, including triplet. Rung 6 runs all ten styles, including `last2`. Failed versions are reported. Rung 6 starts only after rung 5 has a winner. If rung 6's setup differs, rung 5's winner is run there again with the same 3 seeds.
+4. **Choose before the scores:** the Region, computer, image, jobs at once, limits, search trials and the plan for versions that do not fit are all chosen first. If a version does not fit its planned batch, the team lead changes the plan for the whole rung before its scores are seen.
+5. **Final test:** the test set is used only in the planned final evaluation, on our own computer. It is never used on SageMaker.
+
+## Decisions still needed from the team lead
+
+1. **Cost:** the Region, a total spending limit, a limit for each step, and the current prices. **The research found no prices, and no amount has been approved.**
+2. **Search trials:** `training-and-data.md` §3.1 and the plan say at most 20 trials **per rung**. §8 ("Same tuning budget per variant") and the configs point to up to 20 **per version**. This must be settled, and the documents and configs updated to match, before rung 5. No AWS cost can be worked out without it.
+3. **Folds:** `training-and-data.md` §3.2 asks for 3 folds for rungs 3–7, but Phases 1.6 and 1.7 of the plan list only 3 seeds for the winner. Choose before rung 5.
+4. **Final models:** will every version that does not win get a full run too? The evaluation tools can report all 5 losses and all 10 styles, but the plan clearly asks only the winner to run 3 seeds. Choose before rung 5.
+5. **After the paid test:** the computer type, and the number of jobs at once.
+6. **Picture loading:** if the paid test shows that picture loading slows training too much, the team lead decides whether to fix it. A fix would be its own task, merged before the rung 4 check and rung 5. It must keep the same pictures, order and random edits, shown by a test. If that is not possible, rung 4 is run again with the same code.
+
+## Success Criteria *(mandatory)*
+
+- **SC-001**: Tests with a fake AWS client cover every scenario that can run locally. They use fake pictures and **make no AWS calls**. Existing tests do not change.
+- **SC-002**: Without `--start`, tests show that the launcher makes no AWS calls and starts nothing. With `--start`, it refuses every plan that does not match its approval.
+- **SC-003**: After approval, one small paid test shows that the files come back correctly. It reports the measurements for FR-005. A bill, not the estimate, gives the actual cost.
+- **SC-004**: `make check`, `make smoke` and `make security` pass.
+
+## Out of scope
+
+Creating the AWS account, entering payment details or keys, approving AWS's terms, asking for quotas and approving spending (**the user does these**). Rungs 7 and 8, which need recordings. Continuing interrupted jobs, Spot, several GPUs for one job, SageMaker's own search, and changes to the model, loss, splits or final evaluation.
