@@ -16,9 +16,9 @@ back home: check hashes → reproduce validation → report every run, including
 
 | Step | What happens | Who approves |
 |---|---|---|
-| 0. Plan | The team lead reviews this plan and the open decisions. No AWS calls | Team lead, before code |
-| 1. Code | Launcher and job script, tested with a fake AWS client. The pull request is reviewed and merged. No AWS calls | Normal pull request rules |
-| 2. Account | The user already has an account with free credits. **First, the user checks its plan (Free or Paid), and the credits' amount, expiry date and covered services.** If it is on the Free plan, stop until SageMaker GPU access and the account closing date are confirmed. Never upgrade without the user's decision. The user then sets up private storage and limited permissions, checks AWS's and SOP's terms, asks for quotas and adds billing alerts. **Storage may cost money** | The user approves any cost first |
+| 0. Plan | The team lead reviews this plan and the open decisions. **Approved on 2026-11-30**, with free read-only account checks. The other decisions are still open | Team lead, before code |
+| 1. Code | Launcher and job script, tested with a fake AWS client. The code and its tests make no AWS calls. The pull request is merged | Normal pull request rules |
+| 2. Account | The user already has an account with free credits. It is on the **Paid** plan (checked on 2026-11-30). **First, the user checks the credits' expiry date and covered services.** The user then sets up private storage and limited permissions, checks AWS's and SOP's terms, asks for quotas and adds billing alerts. **Storage may cost money** | The user approves any cost first |
 | 3. Paid test | One short job on each computer type being compared. No results are used to choose a model | Team lead approves each plan and its highest cost |
 | 4. Rung 4 check and rung 5 | Approve the rung 4 check and rung 5 searches together, and any full runs. Then choose the winner using validation. Approve its folds or seeds separately | Team lead, before each batch of jobs |
 | 5. Rung 6 | Set the rung 5 winner's loss in the rung 6 configs and choose the computer. Approve the searches, full runs, and the winner's folds or seeds in separate batches | Team lead, before each batch of jobs |
@@ -32,10 +32,12 @@ Rung 4 on the Legion can continue while steps 0 to 3 happen. **No step is approv
 - **The code package** comes from one clean commit on GitHub's `main`. It includes `configs/`, `src/`, the train and validation lists and the commit's SHA, but no test list or Git login. The record must use that SHA even without a Git folder. This small change to `records.py` needs its own test.
 - **Pictures:** the package is made only from the train and validation lists. Its file hash list is checked before and after upload. Use File mode, so training starts after all the pictures are on the job's computer. Before making the final package, check whether fewer, larger files download faster. This must not change the pictures themselves.
 - **Software:** choose an official AWS PyTorch image and pin its digest. Install our exact package versions without replacing its GPU PyTorch. PyTorch differs from the Legion's unless the paid test shows an approved image with the same version. Record this difference. The rung 4 check measures how its scores compare.
+- **Starting weights:** the job downloads the same DINOv3-small file as our other runs, and checks its SHA-256 before training (FR-006).
+- **Approvals:** uploads, paid tests and training batches each need their own approval file. Settings, plans, approvals and the list of used approvals all stay on the user's computer, outside git. Before its first AWS change, the launcher marks the approval as used. If the start then fails, it never retries by itself.
 - **Outputs:** SageMaker's checkpoint folder holds `runs/`, the log and a list of file hashes. Each job has its own S3 folder. Files still being written when a job fails may be incomplete.
 - **Time limits:** each job's limit comes from the paid test, not from Legion estimates. It includes time to download, train and upload. If it runs out, the job may be stopped and **cannot continue**.
 - **Computers to test:** `ml.g5.2xlarge` and `ml.g6.2xlarge`. EC2's pages list a 24 GB GPU and 8 vCPUs for both sizes. Add a 4xlarge with 16 vCPUs only if the test shows that picture loading needs more CPU. Check that the chosen Region has them, and that the account has quota for them. Any other choice is added here before its paid test. A bigger computer is chosen using time, memory and cost, never scores.
-- **Dependency:** use `boto3` as an optional dependency. Check its licence and pin its version before adding it. No SageMaker-specific training library is needed.
+- **Talking to AWS:** the launcher runs the AWS command-line tool that is already installed, so there is **no new Python package**. The approved plan used `boto3`. That was changed after approval on 2026-11-30, because even as an optional dependency it would change a package that training also uses (research.md). Every AWS command goes through one function that allows only the listed actions. Tests replace that function's runner with a fake, so they never run the real tool. No SageMaker-specific training library is needed.
 
 ## Cost rule
 
@@ -45,7 +47,7 @@ The price comes from AWS's current calculator for the exact Region and computer.
 
 The user then adds the other costs: pictures and results in S3, requests, data downloaded, logs, and taxes. The team lead approves a highest amount for **each batch** and one **total** amount. The launcher refuses above either amount, counts completed and running jobs, and shows how it worked out the total. It cannot see charges that were not entered or have not reached the bill, so the user must check the actual bill before each batch. Billing alerts are extra warnings, not a hard stop.
 
-**Not yet known:** prices, quotas, Region, run times on the chosen computers, storage cost, total cost, or whether every version fits. The Legion's estimates cannot answer these questions.
+**Not yet known:** when the credits expire, whether they cover SageMaker, the approved Region, run times on the chosen computers, storage cost, total cost, or whether every version fits. The Legion's estimates cannot answer these questions.
 
 ## Constitution Check
 
@@ -59,8 +61,8 @@ The user then adds the other costs: pictures and results in S3, requests, data d
 | Risk | What we do |
 |---|---|
 | The root sign-in can change or delete almost anything in the account | The launcher's fixed list of actions and resources, one-time approvals, no deleting, a limited job role, and signing out after the work. **This does not limit other programs that use the sign-in** |
-| New account has no GPU quota | Ask AWS first. No paid test or large batch starts without it |
-| The Free plan closes the account, or the credits run out or do not cover SageMaker | Check the plan and credits first. Never count on credits as a spending limit. Download and check the results after each batch. On the Free plan, never start a batch that could use up the remaining credits or still be running on the closing date |
+| Only one job at a time for each computer type | Run a rung's jobs one after another, or the user asks AWS for a higher limit. Never split a rung over different computer types to go faster |
+| The credits run out, expire or do not cover SageMaker, and AWS charges the account's payment method | Check the credits before every batch. Never count on credits as a spending limit. Download and check the results after each batch |
 | Cost is too high or unknown | Dry run, time limits, one-time approval and a total limit. Stop and ask before going over |
 | Jobs cannot continue after stopping | Save files during the job. Do not use Spot. A new attempt needs its own approval |
 | Picture loading is slower than the GPU | Measure it in the paid test. Any fix is its own task before rung 4's cloud check |

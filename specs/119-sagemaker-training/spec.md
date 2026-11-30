@@ -1,6 +1,6 @@
 # Feature Specification: Train rungs 5 and 6 on SageMaker
 
-**Feature Branch**: `task/119-sagemaker-training` · **Feature folder**: `specs/119-sagemaker-training` · **Created**: 2026-11-30 · **Status**: Draft. The team lead reviews it before any code is written.
+**Feature Branch**: `task/119-sagemaker-training` · **Feature folder**: `specs/119-sagemaker-training` · **Created**: 2026-11-30 · **Status**: Plan approved by the team lead on 2026-11-30. The approval covers the code, tested with a fake AWS, and free read-only checks of the account. **It does not cover uploads, storage, account changes or paid jobs.**
 
 **Input**: On 2026-11-30 the team lead approved SageMaker, after asking to train rungs 5 and 6 on a powerful cloud service in the same way as on the Legion. [Decision 11](../../docs/design.md#decisions) now allows it. **The decision does not approve any spending.**
 
@@ -13,7 +13,7 @@ Run our existing training commands as SageMaker training jobs, several at a time
 ## User Scenarios & Testing *(mandatory)*
 
 1. **Check first.** The launcher only shows its plan unless told to start. It lists each job's commit, config, mode, image, computer type, time limit and highest possible cost. It also adds up the cost of all the jobs.
-2. **Start only approved jobs.** `--start` works only if an approval file outside git matches the plan exactly. The file holds a hash of the full plan, and the price and limit the team lead approved. The launcher refuses if anything changed, the cost is over the limit, the commit is not on GitHub's `main`, tracked files have changed, or a job with that name has already been started. Any approval allows one start only.
+2. **Start only approved jobs.** `--start` works only if an approval file outside git matches the plan exactly. The file holds a hash of the full plan, and the price and limit the team lead approved. The launcher refuses if anything changed, the cost is over the limit, the commit is not on GitHub's `main`, tracked files have changed, or a job with that name has already been started. Any approval allows one start only, and it is used up even if the start fails. An upload needs the same kind of approval.
 3. **Same training.** A job runs the existing `train`, `--mode search`, `--mode folds` or `--mode seeds` code on one config. It may change only where pictures are read and results are saved. The config's values stay the same, including the batch size and search choices.
 4. **No test set.** The upload contains only the pictures named in `train.txt` and `val.txt`. The code sent to AWS does not include `test.txt`. A single run uses `record_test=False`. A test proves that neither the pictures nor the code include anything from the test split, and that no job opens it.
 5. **Honest records.** Every run record has the real commit (never "unknown"), the config, seed, data hashes, versions, GPU name, image digest, computer type and `precision_used`. A paid training job stops before its first step if the GPU cannot run bf16 itself.
@@ -37,8 +37,9 @@ Run our existing training commands as SageMaker training jobs, several at a time
   - Root sign-in details are never sent to a job, saved in the project, printed or logged. Jobs use their own limited role (FR-003).
 - **FR-002 Job script**: runs inside the job and calls our existing code. It does not copy or change how training works.
 - **FR-003 Private storage**: S3 blocks public access and encrypts files. The job's AWS role can only read its inputs, write its results, use its image and write its own logs. Faces, voices, headset clips, test data and weights from other tasks are never uploaded. The same rules apply to Zen Lookalikes pictures, but they are not part of this task.
-- **FR-004 Safe costs**: one computer per job, no Spot, no automatic retries and no computers kept running between jobs. Every job has a time limit. The launcher counts jobs already running. It refuses to go over the approved number of jobs, up to AWS's limit. The highest cost is `computers × hours allowed × the price the user entered`, plus storage, data transfer, logs and any taxes that apply. This is an estimate, not a bill or a guaranteed limit.
+- **FR-004 Safe costs**: one computer per job, no Spot, no automatic retries and no computers kept running between jobs. Every job has a time limit. The launcher counts jobs already running. It refuses to go over the approved number of jobs, up to AWS's limit. It never waits and starts more jobs later: a batch with more jobs than free places is refused. The highest cost is `computers × hours allowed × the price the user entered`, plus storage, data transfer, logs and any taxes that apply. This is an estimate, not a bill or a guaranteed limit.
 - **FR-005 Paid test**: runs real training steps, but produces no validation score and no model that is kept. It times picture loading and training steps, measures peak GPU memory, and checks native bf16. It covers 64 × 4 triplet and SupCon batches, and full fine-tuning with the largest batch planned for it. Running out of memory is reported; the batch size is never lowered automatically.
+- **FR-006 Starting weights**: the job downloads the pretrained DINOv3-small file from its official page. Before any training, it checks the file's SHA-256 against the hash in the approved plan, records it, and stops if it differs. It then blocks further model downloads, so training uses the checked file. Our own trained weights are never uploaded.
 
 ## Keeping the comparison fair
 
@@ -50,11 +51,11 @@ Run our existing training commands as SageMaker training jobs, several at a time
 
 ## Decisions still needed from the team lead
 
-1. **Cost:** the account's plan, the credits' amount, expiry date and covered services, the Region, a total spending limit, a limit for each step, and the current prices. **The research found no prices, and no amount has been approved.**
+1. **Cost:** the credits' expiry date and covered services, the Region, a total spending limit and a limit for each step. The account is on the Paid plan and has credits left. The limits and prices in `us-east-1` are in [research.md](research.md). **No amount has been approved.** When the credits run out, AWS charges the account's payment method.
 2. **Search trials:** `training-and-data.md` §3.1 and the plan say at most 20 trials **per rung**. §8 ("Same tuning budget per variant") and the configs point to up to 20 **per version**. This must be settled, and the documents and configs updated to match, before rung 5. No AWS cost can be worked out without it.
 3. **Folds:** `training-and-data.md` §3.2 asks for 3 folds for rungs 3–7, but Phases 1.6 and 1.7 of the plan list only 3 seeds for the winner. Choose before rung 5.
 4. **Final models:** will every version that does not win get a full run too? The evaluation tools can report all 5 losses and all 10 styles, but the plan clearly asks only the winner to run 3 seeds. Choose before rung 5.
-5. **After the paid test:** the computer type, and the number of jobs at once.
+5. **After the paid test:** the computer type, and the number of jobs at once. The account's limit is now **1 job at a time for each computer type**. A rung must use one computer type, so its jobs run one after another unless AWS raises the limit.
 6. **Picture loading:** if the paid test shows that picture loading slows training too much, the team lead decides whether to fix it. A fix would be its own task, merged before the rung 4 check and rung 5. It must keep the same pictures, order and random edits, shown by a test. If that is not possible, rung 4 is run again with the same code.
 
 ## Success Criteria *(mandatory)*
