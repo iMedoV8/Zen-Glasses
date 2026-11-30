@@ -44,13 +44,21 @@ def software_versions() -> dict[str, str]:
 
 
 def write_run_metadata(
-    run_dir: Path, cfg: dict, device, splits: dict[str, list[Path]], *, fingerprint_crops: bool = False
+    run_dir: Path,
+    cfg: dict,
+    device,
+    splits: dict[str, list[Path]],
+    *,
+    fingerprint_crops: bool = False,
+    record_test: bool = True,
 ) -> dict:
-    """Save the run metadata and return the record."""
+    """Save the run metadata and return the record. record_test=False never opens the test split."""
     root = Path(cfg["data_dir"])
     split_records = {}
     sources = splits if fingerprint_crops else cfg["splits"]
     for name, source in sources.items():
+        if name == "test" and not record_test:
+            continue
         if isinstance(source, str):
             contents = (ROOT / source).read_bytes()
             count = sum(bool(line.strip()) for line in contents.splitlines())

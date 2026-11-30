@@ -156,26 +156,28 @@ def _fold_crops(crops, seed):
         }
 
 
-def _train_and_score(cfg, folder, crops):
+def _train_and_score(cfg, folder, crops=None):
+    """Train without opening the test split. Without crops, use and record the config's own splits."""
     scores = []
 
     def record_score(_epoch, score):
         scores.append(score)
         return False
 
-    run_dir = train(cfg, folder, on_epoch=record_score, crops_override=crops)
+    run_dir = train(cfg, folder, on_epoch=record_score, crops_override=crops, record_test=False)
     return run_dir, max(scores)
 
 
 def _cross_check(cfg, out, mode):
-    train_crops = list_split(cfg, "train")
     if mode == "folds":
         seed = cfg.get("search", {}).get("seed", 0)
-        runs = ((f"fold_{i}", seed, crops) for i, crops in enumerate(_fold_crops(train_crops, seed)))
+        folds = _fold_crops(list_split(cfg, "train"), seed)
+        runs = ((f"fold_{i}", seed, crops) for i, crops in enumerate(folds))
         cfg = {**cfg, "eval_protocol": "leave_one_out"}
     else:
-        crops = {"train": train_crops, "val": list_split(cfg, "val")}
-        runs = ((f"seed_{seed}", seed, crops) for seed in (0, 1, 2))
+        # Evaluation checks the recorded split files and identifies each run by its folder name.
+        run_name = Path(cfg["run_dir"]).name
+        runs = ((f"{run_name}-seed{seed}", seed, None) for seed in (0, 1, 2))
 
     scores, run_dirs = [], []
     for name, seed, crops in runs:
