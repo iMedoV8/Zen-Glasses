@@ -45,7 +45,7 @@ Run our existing training commands as SageMaker training jobs, several at a time
 
 ## Decisions still needed from the team lead
 
-1. **Cost:** the Region, a total spending limit, a limit for each step, and the current prices. **The research found no prices, and no amount has been approved.**
+1. **Cost:** the account's plan, the credits' amount, expiry date and covered services, the Region, a total spending limit, a limit for each step, and the current prices. **The research found no prices, and no amount has been approved.**
 2. **Search trials:** `training-and-data.md` §3.1 and the plan say at most 20 trials **per rung**. §8 ("Same tuning budget per variant") and the configs point to up to 20 **per version**. This must be settled, and the documents and configs updated to match, before rung 5. No AWS cost can be worked out without it.
 3. **Folds:** `training-and-data.md` §3.2 asks for 3 folds for rungs 3–7, but Phases 1.6 and 1.7 of the plan list only 3 seeds for the winner. Choose before rung 5.
 4. **Final models:** will every version that does not win get a full run too? The evaluation tools can report all 5 losses and all 10 styles, but the plan clearly asks only the winner to run 3 seeds. Choose before rung 5.
@@ -61,4 +61,4 @@ Run our existing training commands as SageMaker training jobs, several at a time
 
 ## Out of scope
 
-Creating the AWS account, entering payment details or keys, approving AWS's terms, asking for quotas and approving spending (**the user does these**). Rungs 7 and 8, which need recordings. Continuing interrupted jobs, Spot, several GPUs for one job, SageMaker's own search, and changes to the model, loss, splits or final evaluation.
+Signing in to the user's existing AWS account, changing its plan, entering payment details or keys, approving AWS's terms, asking for quotas and approving spending (**the user does these**). Rungs 7 and 8, which need recordings. Continuing interrupted jobs, Spot, several GPUs for one job, SageMaker's own search, and changes to the model, loss, splits or final evaluation.

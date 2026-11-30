@@ -11,4 +11,4 @@
 - [ ] T007 Setup, cost, shutdown and restore guide in `docs/README.md`. Privacy rules and S3 rules in `docs/system.md` or `docs/training-and-data.md`.
 - [ ] T008 Gate: `make check`, `make smoke`, `make security`. The PR gives the dependency licence and the list of files that would be uploaded.
 
-After the code is merged, the steps in `plan.md` still need their own approvals. The user does the account and payment setup. The paid test and training are not started by this task.
+After the code is merged, the steps in `plan.md` still need their own approvals. The user checks the existing account's plan and credits before anything else, and does the account and payment setup. The paid test and training are not started by this task.

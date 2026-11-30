@@ -18,7 +18,7 @@ back home: check hashes → reproduce validation → report every run, including
 |---|---|---|
 | 0. Plan | The team lead reviews this plan and the open decisions. No AWS calls | Team lead, before code |
 | 1. Code | Launcher and job script, tested with a fake AWS client. The pull request is reviewed and merged. No AWS calls | Normal pull request rules |
-| 2. Account | The user creates the account, signs in, sets up private storage and limited permissions, checks AWS's and SOP's terms, asks for quotas and adds billing alerts. **Storage may cost money** | The user approves any cost first |
+| 2. Account | The user already has an account with free credits. **First, the user checks its plan (Free or Paid), and the credits' amount, expiry date and covered services.** If it is on the Free plan, stop until SageMaker GPU access and the account closing date are confirmed. Never upgrade without the user's decision. The user then sets up private storage and limited permissions, checks AWS's and SOP's terms, asks for quotas and adds billing alerts. **Storage may cost money** | The user approves any cost first |
 | 3. Paid test | One short job on each computer type being compared. No results are used to choose a model | Team lead approves each plan and its highest cost |
 | 4. Rung 4 check and rung 5 | Approve the rung 4 check and rung 5 searches together, and any full runs. Then choose the winner using validation. Approve its folds or seeds separately | Team lead, before each batch of jobs |
 | 5. Rung 6 | Set the rung 5 winner's loss in the rung 6 configs and choose the computer. Approve the searches, full runs, and the winner's folds or seeds in separate batches | Team lead, before each batch of jobs |
@@ -58,6 +58,7 @@ The user then adds the other costs: pictures and results in S3, requests, data d
 | Risk | What we do |
 |---|---|
 | New account has no GPU quota | Ask AWS first. No paid test or large batch starts without it |
+| The Free plan closes the account, or the credits run out or do not cover SageMaker | Check the plan and credits first. Never count on credits as a spending limit. Download and check the results after each batch. On the Free plan, never start a batch that could use up the remaining credits or still be running on the closing date |
 | Cost is too high or unknown | Dry run, time limits, one-time approval and a total limit. Stop and ask before going over |
 | Jobs cannot continue after stopping | Save files during the job. Do not use Spot. A new attempt needs its own approval |
 | Picture loading is slower than the GPU | Measure it in the paid test. Any fix is its own task before rung 4's cloud check |
