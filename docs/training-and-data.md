@@ -99,6 +99,8 @@ The team lead chose DINOv3-small as the backbone for rungs 1–8 ([Decision 2](d
 | Seeds | Search with seed 0; final configuration with seeds {0, 1, 2} |
 | Checkpoint | Best validation Recall@1 |
 
+**Rung 4's loss and bf16** (the team lead decided on 2026-11-30 to keep the loss and report this): rung 4's similarity matrix is calculated inside autocast, where it should use bf16 on the GPU, while rung 3's loss should use float32. This follows from PyTorch's CUDA lists and was not run on CUDA. A small check without training suggested a limited effect on the gradients, but the effect on Recall@1 was **not measured**. The report must therefore say that any difference between rungs 3 and 4 may not come only from batch-hard mining. Details: [`specs/117-rung4-tuned-config/spec.md`](../specs/117-rung4-tuned-config/spec.md).
+
 ### 3.1 Settings search (`train-tune-on-validation`)
 
 - Optuna TPE sampler, median pruner, at most 20 trials per rung, on a **class subset** of SOP training (about 30% of products) to fit the time budget. The objective is validation Recall@1.
