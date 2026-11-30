@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import random
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from math import isfinite
 from pathlib import Path
@@ -17,6 +18,8 @@ from torchvision import transforms
 from zen_glasses.models.backbones import BACKBONES, PATCH_SIZES, short_name
 
 ROOT = Path(__file__).resolve().parents[2]
+# Open and edit pictures. Work given to these threads must not use random numbers.
+PICTURE_THREADS = ThreadPoolExecutor(min(8, max(2, os.cpu_count() or 2)), "pictures")
 IMAGE_EXTS = {".jpg", ".jpeg", ".png"}
 VIDEO_EXTS = {".mp4", ".mov", ".m4v", ".avi"}
 MEAN, STD = (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)
@@ -540,10 +543,14 @@ def load_image(path: Path) -> Image.Image:
 def embed_images(fn, images: list, size: int, device, batch_size: int = 64) -> np.ndarray:
     """Run `fn` (images tensor -> embeddings) over PIL images or paths. Returns L2-normalized numpy."""
     tf = eval_transform(size)
+
+    def prepare(image):
+        return tf(load_image(image) if isinstance(image, (str, Path)) else image)
+
     chunks = []
     for i in range(0, len(images), batch_size):
-        batch = [load_image(x) if isinstance(x, (str, Path)) else x for x in images[i : i + batch_size]]
-        x = torch.stack([tf(im) for im in batch]).to(device)
+        # These edits are not random, so threads cannot change them.
+        x = torch.stack(list(PICTURE_THREADS.map(prepare, images[i : i + batch_size]))).to(device)
         e = torch.nn.functional.normalize(fn(x), dim=1)
         chunks.append(e.cpu().numpy())
     if not chunks:

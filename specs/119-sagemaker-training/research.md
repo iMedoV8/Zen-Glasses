@@ -27,3 +27,21 @@ Sources are AWS's own pages. "Not found" means the page did not give the answer,
 Real SOP training pictures were loaded and prepared as `runner.py` does now, but no model was trained and `test.txt` was blocked. A batch of 128 took a median of **0.14 s** (0.14–0.25 s over 12 batches), or about 1 minute per epoch of 419 batches. The laptop was on battery. Preparing 4 pictures at once took 0.06 s, but that was a timing check only, because the random edits would not be repeatable.
 
 The Legion's rung 3 log gives a median of 312 s of training per epoch, without validation. **Picture loading was not timed there**, so this does not explain why its GPU was busy only 35% of the time on average during the rung 4 search. A cloud processor may be slower than this laptop's, so the paid test must time picture loading too.
+
+## First paid test: one `ml.g6.2xlarge`, 2026-12-01
+
+The team lead approved this one test, with a highest estimated cost of $1.48. Job `zen-test-g6-gpu` ran commit `ccbba4e` with AWS's PyTorch 2.10 image (digest starting `13c7ceb8`; PyTorch 2.10.0+cu130, torchvision 0.25.0+cu130). AWS reported **300 billable seconds**, or about $0.10 for the computer at $1.222 an hour. Storage, logs and taxes are extra. **The AWS bill has not been checked.** The test made no score and kept no model. The downloaded files matched their hashes. They are not in git.
+
+The GPU is an NVIDIA L4 with 23.7 GB and **native bf16**. Our packages installed without changing PyTorch or torchvision, and DINOv3's SHA-256 matched. Each set-up used bf16, 64 products with 4 pictures each, 5 warm-up steps and 20 measured steps. Times are medians for one batch, and loading includes moving the pictures to the GPU. Memory is the peak allocated, and the peak reserved is in brackets.
+
+| Set-up | Result | Loading | Training step | Loading's share | Memory, GB |
+|---|---|---|---|---|---|
+| Rung 5, triplet (last 2 blocks) | Completed | 0.697 s | 0.292 s | 70% | 2.4 (2.8) |
+| Rung 5, SupCon (last 2 blocks, 2 views) | Completed | 1.200 s | 0.588 s | 67% | 4.6 (5.6) |
+| Rung 6, full fine-tuning, triplet | Completed | 0.697 s | 0.661 s | 51% | 11.9 (13.9) |
+| Rung 6, full fine-tuning, SupCon (2 views) | **Out of memory** | – | – | – | 20.6 (23.4) when it failed |
+
+- **Picture loading was too slow.** The team lead approved fixing it before any training ([task 123](../123-picture-loading/spec.md)). These times are from before that fix. The new speed on AWS has not been measured.
+- **Full fine-tuning with SupCon did not fit** with 64 × 4 pictures. Smaller batches were not tested. This matters only if SupCon wins rung 5. Then the team lead must change the plan for the whole rung before its scores are seen. A G5 GPU also has 24 GB, so it would probably run out too, but this was not tested.
+- **The G5 test has not been run.** It needs its own plan and approval.
+- **Uploads:** two approved uploads stopped partway (tasks 121 and 122). In the first, only the 3 code files arrived, and its exact cause is not known. The second stopped because the laptop's lid was closed. The third worked: all 38 files match the local ones in size, SHA-256 and encryption. The last 36 files took about 10 minutes.
