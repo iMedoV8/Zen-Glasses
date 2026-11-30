@@ -58,6 +58,7 @@ src/zen_glasses/
 ├── train/             # the training runner, Optuna search, augmentation, run records
 ├── evaluate/          # Recall@K, MAP@R, bootstrap intervals, threshold, result tables
 ├── export/            # writes model packages to artifacts/
+├── sagemaker/         # paid training jobs on Amazon SageMaker: packages, launcher, job script (Decision 11)
 ├── perception/        # detector, object matcher, faces, gallery, tracker, per-picture pipeline
 ├── memory/            # SQLite database, store, sighting and up-close rules, forget, 7-day keep
 ├── enrolment/         # teaching items and people
@@ -75,8 +76,8 @@ tests/                 # tests, plus test_repo_hygiene.py
 **Rules between folders**
 - `api` is the only folder that knows about HTTP.
 - `perception` never touches the database; `memory` never loads models.
-- The training folders (`data`, `train`, `evaluate`, `export`) are never imported by the brain. The brain only loads finished model packages from `artifacts/`.
-- `assistant/cloud.py` is the **only** code that talks to the cloud provider.
+- The training folders (`data`, `train`, `evaluate`, `export`, `sagemaker`) are never imported by the brain. The brain only loads finished model packages from `artifacts/`.
+- `assistant/cloud.py` is the **only** code that talks to the cloud provider. `sagemaker/` is the **only** code that talks to AWS, only for training jobs and never for the live glasses.
 
 **The small interfaces everything else uses** (exact types are settled in each spec):
 

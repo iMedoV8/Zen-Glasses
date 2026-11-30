@@ -119,7 +119,7 @@ The team lead chose DINOv3-small as the backbone for rungs 1–8 ([Decision 2](d
 | One fine-tuning epoch, SOP, DINOv3-small, last 2 blocks | About 8 min on the laptop (MPS) before picture loading, measured in [quick test "Training time"](quick-tests/training-time.md); full fine-tuning does not fit in the laptop's 16 GB; cloud GPU not measured yet |
 | Rung 0 (ResNet-18 from scratch, 20 epochs) | 4–8 h laptop |
 | Search per rung (20 trials × ~3 short epochs on subset) | 3–6 h |
-| Whole ladder | ~40–80 h in total → training runs in Kaggle or Colab notebooks ([Decision 11](design.md#decisions)); the quick test measures one epoch on each |
+| Whole ladder | ~40–80 h in total (an early estimate) → where training runs: [Decision 11](design.md#decisions); the quick test measures one epoch on each |
 
 ### 3.4 Threshold and export (`train-threshold`)
 
@@ -221,7 +221,7 @@ Signed forms are kept on paper or as a photo **outside the repository**.
 
 | Data | Where | Deleted when |
 |---|---|---|
-| SOP | Laptops / training machine | May be kept |
+| SOP | Laptops / training machine. During SageMaker training, only training and validation pictures, in private S3, and only if the team lead allows it | May be kept. S3 copies: when the work is finished and the downloads are checked |
 | Zen Lookalikes | Recorder's laptop → team's private shared drive until release | Kept and released (objects only) |
 | Headset clips, voice audio | One laptop each, disk encryption on, never uploaded | Voice: right after the voice evaluation. Clips: at course end |
 | The brain's memory (`data/` on the demo laptop) | Never uploaded | 7-day keep (teaching close-ups are kept until forgotten, [Decision 20](design.md#decisions)); "forget" on request; everything at course end |
@@ -230,6 +230,8 @@ Signed forms are kept on paper or as a photo **outside the repository**.
 | Model weights | `runs/`, `artifacts/` (not in git) | Checksums recorded |
 
 Training runs in Kaggle or Colab notebooks, or on the team lead's Legion laptop for the rungs that fit ([Decision 11](design.md#decisions); [how](README.md#training-in-a-notebook-kaggle-or-colab)). Only SOP and Zen Lookalikes are uploaded there, never faces, voices or headset clips. Each notebook clones the repository at one commit, runs one config, and saves `metadata.json` (config, seeds, commit, versions, device, split hashes) with its outputs; the run folder is downloaded back into `runs/`. Either service may be used, whichever has GPU time left; the device is recorded.
+
+**Amazon SageMaker** may run rungs 5 and 6, plus rung 4's tuned setting for a fair comparison ([Decision 11](design.md#decisions)). It gets only SOP's training and validation pictures, in private storage, and never the test pictures, the test list, faces, voices or headset clips. The storage must block public access and encrypt its files. The training job's role can only read the packages and write its own results. **Before any upload, the team lead checks SOP's terms and decides whether its pictures may be stored there.** No upload or paid job starts before the team lead approves that exact plan and its highest cost. Each run records its commit, config, seed, software image, computer, GPU and starting weights. When the work is finished and the downloads are checked, the team lead deletes the copies in S3. [How to use it](README.md#training-on-amazon-sagemaker-paid); plan: [`specs/119-sagemaker-training`](../specs/119-sagemaker-training/plan.md).
 
 **Releasing Zen Lookalikes** (on Hugging Face or Kaggle, with its datasheet) needs three things first: the team lead approves; every item owner agrees; a person checks every crop for people, faces, reflections of people, addresses or personal screens. Nothing else is released.
 

@@ -2,7 +2,9 @@
 
 import hashlib
 import json
+import os
 import platform
+import re
 import shutil
 import subprocess
 from contextlib import suppress
@@ -24,7 +26,13 @@ def split_fingerprint(paths: list[Path], root: Path) -> str:
     return digest.hexdigest()
 
 
-def git_commit(root=ROOT) -> str:
+def git_commit(root=None) -> str:
+    root = ROOT if root is None else Path(root)
+    if not (root / ".git").exists():
+        with suppress(OSError):
+            stamp = (root / "COMMIT").read_bytes()
+            if re.fullmatch(rb"[0-9a-f]{40}\n?", stamp):
+                return stamp.decode("ascii").rstrip("\n")
     if git := shutil.which("git"):
         with suppress(OSError, subprocess.CalledProcessError):
             return (
@@ -41,6 +49,34 @@ def software_versions() -> dict[str, str]:
         "python": platform.python_version(),
         **{package: version(package) for package in ("torch", "torchvision", "timm", "numpy")},
     }
+
+
+def _read_cloud_record(path: str) -> dict:
+    cloud = json.loads(Path(path).read_text(encoding="utf-8"))
+    fields = ("image", "instance_type", "gpu_name", "cuda_version", "code_sha256", "pictures_sha256")
+    extra_fields = {"native_bf16", "gpu_memory_bytes", "starting_weights"}
+    if (
+        not isinstance(cloud, dict)
+        or set(cloud) != set(fields) | extra_fields
+        or any(not isinstance(cloud[key], str) or not cloud[key] for key in fields)
+    ):
+        raise ValueError("Invalid cloud run record.")
+    weights = cloud.get("starting_weights")
+    if (
+        cloud.get("native_bf16") is not True
+        or type(cloud.get("gpu_memory_bytes")) is not int
+        or cloud["gpu_memory_bytes"] <= 0
+        or not isinstance(weights, dict)
+        or set(weights) != {"repository", "filename", "sha256"}
+        or any(not isinstance(value, str) or not value for value in weights.values())
+    ):
+        raise ValueError("Invalid cloud GPU or starting weights record.")
+    if not re.fullmatch(r"[^\s@]+@sha256:[0-9a-f]{64}", cloud["image"]) or any(
+        not re.fullmatch(r"[0-9a-f]{64}", value)
+        for value in (cloud["code_sha256"], cloud["pictures_sha256"], weights["sha256"])
+    ):
+        raise ValueError("Invalid SHA-256 in the cloud run record.")
+    return cloud
 
 
 def write_run_metadata(
@@ -83,5 +119,7 @@ def write_run_metadata(
         "started_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
         "splits": split_records,
     }
+    if "ZG_CLOUD_RECORD" in os.environ:
+        metadata["cloud"] = _read_cloud_record(os.environ["ZG_CLOUD_RECORD"])
     (run_dir / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
     return metadata

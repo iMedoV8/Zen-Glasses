@@ -22,6 +22,8 @@ import json
 import random
 import time
 from collections.abc import Callable
+from contextlib import AbstractContextManager
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -151,6 +153,83 @@ def _save_curves(run_dir, rows):
     figure.savefig(run_dir / "curves.png")
 
 
+def new_training_model(cfg, device):
+    return EmbeddingModel(image_size=cfg["image_size"], **cfg["model"], **cfg["backbone"]).to(device)
+
+
+def training_rng(tcfg):
+    """Seed the run and keep crop sampling separate from other random work."""
+    set_seed(tcfg["seed"])
+    rng = random.Random(tcfg["seed"])  # noqa: S311 - Reproducible crop sampling.
+    return rng
+
+
+def make_training_optimizer(cfg, model, device, num_classes):
+    tcfg = cfg["training"]
+    # Create ArcFace's class centres on the model's device before making the optimiser.
+    with torch.device(device):
+        loss_bundle = make_loss(cfg, num_classes, cfg["model"]["embed_dim"])
+    # The head group stays first: log.csv records its learning rate as lr_head.
+    groups = [
+        {"params": model.head.parameters(), "lr": tcfg["lr"]["head"]},
+        *backbone_param_groups(model.backbone, tcfg["lr"]["backbone"], tcfg.get("llrd")),
+    ]
+    if loss_bundle.params:
+        groups.append({"params": loss_bundle.params, "lr": tcfg["lr"]["loss"]})
+    optimizer = torch.optim.AdamW(groups, weight_decay=tcfg["weight_decay"])
+    return loss_bundle, optimizer
+
+
+@dataclass
+class TrainingBatches:
+    transform: Callable
+    generator: torch.Generator
+    views: int
+    p: int
+    k: int
+    count: int
+    scheduler: torch.optim.lr_scheduler.LambdaLR
+    autocast: AbstractContextManager
+    bf16_skipped: bool
+
+
+def prepare_training_batches(cfg, device, optimizer, loss_bundle, train_count):
+    """Set up the per-batch work after the model and optimizer are ready."""
+    tcfg = cfg["training"]
+    tf = train_transform(cfg["image_size"], tcfg.get("augment", "standard"), tcfg.get("augment_params"))
+    generator = torch.Generator().manual_seed(tcfg["seed"])
+    views = 2 if loss_bundle.two_views else 1
+
+    p, k = tcfg["batch"]["p"], tcfg["batch"]["k"]
+    batches = tcfg["batches_per_epoch"]
+    if batches is None:
+        batches = max(1, train_count // (p * k))
+    scheduler = make_scheduler(optimizer, tcfg.get("schedule", {"kind": "constant"}), batches, tcfg["epochs"])
+    autocast, bf16_skipped = autocast_context(device, tcfg.get("mixed_precision", "none"))
+    return TrainingBatches(tf, generator, views, p, k, batches, scheduler, autocast, bf16_skipped)
+
+
+def load_training_batch(batch, batches, object_index, device):
+    """Read each picture once and prepare the views and labels for the step."""
+    images = (load_image(c.path) for c in batch)
+    x = torch.stack([batches.transform(image) for image in images for _ in range(batches.views)]).to(device)
+    y = torch.tensor([object_index[c.object_id] for c in batch], device=device)
+    if batches.views == 2:
+        y = y.repeat_interleave(batches.views)
+    return x, y
+
+
+def training_step(x, y, model, loss_bundle, optimizer, batches):
+    """Apply one optimizer and scheduler update with the selected precision."""
+    with batches.autocast:
+        loss = loss_bundle.fn(model(x), y, batches.generator)
+    optimizer.zero_grad()
+    loss.backward()
+    optimizer.step()
+    batches.scheduler.step()
+    return loss
+
+
 def train(
     cfg: dict,
     run_dir: Path | None = None,
@@ -175,8 +254,7 @@ def train(
     precision = tcfg.get("mixed_precision", "none")
     backbone = cfg["backbone"]
     model_cfg = cfg["model"]
-    set_seed(tcfg["seed"])
-    rng = random.Random(tcfg["seed"])  # noqa: S311 - Reproducible crop sampling.
+    rng = training_rng(tcfg)
     device = pick_device()
     run_dir.mkdir(parents=True, exist_ok=True)
     splits = (
@@ -210,18 +288,8 @@ def train(
         model, init_record = _model_from_checkpoint(cfg, device)
         _update_metadata(run_dir, **init_record)
     else:
-        model = EmbeddingModel(image_size=size, **model_cfg, **backbone).to(device)
-    # Create ArcFace's class centres on the model's device before making the optimiser.
-    with torch.device(device):
-        loss_bundle = make_loss(cfg, len(object_ids), model_cfg["embed_dim"])
-    # The head group stays first: log.csv records its learning rate as lr_head.
-    groups = [
-        {"params": model.head.parameters(), "lr": tcfg["lr"]["head"]},
-        *backbone_param_groups(model.backbone, tcfg["lr"]["backbone"], tcfg.get("llrd")),
-    ]
-    if loss_bundle.params:
-        groups.append({"params": loss_bundle.params, "lr": tcfg["lr"]["loss"]})
-    optimizer = torch.optim.AdamW(groups, weight_decay=tcfg["weight_decay"])
+        model = new_training_model(cfg, device)
+    loss_bundle, optimizer = make_training_optimizer(cfg, model, device, len(object_ids))
     sizes = {
         "trainable_params": sum(p.numel() for p in model.parameters() if p.requires_grad),
         "total_params": sum(p.numel() for p in model.parameters()),
@@ -229,20 +297,11 @@ def train(
     _update_metadata(run_dir, **sizes)
     print(f"Trained weights: {sizes['trainable_params']:,} of {sizes['total_params']:,}")
     train_started = time.time()
-    tf = train_transform(size, tcfg.get("augment", "standard"), tcfg.get("augment_params"))
-    generator = torch.Generator().manual_seed(tcfg["seed"])
-    views = 2 if loss_bundle.two_views else 1
-
-    p, k = tcfg["batch"]["p"], tcfg["batch"]["k"]
-    batches = tcfg["batches_per_epoch"]
-    if batches is None:
-        batches = max(1, len(train_crops) // (p * k))
-    scheduler = make_scheduler(optimizer, schedule_cfg, batches, tcfg["epochs"])
-    autocast, bf16_skipped = autocast_context(device, precision)
+    batches = prepare_training_batches(cfg, device, optimizer, loss_bundle, len(train_crops))
     _update_metadata(
-        run_dir, precision_used="bf16" if precision == "bf16" and not bf16_skipped else "float32"
+        run_dir, precision_used="bf16" if precision == "bf16" and not batches.bf16_skipped else "float32"
     )
-    if bf16_skipped:
+    if batches.bf16_skipped:
         print(f"bf16 was skipped on {device}. Training in float32.")
 
     # Fixed set of validation images to film the "watch it learn" animation.
@@ -293,18 +352,9 @@ def train(
     for epoch in range(1, tcfg["epochs"] + 1):
         model.train()
         t0, losses = time.time(), []
-        for batch in pk_batches(train_crops, p, k, batches, rng):
-            images = (load_image(c.path) for c in batch)
-            x = torch.stack([tf(image) for image in images for _ in range(views)]).to(device)
-            y = torch.tensor([object_index[c.object_id] for c in batch], device=device)
-            if loss_bundle.two_views:
-                y = y.repeat_interleave(views)
-            with autocast:
-                loss = loss_bundle.fn(model(x), y, generator)
-            optimizer.zero_grad()
-            loss.backward()
-            optimizer.step()
-            scheduler.step()
+        for batch in pk_batches(train_crops, batches.p, batches.k, batches.count, rng):
+            x, y = load_training_batch(batch, batches, object_index, device)
+            loss = training_step(x, y, model, loss_bundle, optimizer, batches)
             losses.append(loss.item())
 
         epoch_seconds = time.time() - t0
@@ -351,7 +401,7 @@ def train(
     if loss_bundle.two_views:
         log_rows[0]["views_per_batch"] = ""
         for row in log_rows[1:]:
-            row["views_per_batch"] = views * min(p, len(object_ids)) * k
+            row["views_per_batch"] = batches.views * min(batches.p, len(object_ids)) * batches.k
 
     with open(run_dir / "log.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(log_rows[0]))
