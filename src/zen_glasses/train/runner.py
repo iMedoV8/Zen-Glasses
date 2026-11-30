@@ -157,8 +157,12 @@ def train(
     *,
     on_epoch: Callable[[int, float], bool] | None = None,
     crops_override: dict[str, list[Crop]] | None = None,
+    record_test: bool = True,
 ) -> Path:
-    """Train from a loaded config. A true callback result stops fine-tuning."""
+    """Train from a loaded config. A true callback result stops fine-tuning.
+
+    With record_test=False, fine-tuning never opens the test split, not even for the run record.
+    """
     run_dir = Path(cfg["run_dir"]) if run_dir is None else run_dir
     method = cfg.get("method", "fine_tune")
     if method in ("frozen_knn", "linear_probe"):
@@ -181,11 +185,16 @@ def train(
         else crops_override
     )
     split_paths = {name: [c.path for c in crops] for name, crops in splits.items()}
-    if crops_override is None and isinstance(cfg["splits"]["test"], list):
+    if record_test and crops_override is None and isinstance(cfg["splits"]["test"], list):
         split_paths["test"] = [c.path for c in list_split(cfg, "test")]
     recorded_cfg = {**cfg, "training": {**tcfg, "schedule": schedule_cfg, "mixed_precision": precision}}
     write_run_metadata(
-        run_dir, recorded_cfg, device, split_paths, fingerprint_crops=crops_override is not None
+        run_dir,
+        recorded_cfg,
+        device,
+        split_paths,
+        fingerprint_crops=crops_override is not None,
+        record_test=record_test,
     )
     train_crops, val_crops = splits["train"], splits["val"]
     if not train_crops or not val_crops:

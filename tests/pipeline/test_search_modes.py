@@ -1,4 +1,5 @@
 import csv
+import hashlib
 import json
 import socket
 import sys
@@ -11,6 +12,7 @@ import yaml
 from PIL import Image
 
 from zen_glasses.common import ROOT, check_config, list_split, load_config
+from zen_glasses.evaluate.runs import RecordedRun
 from zen_glasses.train import runner
 from zen_glasses.train.records import split_fingerprint
 
@@ -170,6 +172,34 @@ def test_seeds_saves_three_full_training_runs(search_config):
         metadata = json.loads((Path(folder) / "metadata.json").read_text())
         assert metadata["seed"] == seed
         assert metadata["splits"]["train"]["crops"] == 16
+
+
+def test_repeat_run_records_seed_runs_can_be_evaluated_without_the_test_split(search_config, monkeypatch):
+    from zen_glasses.train.search import run_mode
+
+    cfg = search_config
+    test_file = Path(cfg["splits"]["test"])
+    for method in ("open", "read_bytes", "read_text"):
+        original = getattr(Path, method)
+
+        def guard(path, *args, _original=original, **kwargs):
+            assert path != test_file, "Opened the test split file"
+            return _original(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, method, guard)
+
+    out = run_mode(cfg, "seeds")
+
+    run_dirs = [Path(folder) for folder in json.loads((out / "seeds.json").read_text())["run_dirs"]]
+    assert [folder.name for folder in run_dirs] == [f"{cfg['run_name']}-seed{seed}" for seed in range(3)]
+    hashes = {
+        name: hashlib.sha256(Path(cfg["splits"][name]).read_bytes()).hexdigest() for name in ("train", "val")
+    }
+    for folder in run_dirs:
+        scored = RecordedRun(folder).reproduce_validation()
+        assert scored.sha256 == hashes["val"]
+        recorded = json.loads((folder / "metadata.json").read_text())["splits"]
+        assert {name: split["sha256"] for name, split in recorded.items()} == hashes
 
 
 @pytest.mark.parametrize("mode", ["search", "folds", "seeds"])
