@@ -17,7 +17,7 @@ back home: check hashes → reproduce validation → report every run, including
 | Step | What happens | Who approves |
 |---|---|---|
 | 0. Plan | The team lead reviews this plan and the open decisions. **Approved on 2026-11-30**, with free read-only account checks. The other decisions are still open | Team lead, before code |
-| 1. Code | Launcher and job script, tested with a fake AWS client. The code and its tests make no AWS calls. The pull request is merged | Normal pull request rules |
+| 1. Code | Launcher and job script, tested with a fake AWS client. The pull request is reviewed and merged. No AWS calls | Normal pull request rules |
 | 2. Account | The user already has an account with free credits. It is on the **Paid** plan (checked on 2026-11-30). **First, the user checks the credits' expiry date and covered services.** The user then sets up private storage and limited permissions, checks AWS's and SOP's terms, asks for quotas and adds billing alerts. **Storage may cost money** | The user approves any cost first |
 | 3. Paid test | One short job on each computer type being compared. No results are used to choose a model | Team lead approves each plan and its highest cost |
 | 4. Rung 4 check and rung 5 | Approve the rung 4 check and rung 5 searches together, and any full runs. Then choose the winner using validation. Approve its folds or seeds separately | Team lead, before each batch of jobs |

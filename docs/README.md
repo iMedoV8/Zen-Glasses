@@ -281,6 +281,135 @@ uv run python -m zen_glasses.perception.video_memory VIDEO OBJECT_ID --config co
 
 The crop command uses YOLO-World by default. Add `--no-detect` to take centre crops or `--min-conf F` to change the detection threshold from `0.05`. The video search command also uses the detector. Replace `VIDEO` and `OBJECT_ID` with a video path and an item ID. The prototype's `--config` evaluation command uses validation only.
 
+### Training on Amazon SageMaker (paid)
+
+> **In short.** Build the packages, read the plan and its highest cost, approve that exact plan, then start it. **Nothing is sent to AWS without `--start`. Uploads and new jobs also need a one-time approval.** AWS charges your account, and credits are not a spending limit. [Decision 11](design.md#decisions) allows SageMaker only for rungs 5 and 6 and the rung 4 check. **It does not approve any spending.** Rules: [`specs/119-sagemaker-training`](../specs/119-sagemaker-training/spec.md).
+
+**Not tested on real AWS yet.** It has been tested with the real AWS command-line tool and a fake server. The paid test comes first. It checks the software image, GPU memory, speed and bf16, but makes no score.
+
+Use a Mac or Linux computer. Run every command from the repository's main folder, at a commit that is on GitHub's `main`, with no changed tracked files.
+
+**1. Set up once, in the AWS website (the team lead).** The launcher never does these steps.
+
+- Check the credits: how much is left, when they expire, and **whether they cover SageMaker**. Check the latest bill, and add billing alerts. Alerts arrive late, so they are **not** a spending limit.
+- **Before any upload, check SOP's terms and decide whether its pictures may go in private S3 storage.** Nobody has checked this yet.
+- Make one S3 bucket for this project in the chosen Region. Turn on all four "Block public access" settings and default encryption (SSE-S3). The launcher checks both.
+- Make one IAM role that only the SageMaker service (`sagemaker.amazonaws.com`) can use. Give it only the permissions below, replacing `BUCKET`, the Region and `zen` (the prefix). This follows [AWS's example for training jobs](https://docs.aws.amazon.com/sagemaker/latest/dg/sagemaker-roles.html), with tighter S3 access: the job can only read the packages, can write only in the `jobs` folder, and cannot delete anything.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {"Effect": "Allow", "Action": ["cloudwatch:PutMetricData", "logs:CreateLogStream", "logs:PutLogEvents", "logs:CreateLogGroup", "logs:DescribeLogStreams", "ecr:GetAuthorizationToken"], "Resource": "*"},
+    {"Effect": "Allow", "Action": ["s3:ListBucket"], "Resource": "arn:aws:s3:::BUCKET"},
+    {"Effect": "Allow", "Action": ["s3:GetObject"], "Resource": ["arn:aws:s3:::BUCKET/zen/packages/*", "arn:aws:s3:::BUCKET/zen/jobs/*"]},
+    {"Effect": "Allow", "Action": ["s3:PutObject"], "Resource": "arn:aws:s3:::BUCKET/zen/jobs/*"},
+    {"Effect": "Allow", "Action": ["ecr:BatchCheckLayerAvailability", "ecr:GetDownloadUrlForLayer", "ecr:BatchGetImage"], "Resource": "arn:aws:ecr:us-east-1:763104351884:repository/pytorch-training"}
+  ]
+}
+```
+
+**2. Make the private settings file.** Settings, plans, approvals and start records stay in `~/.zen-glasses/sagemaker/`, outside git. Only your user may open this folder and its files (`chmod 700` for folders and `chmod 600` for files). Never copy the account number anywhere else. Put quotes around the account number and any amount that is not a whole number.
+
+```yaml
+# ~/.zen-glasses/sagemaker/settings.yaml
+profile: zen-glasses
+region: us-east-1
+account_id: "YOUR 12-DIGIT ACCOUNT NUMBER"
+sign_in: root
+bucket: YOUR-BUCKET
+prefix: zen
+role_arn: "arn:aws:iam::YOUR 12-DIGIT ACCOUNT NUMBER:role/YOUR-ROLE"
+total_limit_usd: "YOUR APPROVED TOTAL"
+job_limits: {ml.g6.2xlarge: 1}   # no more than AWS's own limit
+```
+
+**3. Build the packages.** This makes no AWS calls. It prints both folders and their hashes, for use in the plans. OUT must be a new folder outside every git repository.
+
+```bash
+uv run --no-sync python -m zen_glasses.sagemaker.launch build --out OUT
+```
+
+**4. Write a plan and read it.** An `upload` plan has `name`, `kind`, `commit`, the four package values, `other_costs_usd` and `batch_limit_usd`. A `paid-test` or `training` plan also has everything after those in this example. Save it with the settings.
+
+```yaml
+name: first-test
+kind: paid-test            # upload, paid-test or training
+commit: FULL COMMIT SHA
+code_folder: OUT/code      # use the full path
+code_sha256: FROM BUILD
+pictures_folder: OUT/pictures
+pictures_sha256: FROM BUILD
+other_costs_usd: "YOUR ESTIMATE"    # storage, requests, data transfer, logs and taxes
+batch_limit_usd: "YOUR LIMIT FOR THIS BATCH"
+weights_sha256: SHA-256 OF THE DINOv3 FILE OUR OTHER RUNS USED
+image: 763104351884.dkr.ecr.us-east-1.amazonaws.com/pytorch-training@sha256:DIGEST
+instance_type: ml.g6.2xlarge
+volume_gb: 50
+hours_per_job: "1"                  # AWS stops the job after this training time
+price_per_hour_usd: "CURRENT AWS PRICE"
+max_jobs: 1                         # includes jobs already running in the Region
+jobs:
+  - {name: gpu, config: configs/rung5/triplet.yaml, mode: paid-test}
+```
+
+```bash
+uv run --no-sync python -m zen_glasses.sagemaker.launch plan PLAN.yaml
+```
+
+Read all of it. The highest cost is `jobs × hours × price + other costs`. **It is an estimate, not a bill.** For example, AWS may also charge for time before and after training. If anything changes, so does the plan's hash, and it needs a new approval.
+
+**5. Approve this exact plan.** Only the team lead can approve a plan. After that, put its hash, price and batch limit in an approval file next to it. Write the price and limit exactly as the plan shows them. For an upload, the price is `"0"`.
+
+```json
+{"plan_sha256": "FROM THE PLAN", "price_per_hour_usd": "FROM THE PLAN", "limit_usd": "THE BATCH LIMIT"}
+```
+
+An approval works **once**. Once the launcher starts making changes, the approval stays used even if something fails, and its highest cost still counts toward the total. A new attempt needs a new batch name and approval. If every file in an upload is already in S3, nothing changes and no approval is used.
+
+**6. Sign in, then upload or start.** Upload once for each pair of packages, then start the jobs.
+
+```bash
+aws login --profile zen-glasses
+```
+
+```bash
+uv run --no-sync python -m zen_glasses.sagemaker.launch upload PLAN.yaml --start --approval APPROVAL.json
+```
+
+```bash
+uv run --no-sync python -m zen_glasses.sagemaker.launch train PLAN.yaml --start --approval APPROVAL.json
+```
+
+The pictures take about 1.7 GB in 35 files, so a 1 Mbit/s upload takes about 4 hours. Keep the laptop open and plugged in. If an upload stops, a new approval sends only the missing files. The launcher never waits and starts jobs later: it refuses a batch that would go over a limit.
+
+**7. Watch, stop and download.**
+
+```bash
+uv run --no-sync python -m zen_glasses.sagemaker.launch status --start
+```
+
+```bash
+uv run --no-sync python -m zen_glasses.sagemaker.launch stop JOB --start --confirm JOB
+```
+
+```bash
+uv run --no-sync python -m zen_glasses.sagemaker.launch download JOB --out RESULTS --start
+```
+
+- **A stopped or failed job cannot continue.** Files it already saved to S3 stay there, and AWS still charges for the time it used.
+- Jobs keep running when the laptop is closed. If `stop` fails, **stop the job in the SageMaker website right away**.
+- RESULTS must be outside git. Every listed file's size and hash are checked, and existing results are never replaced. If a check fails, the files that were downloaded go in a folder ending in `.unverified-1` (or the next free number). **Do not use them as results.** Failed and stopped jobs are downloaded too, and are still reported.
+- Then [evaluate each main run](#evaluate-a-saved-run) on validation, with `--data-dir datasets/sop`, because the run recorded the job's own data folder. Never use `--final` for this check.
+
+**If the launcher says "check this one"**, AWS did not confirm whether the job started. Run `status --start`, and look at the training jobs in the SageMaker website. If the job is there, stop it or let it finish. If it is not there after several minutes, the launcher still refuses new jobs, to be safe. The team lead can then change `"pending"` to `"failed"` in that job's file in `~/.zen-glasses/sagemaker/jobs/`. Its cost still counts toward the total.
+
+**8. Finish.** Check AWS's bill before each new batch, and report the real cost. The launcher never deletes anything, and **S3 keeps charging for stored files**. The team lead deletes them in the AWS website, but only after the downloads are checked and backed up. Then sign out:
+
+```bash
+aws logout --profile zen-glasses
+```
+
 ### Evaluate a saved run
 
 ```sh
