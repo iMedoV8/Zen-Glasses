@@ -2,6 +2,7 @@ import base64
 import hashlib
 import json
 import subprocess
+import threading
 from pathlib import Path
 
 import pytest
@@ -313,6 +314,105 @@ def test_fr004_cannot_upload_later_packages_after_the_first_put_times_out(
     assert cli("upload", path, "--start", "--approval", approval) == 1
     assert (private_folder / "used" / f"{plan.sha256}.json").is_file()
     assert not (private_folder / "jobs").exists()
+
+
+class _Uploads:
+    """Stands in for Aws. Records what starts and finishes, and the most files being sent at once."""
+
+    def __init__(self, send):
+        self.send, self.lock = send, threading.Lock()
+        self.started, self.finished, self.active, self.most = [], [], 0, 0
+
+    def put_object(self, _key, _path, entry):
+        with self.lock:
+            self.started.append(entry.name)
+            self.active += 1
+            self.most = max(self.most, self.active)
+        try:
+            self.send(entry.name)
+            with self.lock:
+                self.finished.append(entry.name)
+        finally:
+            with self.lock:
+                self.active -= 1
+
+
+def _files_to_send(archives):
+    from zen_glasses.sagemaker.aws import Object
+
+    names = ["bootstrap.py", "code.tar", "manifest.json"]
+    names += [f"pictures-{number:03}.tar" for number in range(archives)] + ["manifest.json"]
+    return [(f"key/{name}", Path(name), Object(name, 1, "a" * 64)) for name in names]
+
+
+def test_fr001_upload_sends_four_archives_at_once_and_the_manifest_last(capsys):
+    from zen_glasses.sagemaker import launch
+
+    together = threading.Barrier(4)
+
+    def send(name):
+        if name.startswith("pictures-"):
+            together.wait(timeout=10)  # Passes only when 4 archives are being sent at once.
+
+    uploads, files = _Uploads(send), _files_to_send(archives=8)
+    launch._send_files(uploads, files)
+    names = [entry.name for _, _, entry in files]
+    assert uploads.most == 4
+    assert uploads.finished[:3] == names[:3] and uploads.started[:3] == names[:3]
+    assert sorted(uploads.finished[3:-1]) == names[3:-1]
+    assert uploads.started[-1] == uploads.finished[-1] == "manifest.json"
+    shown = capsys.readouterr().out.splitlines()
+    assert len(shown) == len(files)
+    assert "1 of 12" in shown[0] and "bootstrap.py" in shown[0]
+    assert "12 of 12" in shown[-1] and "manifest.json" in shown[-1]
+
+
+def test_fr002_upload_starts_nothing_new_after_a_failure():
+    from zen_glasses.sagemaker import launch
+    from zen_glasses.sagemaker.aws import AwsError
+
+    stop, together = threading.Event(), threading.Barrier(4)
+
+    def send(name):
+        if not name.startswith("pictures-"):
+            return
+        together.wait(timeout=10)
+        if name == "pictures-002.tar":
+            raise AwsError("AWS did not answer in time.")
+        assert stop.wait(timeout=10)  # Files already being sent finish after the failure.
+
+    uploads = _Uploads(send)
+    with pytest.raises(ValueError, match="did not answer in time.*pictures-002.tar.*6 of 12"):
+        launch._send_files(uploads, _files_to_send(archives=8), stop)
+    assert sorted(uploads.started[3:]) == [f"pictures-{number:03}.tar" for number in range(4)]
+    assert uploads.finished.count("manifest.json") == 1  # Only the code manifest.
+
+
+def test_fr002_interrupting_an_upload_starts_nothing_new(monkeypatch):
+    from zen_glasses.sagemaker import launch
+
+    stop, all_started, together = threading.Event(), threading.Event(), threading.Barrier(4)
+
+    def send(name):
+        if name.startswith("pictures-"):
+            together.wait(timeout=10)
+            all_started.set()
+            assert stop.wait(timeout=10)
+
+    real = launch.as_completed
+
+    def interrupted(futures):
+        if len(futures) < 8:
+            return real(futures)
+        assert all_started.wait(timeout=10)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(launch, "as_completed", interrupted)
+    uploads = _Uploads(send)
+    with pytest.raises(KeyboardInterrupt):
+        launch._send_files(uploads, _files_to_send(archives=8), stop)
+    assert len(uploads.started) == 3 + 4
+    assert uploads.finished.count("manifest.json") == 1
 
 
 def test_fr004_a_stopped_upload_says_how_much_was_uploaded(
