@@ -28,6 +28,7 @@ Rung 4 on the Legion can continue while steps 0 to 3 happen. **No step is approv
 ## Design
 
 - **The same code:** the job script calls `train`, or the existing search code for searches, folds and seeds. It changes only `data_dir` and where `runs/` is saved. Single full runs use `record_test=False`.
+- **Root sign-in:** the team lead chose root on 2026-11-30 (FR-001a). These checks limit our launcher, but they cannot limit other programs that use the same sign-in. Before any upload or job, the launcher checks the profile, Region and account type. It matches the account to the one the user approved, without printing or saving its number in the project. If anything differs, it stops. The user signs out when the work is done.
 - **The code package** comes from one clean commit on GitHub's `main`. It includes `configs/`, `src/`, the train and validation lists and the commit's SHA, but no test list or Git login. The record must use that SHA even without a Git folder. This small change to `records.py` needs its own test.
 - **Pictures:** the package is made only from the train and validation lists. Its file hash list is checked before and after upload. Use File mode, so training starts after all the pictures are on the job's computer. Before making the final package, check whether fewer, larger files download faster. This must not change the pictures themselves.
 - **Software:** choose an official AWS PyTorch image and pin its digest. Install our exact package versions without replacing its GPU PyTorch. PyTorch differs from the Legion's unless the paid test shows an approved image with the same version. Record this difference. The rung 4 check measures how its scores compare.
@@ -57,6 +58,7 @@ The user then adds the other costs: pictures and results in S3, requests, data d
 
 | Risk | What we do |
 |---|---|
+| The root sign-in can change or delete almost anything in the account | The launcher's fixed list of actions and resources, one-time approvals, no deleting, a limited job role, and signing out after the work. **This does not limit other programs that use the sign-in** |
 | New account has no GPU quota | Ask AWS first. No paid test or large batch starts without it |
 | The Free plan closes the account, or the credits run out or do not cover SageMaker | Check the plan and credits first. Never count on credits as a spending limit. Download and check the results after each batch. On the Free plan, never start a batch that could use up the remaining credits or still be running on the closing date |
 | Cost is too high or unknown | Dry run, time limits, one-time approval and a total limit. Stop and ask before going over |

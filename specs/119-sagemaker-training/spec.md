@@ -30,6 +30,11 @@ Run our existing training commands as SageMaker training jobs, several at a time
 | Nothing personal or secret in git; downloads and licences | [RULES.md §2](../../RULES.md) | Tests; the team lead checks the terms before any upload |
 
 - **FR-001 Launcher**: a small command outside the training code. It shows the plan by default, uses the AWS login set up on the user's computer, and never asks for, prints or saves keys.
+- **FR-001a Root sign-in**: on 2026-11-30 the team lead chose to use the account's root sign-in, after being told that it has almost full control of the account. Because AWS does not limit what root can do here, **our launcher must**:
+  - It uses only the named profile, one Region, one private S3 bucket and folder, one job role, and a fixed list of AWS actions. A test makes it refuse everything else.
+  - It never changes users, roles, permissions, billing, quotas or account settings, and never touches resources that this task did not create. The user does any account setup.
+  - It deletes nothing. It may stop only a job it started, and only when the team lead asks.
+  - Root sign-in details are never sent to a job, saved in the project, printed or logged. Jobs use their own limited role (FR-003).
 - **FR-002 Job script**: runs inside the job and calls our existing code. It does not copy or change how training works.
 - **FR-003 Private storage**: S3 blocks public access and encrypts files. The job's AWS role can only read its inputs, write its results, use its image and write its own logs. Faces, voices, headset clips, test data and weights from other tasks are never uploaded. The same rules apply to Zen Lookalikes pictures, but they are not part of this task.
 - **FR-004 Safe costs**: one computer per job, no Spot, no automatic retries and no computers kept running between jobs. Every job has a time limit. The launcher counts jobs already running. It refuses to go over the approved number of jobs, up to AWS's limit. The highest cost is `computers × hours allowed × the price the user entered`, plus storage, data transfer, logs and any taxes that apply. This is an estimate, not a bill or a guaranteed limit.
