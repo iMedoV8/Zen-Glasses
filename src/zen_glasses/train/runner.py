@@ -22,7 +22,7 @@ import json
 import random
 import time
 from collections.abc import Callable
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, closing
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -47,6 +47,7 @@ from zen_glasses.models.backbones import build_backbone
 from zen_glasses.models.embedding import EmbeddingModel, load_trained
 from zen_glasses.models.losses import make_loss
 from zen_glasses.train.frozen import run_frozen_knn, run_linear_probe, score_validation, validation_protocol
+from zen_glasses.train.loading import load_ahead, load_pictures
 from zen_glasses.train.param_groups import backbone_param_groups
 from zen_glasses.train.records import write_run_metadata
 from zen_glasses.train.schedule import autocast_context, make_scheduler
@@ -209,14 +210,22 @@ def prepare_training_batches(cfg, device, optimizer, loss_bundle, train_count):
     return TrainingBatches(tf, generator, views, p, k, batches, scheduler, autocast, bf16_skipped)
 
 
-def load_training_batch(batch, batches, object_index, device):
-    """Read each picture once and prepare the views and labels for the step."""
-    images = (load_image(c.path) for c in batch)
-    x = torch.stack([batches.transform(image) for image in images for _ in range(batches.views)]).to(device)
+def read_pictures(batch, batches):
+    """Read each picture once and prepare its views. It does not use the GPU, so it can run ahead."""
+    return load_pictures([c.path for c in batch], load_image, batches.transform, batches.views)
+
+
+def to_device(pictures, batch, batches, object_index, device):
+    """Move the pictures and their labels to the training device, from the main thread."""
     y = torch.tensor([object_index[c.object_id] for c in batch], device=device)
     if batches.views == 2:
         y = y.repeat_interleave(batches.views)
-    return x, y
+    return pictures.to(device), y
+
+
+def load_training_batch(batch, batches, object_index, device):
+    """Load one batch without loading the next one ahead, so the paid test can time it."""
+    return to_device(read_pictures(batch, batches), batch, batches, object_index, device)
 
 
 def training_step(x, y, model, loss_bundle, optimizer, batches):
@@ -352,10 +361,13 @@ def train(
     for epoch in range(1, tcfg["epochs"] + 1):
         model.train()
         t0, losses = time.time(), []
-        for batch in pk_batches(train_crops, batches.p, batches.k, batches.count, rng):
-            x, y = load_training_batch(batch, batches, object_index, device)
-            loss = training_step(x, y, model, loss_bundle, optimizer, batches)
-            losses.append(loss.item())
+        picked = pk_batches(train_crops, batches.p, batches.k, batches.count, rng)
+        # If a step fails, closing waits for the batch that is loading before the error goes on.
+        with closing(load_ahead(picked, lambda batch: (batch, read_pictures(batch, batches)))) as loaded:
+            for batch, pictures in loaded:
+                x, y = to_device(pictures, batch, batches, object_index, device)
+                loss = training_step(x, y, model, loss_bundle, optimizer, batches)
+                losses.append(loss.item())
 
         epoch_seconds = time.time() - t0
         model.eval()
