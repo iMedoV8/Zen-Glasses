@@ -381,7 +381,13 @@ uv run --no-sync python -m zen_glasses.sagemaker.launch upload PLAN.yaml --start
 uv run --no-sync python -m zen_glasses.sagemaker.launch train PLAN.yaml --start --approval APPROVAL.json
 ```
 
-The pictures take about 1.7 GB in 35 files, so a 1 Mbit/s upload takes about 4 hours. Keep the laptop open and plugged in, and **do not run large downloads or other uploads at the same time**. A file can pause for up to 5 minutes. If an upload stops, the launcher says why, if it can, and how many new files were uploaded. Then a new approval sends only the missing files. The launcher never waits and starts jobs later: it refuses a batch that would go over a limit.
+The pictures take about 1.7 GB in 35 files. The launcher sends up to 4 picture archives at once and prints each file that finishes. **A speed test can look much faster than the real upload.** On 2026-11-30, sending one file at a time from our laptop to `us-east-1` managed only about 1.0 to 1.5 Mbit/s. At 1 Mbit/s, all the pictures take about 4 hours. Sending 4 at once should be faster, but it has not been measured on the real connection yet.
+
+- **Keep the laptop's lid open** and plugged in until the launcher finishes. Closing the lid puts it to sleep and stops the upload. Do not run large downloads or other uploads.
+- A sign-in lasts up to 12 hours, so run `aws login` again before a long upload.
+- A connection can pause for up to 5 minutes. If a file fails, files already being sent may finish, but no new ones start. Then the launcher says why, if it can, and how many new files were uploaded. A new approval sends only the missing files.
+
+The launcher never waits and starts jobs later: it refuses a batch that would go over a limit.
 
 **7. Watch, stop and download.**
 

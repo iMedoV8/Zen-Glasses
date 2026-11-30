@@ -11,6 +11,9 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from itertools import groupby
 from pathlib import Path
 
 from zen_glasses.sagemaker import packages
@@ -53,6 +56,8 @@ _ORIGINS = {
 _KINDS = ("code", "pictures")
 _RECEIPT_KEYS = ("commit", "code_sha256", "pictures_sha256")
 _MAX_MANIFEST = 32 * 1024 * 1024
+# One connection can be slow when AWS is far away, so send a few picture archives at once.
+_UPLOADS_AT_ONCE = 4
 
 
 def _git(repo, *args, check=True, user_settings=False):
@@ -375,6 +380,57 @@ def _package_preflight(aws, plan, packages_found, *, upload):
     return missing
 
 
+def _send_file(aws, item, stop, failures):
+    """Send one file, unless the upload has stopped. Return whether it was uploaded."""
+    key, path, entry = item
+    if stop.is_set():
+        return False
+    try:
+        try:
+            aws.put_object(key, path, entry)
+        except AwsError as error:
+            if error.code not in ("412", "PreconditionFailed"):
+                raise
+            _checked_head(aws, key, entry)
+    except (ValueError, OSError) as error:
+        failures.append((entry.name, error))
+        stop.set()
+        return False
+    except BaseException:
+        stop.set()
+        raise
+    return True
+
+
+def _is_archive(item):
+    return matches(item[2].name, r"pictures-[0-9]{3,}\.tar")
+
+
+def _send_files(aws, missing, stop=None):
+    """Send picture archives a few at a time and other files in order, so each manifest goes last."""
+    stop = stop or threading.Event()
+    done, failures = 0, []
+    for archives, group in groupby(missing, key=_is_archive):
+        # Leaving this block waits for the files already being sent.
+        with ThreadPoolExecutor(_UPLOADS_AT_ONCE if archives else 1) as pool:
+            sending = {pool.submit(_send_file, aws, item, stop, failures): item[2].name for item in group}
+            try:
+                for future in as_completed(sending):
+                    if future.result():
+                        done += 1
+                        print(f"Uploaded {done} of {len(missing)}: {sending[future]}", flush=True)
+            except BaseException:
+                stop.set()
+                raise
+        if failures:
+            name, error = failures[0]
+            reason = "A local file could not be read." if isinstance(error, OSError) else error
+            raise ValueError(
+                f"{reason} The upload stopped at {name}. {done} of {len(missing)} new files were "
+                "uploaded. This approval has been used, so another attempt needs a new one."
+            )
+
+
 def _upload(aws, state, plan, packages_found):
     missing = _package_preflight(aws, plan, packages_found, upload=True)
     if not missing:
@@ -383,16 +439,7 @@ def _upload(aws, state, plan, packages_found):
     if _check_packages(plan.values) != packages_found:
         raise ValueError("Packages changed during the upload checks.")
     state.consume(plan)
-    for done, (key, path, entry) in enumerate(missing):
-        try:
-            aws.put_object(key, path, entry)
-        except AwsError as error:
-            if error.code not in ("412", "PreconditionFailed"):
-                raise ValueError(
-                    f"{error} The upload stopped at {entry.name}. {done} of {len(missing)} new files were "
-                    "uploaded. This approval has been used, so another attempt needs a new one."
-                ) from None
-            _checked_head(aws, key, entry)
+    _send_files(aws, missing)
     print("Both packages are present and verified in S3.")
 
 
