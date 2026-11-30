@@ -18,7 +18,7 @@ back home: check hashes → reproduce validation → report every run, including
 |---|---|---|
 | 0. Plan | The team lead reviews this plan and the open decisions. **Approved on 2026-11-30**, with free read-only account checks. The other decisions are still open | Team lead, before code |
 | 1. Code | Launcher and job script, tested with a fake AWS client. The pull request is reviewed and merged. No AWS calls | Normal pull request rules |
-| 2. Account | The user already has an account with free credits. It is on the **Paid** plan (checked on 2026-11-30). **First, the user checks the credits' expiry date and covered services.** The user then sets up private storage and limited permissions, checks AWS's and SOP's terms, asks for quotas and adds billing alerts. **Storage may cost money** | The user approves any cost first |
+| 2. Account | The user already has an account with free credits. It is on the **Paid** plan (checked on 2026-11-30). **First, the user checks the credits' expiry date and covered services.** The user then sets up private storage and limited permissions, checks AWS's terms, asks for quotas and adds billing alerts. **Storage may cost money** | The user approves any cost first |
 | 3. Paid test | One short job on each computer type being compared. No results are used to choose a model | Team lead approves each plan and its highest cost |
 | 4. Rung 4 check and rung 5 | Approve the rung 4 check and rung 5 searches together, and any full runs. Then choose the winner using validation. Approve its folds or seeds separately | Team lead, before each batch of jobs |
 | 5. Rung 6 | Set the rung 5 winner's loss in the rung 6 configs and choose the computer. Approve the searches, full runs, and the winner's folds or seeds in separate batches | Team lead, before each batch of jobs |
@@ -52,7 +52,7 @@ The user then adds the other costs: pictures and results in S3, requests, data d
 ## Constitution Check
 
 - Tests first: no real AWS calls, keys, training or test data in automated tests.
-- Privacy: only approved SOP train and validation pictures leave the laptop, to private storage. Our documents say that SOP's official page gives no licence and that its pictures must never be redistributed. Whether they may be copied to private S3 storage has **not** been checked. **The team lead must check this and decide before uploading.** If it is not allowed, use a training service where it is allowed, or keep training locally.
+- Privacy: only approved SOP train and validation pictures leave the laptop, to private storage. Our documents say that SOP's official page gives no licence and that its pictures must never be redistributed. Whether they may be copied to private S3 storage has **not** been checked. On 2026-11-30 the team lead decided not to check, because this is a local course project. **That decision does not approve an upload, or say that the terms allow it.** If the team lead later decides not to upload them, use a training service where it is allowed, or keep training locally.
 - Experiments: "the test set is used once", "repeatable runs", "fair comparisons" and "report everything". Validation alone chooses settings. Speed: measured in the paid test.
 - Security: every permission must be as small as possible, and secrets stay outside the project. `RULES.md` asks for a second review of changes to what is sent to the cloud. On 2026-11-29 the team lead decided to continue without the team's review. The pull request says so, and never claims there was a review.
 

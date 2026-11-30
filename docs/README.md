@@ -292,7 +292,7 @@ Use a Mac or Linux computer. Run every command from the repository's main folder
 **1. Set up once, in the AWS website (the team lead).** The launcher never does these steps.
 
 - Check the credits: how much is left, when they expire, and **whether they cover SageMaker**. Check the latest bill, and add billing alerts. Alerts arrive late, so they are **not** a spending limit.
-- **Before any upload, check SOP's terms and decide whether its pictures may go in private S3 storage.** Nobody has checked this yet.
+- **SOP's pictures may go only in private S3 storage, and must never be shared publicly.** On 2026-11-30 the team lead decided not to check SOP's terms for this storage, because this is a local course project. Nobody has confirmed that the terms allow it. Each upload still needs its own approval.
 - Make one S3 bucket for this project in the chosen Region. Turn on all four "Block public access" settings and default encryption (SSE-S3). The launcher checks both.
 - Make one IAM role that only the SageMaker service (`sagemaker.amazonaws.com`) can use. Give it only the permissions below, replacing `BUCKET`, the Region and `zen` (the prefix). This follows [AWS's example for training jobs](https://docs.aws.amazon.com/sagemaker/latest/dg/sagemaker-roles.html), with tighter S3 access: the job can only read the packages, can write only in the `jobs` folder, and cannot delete anything.
 
