@@ -16,6 +16,7 @@ from zen_glasses.sagemaker.plan import (
     canonical_json,
     check_job_name,
     check_settings,
+    clean_line,
     create_request,
     exact_keys,
     job_prefix,
@@ -55,6 +56,18 @@ _TIMEOUTS = {
     ("sagemaker", "describe-training-job"): 45,
     ("sagemaker", "create-training-job"): 60,
     ("sagemaker", "stop-training-job"): 60,
+}
+# The AWS tool also uses its connection limit while it sends a file, so a pause longer than that limit stops
+# an upload. File transfers allow long pauses. Quick checks should fail quickly.
+_TRANSFERS = {"put-object", "get-object"}
+# The tool prints connection problems as plain text with the address. Show only these fixed messages.
+_CONNECTION_PROBLEMS = {
+    "Could not connect to the endpoint URL": "Could not connect to AWS.",
+    "Connect timeout on endpoint URL": "Could not connect to AWS in time.",
+    "Connection was closed before we received a valid response": (
+        "The connection to AWS closed before it answered."
+    ),
+    "Read timeout on endpoint URL": "AWS did not answer in time.",
 }
 # get-object is the only listed action that refuses --cli-input-json.
 _GET_OPTIONS = {
@@ -111,6 +124,13 @@ def _aws_error(service, action, stderr):
     if not isinstance(code, str):
         code = None
     if code not in _REJECTIONS:
+        # Nobody knows whether the action happened. AWS's own message can contain private details.
+        text = stderr.strip().removeprefix("aws: [ERROR]: ")
+        for start, message in _CONNECTION_PROBLEMS.items():
+            if text.startswith(start):
+                return AwsError(message)
+        if matches(code, r"[A-Za-z][A-Za-z0-9]{0,63}"):
+            return AwsError(f"AWS returned the error {clean_line(code)}, which the launcher does not know.")
         return AwsError("AWS returned an error without a recognized response code.")
     missing = (
         (service, action) == ("s3api", "head-object")
@@ -284,6 +304,7 @@ class Aws:
             self._validate_sagemaker(action, request)
         else:
             exact_keys(request, (), "identity request")
+        connect, read = ("300", "300") if action in _TRANSFERS else ("10", "30")
         command = [
             self._program,
             service,
@@ -297,9 +318,9 @@ class Aws:
             "--no-cli-pager",
             "--no-cli-auto-prompt",
             "--cli-connect-timeout",
-            "10",
+            connect,
             "--cli-read-timeout",
-            "30",
+            read,
             "--cli-error-format",
             "json",
         ]

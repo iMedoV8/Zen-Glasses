@@ -32,7 +32,7 @@ Run our existing training commands as SageMaker training jobs, several at a time
 - **FR-001 Launcher**: a small command outside the training code. It shows the plan by default, uses the AWS login set up on the user's computer, and never asks for, prints or saves keys.
 - **FR-001a Root sign-in**: on 2026-11-30 the team lead chose to use the account's root sign-in, after being told that it has almost full control of the account. Because AWS does not limit what root can do here, **our launcher must**:
   - It uses only the named profile, one Region, one private S3 bucket and folder, one job role, and a fixed list of AWS actions. A test makes it refuse everything else.
-  - It never changes users, roles, permissions, billing, quotas or account settings, and never touches resources that this task did not create. The user does any account setup.
+  - It never changes users, roles, permissions, billing, quotas or account settings, and never touches resources that this task did not create. The user does any account setup. **Exception:** on 2026-11-30 the team lead asked Claude to do the setup. Claude used the AWS command-line tool, not the launcher, to make one empty private bucket and one limited job role with the guide's permissions. Claude then read both back from AWS.
   - It deletes nothing. It may stop only a job it started, and only when the team lead asks.
   - Root sign-in details are never sent to a job, saved in the project, printed or logged. Jobs use their own limited role (FR-003).
 - **FR-002 Job script**: runs inside the job and calls our existing code. It does not copy or change how training works.

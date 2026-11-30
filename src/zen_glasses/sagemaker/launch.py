@@ -383,12 +383,15 @@ def _upload(aws, state, plan, packages_found):
     if _check_packages(plan.values) != packages_found:
         raise ValueError("Packages changed during the upload checks.")
     state.consume(plan)
-    for key, path, entry in missing:
+    for done, (key, path, entry) in enumerate(missing):
         try:
             aws.put_object(key, path, entry)
         except AwsError as error:
             if error.code not in ("412", "PreconditionFailed"):
-                raise
+                raise ValueError(
+                    f"{error} The upload stopped at {entry.name}. {done} of {len(missing)} new files were "
+                    "uploaded. This approval has been used, so another attempt needs a new one."
+                ) from None
             _checked_head(aws, key, entry)
     print("Both packages are present and verified in S3.")
 

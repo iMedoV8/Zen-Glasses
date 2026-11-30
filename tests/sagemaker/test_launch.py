@@ -315,6 +315,25 @@ def test_fr004_cannot_upload_later_packages_after_the_first_put_times_out(
     assert not (private_folder / "jobs").exists()
 
 
+def test_fr004_a_stopped_upload_says_how_much_was_uploaded(
+    launch_project, fake_aws, aws_identity, aws_bucket, private_folder, capsys
+):
+    cli, prepare, _, _ = launch_project
+    plan, path, approval = prepare("upload")
+    aws_identity()
+    aws_bucket()
+    _s3_ready(fake_aws, plan, present=False)
+    files = [item for _, group in _objects(plan) for item in group]
+    first = base64.b64encode(hashlib.sha256(files[0].read_bytes()).digest()).decode()
+    fake_aws.expect("s3api", "put-object", {"ChecksumSHA256": first})
+    fake_aws.expect("s3api", "put-object", stderr='aws: [ERROR]: Read timeout on endpoint URL: "x"')
+    assert cli("upload", path, "--start", "--approval", approval) == 1
+    message = capsys.readouterr().err
+    assert files[1].name in message and f"1 of {len(files)}" in message
+    assert "did not answer in time" in message and "approval has been used" in message
+    assert (private_folder / "used" / f"{plan.sha256}.json").is_file()
+
+
 def test_fr004_a_new_file_time_alone_does_not_block_a_start(commit_repo):
     """A restored or copied file gets a new time. Only changed contents may stop a start."""
     import os
