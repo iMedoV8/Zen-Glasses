@@ -119,7 +119,7 @@ The team lead chose DINOv3-small as the backbone for rungs 1–8 ([Decision 2](d
 | One fine-tuning epoch, SOP, DINOv3-small, last 2 blocks | About 8 min on the laptop (MPS) before picture loading, measured in [quick test "Training time"](quick-tests/training-time.md); full fine-tuning does not fit in the laptop's 16 GB; cloud GPU not measured yet |
 | Rung 0 (ResNet-18 from scratch, 20 epochs) | 4–8 h laptop |
 | Search per rung (20 trials × ~3 short epochs on subset) | 3–6 h |
-| Whole ladder | ~40–80 h in total → training runs in Kaggle or Colab notebooks ([Decision 11](design.md#decisions)); the quick test measures one epoch on each |
+| Whole ladder | ~40–80 h in total (an early estimate) → where training runs: [Decision 11](design.md#decisions); the quick test measures one epoch on each |
 
 ### 3.4 Threshold and export (`train-threshold`)
 
@@ -230,6 +230,8 @@ Signed forms are kept on paper or as a photo **outside the repository**.
 | Model weights | `runs/`, `artifacts/` (not in git) | Checksums recorded |
 
 Training runs in Kaggle or Colab notebooks, or on the team lead's Legion laptop for the rungs that fit ([Decision 11](design.md#decisions); [how](README.md#training-in-a-notebook-kaggle-or-colab)). Only SOP and Zen Lookalikes are uploaded there, never faces, voices or headset clips. Each notebook clones the repository at one commit, runs one config, and saves `metadata.json` (config, seeds, commit, versions, device, split hashes) with its outputs; the run folder is downloaded back into `runs/`. Either service may be used, whichever has GPU time left; the device is recorded.
+
+**Amazon SageMaker** may run rungs 5 and 6, plus rung 4's tuned setting for a fair comparison ([Decision 11](design.md#decisions)). It gets only SOP's training and validation pictures, in private storage, and never the test pictures, the test list, faces, voices or headset clips. No paid job starts before the team lead approves its cost. Plan: [`specs/119-sagemaker-training`](../specs/119-sagemaker-training/plan.md).
 
 **Releasing Zen Lookalikes** (on Hugging Face or Kaggle, with its datasheet) needs three things first: the team lead approves; every item owner agrees; a person checks every crop for people, faces, reflections of people, addresses or personal screens. Nothing else is released.
 

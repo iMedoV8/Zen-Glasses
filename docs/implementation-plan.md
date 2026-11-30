@@ -3817,7 +3817,7 @@ Tick these together at the very end. When every box is ticked, the project is do
 
 | Risk | What we do before | If it happens |
 |---|---|---|
-| Training is too slow for the ladder to finish in time | Quick test "Training time"; cache frozen features; search on a subset | Spread long runs over Kaggle and Colab (Decision 11); fewer search trials, never fewer rungs |
+| Training is too slow for the ladder to finish in time | Quick test "Training time"; cache frozen features; search on a subset | Spread long runs over Kaggle, Colab, the Legion and, for rungs 5 and 6, SageMaker within an approved budget (Decision 11); fewer search trials, never fewer rungs |
 | Our lookalikes are too easy, so training shows no gain | Quick test "Lookalike difficulty" | Pick harder items before recording |
 | Too little own data by the data milestone | Book the recording sessions early (stages 2–3) | Record extra sessions; SOP stays the main dataset |
 | Phone streaming lags | Quick test "Phone streaming"; private hotspot | 2–3 pictures a second, or the laptop webcam as the "glasses" |
