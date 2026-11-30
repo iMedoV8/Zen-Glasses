@@ -246,7 +246,7 @@ def _archive_size(payload):
 
 
 def build_picture_package(
-    data_dir: Path, train_list: Path, val_list: Path, out: Path, max_archive_bytes: int = 500_000_000
+    data_dir: Path, train_list: Path, val_list: Path, out: Path, max_archive_bytes: int = 50_000_000
 ) -> Package:
     """Stream only the named pictures into size-limited plain tar archives."""
     out = Path(out)
