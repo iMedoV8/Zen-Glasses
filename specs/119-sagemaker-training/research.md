@@ -41,7 +41,22 @@ The GPU is an NVIDIA L4 with 23.7 GB and **native bf16**. Our packages installed
 | Rung 6, full fine-tuning, triplet | Completed | 0.697 s | 0.661 s | 51% | 11.9 (13.9) |
 | Rung 6, full fine-tuning, SupCon (2 views) | **Out of memory** | – | – | – | 20.6 (23.4) when it failed |
 
-- **Picture loading was too slow.** The team lead approved fixing it before any training ([task 123](../123-picture-loading/spec.md)). These times are from before that fix. The new speed on AWS has not been measured.
-- **Full fine-tuning with SupCon did not fit** with 64 × 4 pictures. Smaller batches were not tested. This matters only if SupCon wins rung 5. Then the team lead must change the plan for the whole rung before its scores are seen. A G5 GPU also has 24 GB, so it would probably run out too, but this was not tested.
+- **Picture loading was too slow.** The team lead approved fixing it before any training ([task 123](../123-picture-loading/spec.md)). These times are from before that fix. The second paid test below shows the new times.
+- **Full fine-tuning with SupCon did not fit** with 64 × 4 pictures. Smaller batches were not tested. This matters only if SupCon wins rung 5. The team lead decided what to do before any scores were seen: if SupCon wins, all of rung 6 uses at most 32 × 4 ([Decision 21](../../docs/design.md#decisions)). With two views, that is 256 images per step, as many as the full triplet set-up that fitted. **It has not been tested.** A G5 GPU also has 24 GB, so it would probably run out too, but this was not tested.
 - **The G5 test has not been run.** It needs its own plan and approval.
 - **Uploads:** two approved uploads stopped partway (tasks 121 and 122). In the first, only the 3 code files arrived, and its exact cause is not known. The second stopped because the laptop's lid was closed. The third worked: all 38 files match the local ones in size, SHA-256 and encryption. The last 36 files took about 10 minutes.
+
+## Second paid test: same setup, new picture loading, 2026-12-01
+
+The team lead approved the code upload (3 files, up to $0.01) and this test (up to $0.72). Both worked. Job `zen-test-g6-2-gpu` ran commit `6014ad3`, with the same computer type, image, pictures and starting weights as the first test. **Our code was the only planned difference.** AWS reported **270 billable seconds**, or about $0.09 for the computer. The job waited about 14 minutes for a computer, which was not in the billable time. The two tests together used about $0.19 of computer time. **The AWS bill has not been checked.** The test made no score and kept no model. The downloaded files matched their hashes. They are not in git.
+
+| Set-up | Loading before → now | Training step before → now | 20 epochs before → best case now |
+|---|---|---|---|
+| Rung 5, triplet | 0.697 → **0.382 s** (1.8 times faster) | 0.292 → 0.293 s | 69 → 27 min |
+| Rung 5, SupCon | 1.200 → **0.700 s** (1.7 times faster) | 0.588 → 0.591 s | 125 → 49 min |
+| Rung 6, full fine-tuning, triplet | 0.697 → **0.386 s** (1.8 times faster) | 0.661 → 0.663 s | 95 → 46 min |
+| Rung 6, full fine-tuning, SupCon | **Out of memory again** (20.6 GB allocated) | – | – |
+
+- **The last column is an estimate.** It uses 209 batches of 256 pictures per epoch. "Before" adds loading and the training step. "Best case now" uses only the slower of the two, as if loading ahead worked perfectly. The paid test does not load ahead, so this has **not** been measured on AWS. It also leaves out validation, start-up, storage, logs and taxes.
+- For both rung 5 set-ups, loading is still slower than the GPU step, so the GPU will still wait sometimes. Rung 6's full triplet set-up is now limited by the GPU.
+- Each test ran once, on one computer, with 20 measured steps for each set-up. The medians do not show how much times vary between jobs.

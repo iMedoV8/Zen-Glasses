@@ -1027,7 +1027,7 @@ def test_model_learns_one_batch_by_heart():
 
 **Ask Claude Code** (task 106, short name `settings-search`):
 
-> Settings search and cross-checks (`train-tune-on-validation`): Optuna with the TPE sampler and the median pruner, at most 20 trials per rung, on 30% of the SOP training products, objective = validation Recall@1; the search space is stored in each rung's config. The launcher refuses `split: test` in search mode. For a rung's final setting: 3 class-disjoint folds over the training products (mean and spread of validation Recall@1), then seeds 0, 1 and 2. Settings and results of every trial are saved in the run folder. Details: `docs/training-and-data.md` §3.1–3.2.
+> Settings search and cross-checks (`train-tune-on-validation`): Optuna with the TPE sampler and the median pruner, at most 20 trials for each version, on 30% of the SOP training products, objective = validation Recall@1; the search space is stored in each rung's config. The launcher refuses `split: test` in search mode. For a rung's final setting: 3 class-disjoint folds over the training products (mean and spread of validation Recall@1), then seeds 0, 1 and 2. Settings and results of every trial are saved in the run folder. Details: `docs/training-and-data.md` §3.1–3.2.
 
 **Steps:**
 1. Run the search for rung 4. Note the best settings.
@@ -1123,10 +1123,11 @@ def product_folds(product_ids: list[int], n_folds: int = 3, seed: int = 0) -> li
 > Rung 5 (`train-ladder`): compare contrastive, triplet, multi-similarity, ArcFace and SupCon on the rung 4 setup, using `pytorch-metric-learning` (check its licence) and keeping the prototype's own triplet loss as a cross-check test. One config per loss in `configs/rung5/`, each with its search space from `docs/training-and-data.md` §2.3. Every loss gets the same search budget. Save results for all five, not only the winner.
 
 **Steps:**
-1. Run the search for each loss with the same budget (fewer trials each if time is short, but equal for all).
-2. Train the winner with seeds 0, 1 and 2.
-3. Ask the data worker for the paired comparison of the winner against rung 4 on validation (Phase 2.3 code).
-4. Add all five rows to the ladder table.
+1. Run the search for each loss, with up to 20 trials each ([Decision 21](design.md#decisions)).
+2. Give every loss one full run with its best search settings. The highest full-run validation Recall@1 wins.
+3. Run the 3 folds, then seeds 0, 1 and 2, for the winner only.
+4. Ask the data worker for the paired comparison of the winner against rung 4 on validation (Phase 2.3 code).
+5. Add all five rows to the ladder table.
 
 **Code to start from.** One line per loss, from `pytorch-metric-learning`:
 
@@ -1163,7 +1164,7 @@ For SupCon, each picture appears twice in the batch, with two different augmenta
 
 **Done when:**
 - [ ] Task merged
-- [ ] All five losses have validation scores; the winner has 3 seeds
+- [ ] All five losses have full-run validation scores; the winner has 3 folds and 3 seeds
 - [ ] The winner and the reason are written in the ladder table notes
 
 **Rules it touches:** fair comparisons (same budget for each loss); report everything.
@@ -1184,9 +1185,11 @@ For SupCon, each picture appears twice in the batch, with two different augmenta
 > Rung 6 (`train-ladder`): with the best loss from rung 5, compare last-2-blocks, full fine-tuning and LoRA with rank 4, 8 and 16, each with and without layer-wise learning-rate decay (0.65–0.9 per block). LoRA through the `peft` library or a small wrapper of our own (the plan decides; check the licence). One config per variant in `configs/rung6/`. Record the number of trained weights and the training time of each variant.
 
 **Steps:**
-1. Run every variant with the same budget.
-2. Train the winner with seeds 0, 1 and 2.
-3. Add all rows, with trained-weight counts and times, to the ladder table.
+1. If SupCon won rung 5, first limit the batch search in all 10 configs to 16 or 32 products ([Decision 21](design.md#decisions)).
+2. Run the search for each variant, with up to 20 trials each.
+3. Give every variant one full run with its best search settings. The highest full-run validation Recall@1 wins.
+4. Run the 3 folds, then seeds 0, 1 and 2, for the winner only.
+5. Add all rows, with trained-weight counts and times, to the ladder table.
 
 **Code to start from.** Counting trainable weights, for the comparison table:
 
@@ -1225,7 +1228,7 @@ optimizer = torch.optim.AdamW(
 
 **Done when:**
 - [ ] Task merged
-- [ ] All variants scored; the winner has 3 seeds
+- [ ] All variants have full-run validation scores; the winner has 3 folds and 3 seeds
 
 **Rules it touches:** fair comparisons; speed target `speed-rung-training`.
 

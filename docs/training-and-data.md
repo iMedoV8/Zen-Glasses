@@ -103,12 +103,14 @@ The team lead chose DINOv3-small as the backbone for rungs 1–8 ([Decision 2](d
 
 ### 3.1 Settings search (`train-tune-on-validation`)
 
-- Optuna TPE sampler, median pruner, at most 20 trials per rung, on a **class subset** of SOP training (about 30% of products) to fit the time budget. The objective is validation Recall@1.
+- Optuna TPE sampler, median pruner, at most 20 trials for **each version**, on a **class subset** of SOP training (about 30% of products) to fit the time budget. The objective is validation Recall@1. Each of rung 5's 5 losses and rung 6's 10 styles is a version. The other searched rungs have one version ([Decision 21](design.md#decisions)).
 - The search space of each rung is stored in its config. The search never reads test data: the launcher refuses `split: test` in search mode.
 
 ### 3.2 Cross-checks (cross-validation)
 
-- SOP: 3 class-disjoint folds over the training products, for the final setting of rungs 3–7 (mean ± spread of validation Recall@1). The test set is scored once.
+- SOP: 3 class-disjoint folds over the training products, for the final setting of rungs 3–7 (mean ± spread of validation Recall@1). In rungs 5 and 6, that is **only the winner**. The test set is scored once.
+- **Choosing the winner in rungs 5 and 6** ([Decision 21](design.md#decisions)): every version gets one full run with its best search settings. The highest validation Recall@1 from these full runs wins. Search scores do not choose the winner, because they come from 30% of the products and 3 epochs. Only then does the winner get its 3 folds and its seeds 0, 1 and 2.
+- **If SupCon wins rung 5:** all 10 rung 6 versions may use only 16 or 32 products per batch (at most 32 × 4 pictures). This was decided before any rung 5 or 6 score, because full fine-tuning with SupCon ran out of memory at 64 × 4 in the paid tests. Make this change in all 10 configs before any rung 6 search. Otherwise, the rung 6 search choices stay as they are.
 - Zen Lookalikes: leave-one-session-out over the training sessions (s1, s2, s3) to tune rung 8. Session s4 stays test-only.
 
 ### 3.3 Time budget (estimates, checked in quick test "Training time")
@@ -118,7 +120,7 @@ The team lead chose DINOv3-small as the backbone for rungs 1–8 ([Decision 2](d
 | Frozen feature extraction (rungs 1–2), SOP | < 1 h, cached once |
 | One fine-tuning epoch, SOP, DINOv3-small, last 2 blocks | About 8 min on the laptop (MPS) before picture loading, measured in [quick test "Training time"](quick-tests/training-time.md); full fine-tuning does not fit in the laptop's 16 GB; cloud GPU not measured yet |
 | Rung 0 (ResNet-18 from scratch, 20 epochs) | 4–8 h laptop |
-| Search per rung (20 trials × ~3 short epochs on subset) | 3–6 h |
+| Search for one version (20 trials × ~3 short epochs on subset) | 3–6 h |
 | Whole ladder | ~40–80 h in total (an early estimate) → where training runs: [Decision 11](design.md#decisions); the quick test measures one epoch on each |
 
 ### 3.4 Threshold and export (`train-threshold`)
@@ -322,7 +324,7 @@ s4 and the headset clips are recorded last and not opened until the final evalua
 "Trained weights" is how many numbers the rung changed in training; "ms per picture" is the time to make one fingerprint on the demo laptop (median of 200 pictures). A more accurate rung that is too slow for the live view is reported honestly as that.
 
 Also:
-- a detail table for rungs 5 and 6 (validation Recall@1 as 3-fold mean ± spread, SOP test, lookalike test, training time);
+- a detail table for rungs 5 and 6 (every version: full-run validation Recall@1, SOP test, lookalike test and training time; winners only: validation Recall@1 as 3-fold mean ± spread);
 - a domain-gap table (SOP test clean vs headset, per rung);
 - a live-trials table (right, wrong, missed, share with Wilson interval);
 - **results by condition** for rung 1 and the final rung on the lookalike and headset tests: lookalike Recall@1 with its interval for each lookalike group, each recording session (its room and light), small items (short side under 96 pixels) and items cut off by the picture edge. One number hides where training helps; this table shows it;
