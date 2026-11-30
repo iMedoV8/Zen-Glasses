@@ -254,6 +254,63 @@ def test_fr001a_accepts_the_homebrew_tool_but_not_one_inside_this_project(
         aws_module.Aws(settings_data, fake_aws)
 
 
+@pytest.mark.parametrize("action", ["put-object", "get-object", "head-object"])
+def test_fr001_only_file_transfers_allow_long_pauses(settings_data, fake_aws, private_folder, action):
+    """The real AWS tool also uses its connection limit while it sends a file."""
+    from zen_glasses.sagemaker.aws import Aws, Object, checksum
+
+    aws = Aws(settings_data, fake_aws)
+    key, sha = "zen/test/packages/code-" + "b" * 64 + "/manifest.json", "a" * 64
+    if action == "put-object":
+        path = private_folder / "manifest.json"
+        path.write_bytes(b"data")
+        fake_aws.expect("s3api", action, {"ChecksumSHA256": checksum(sha)})
+        aws.put_object(key, path, Object("manifest.json", 4, sha))
+    elif action == "get-object":
+        aws.own_jobs(["zen-batch-job"])
+        etag = '"' + "f" * 32 + '"'
+        reply = {"ContentLength": 4, "ETag": etag, "ContentRange": "bytes 0-3/4"}
+        fake_aws.expect("s3api", action, reply, body=b"data")
+        aws.get_object(
+            "zen/test/jobs/zen-batch-job/checkpoints/log.txt",
+            private_folder / "log.txt",
+            Object("log.txt", 4, etag=etag),
+        )
+    else:
+        fake_aws.expect("s3api", action, {})
+        aws.head_object(key)
+    command = fake_aws.calls[0][2]
+    limits = [command[command.index(f"--cli-{kind}-timeout") + 1] for kind in ("connect", "read")]
+    assert limits == (["10", "30"] if action == "head-object" else ["300", "300"])
+
+
+@pytest.mark.parametrize(
+    ("stderr", "shown"),
+    [
+        # The real AWS tool 2.42.7 printed these four, with a local address instead of this one.
+        ('aws: [ERROR]: Read timeout on endpoint URL: "https://secret-place/x"', "did not answer in time"),
+        (
+            "aws: [ERROR]: Connection was closed before we received a valid response from endpoint URL: "
+            '"https://secret-place/x".',
+            "connection to AWS closed",
+        ),
+        ('aws: [ERROR]: Could not connect to the endpoint URL: "https://secret-place/x"', "not connect"),
+        ('{"Code": "RequestTimeout", "Message": "secret-place 123456789012"}', "RequestTimeout"),
+        ('{"Code": "123456789012", "Message": "secret-place"}', "recognized"),
+        ('{"Code": "bad code https://secret-place", "Message": "x"}', "recognized"),
+        ("secret-place 123456789012", "recognized"),
+    ],
+)
+def test_fr002_failures_say_what_happened_without_private_details(settings_data, fake_aws, stderr, shown):
+    from zen_glasses.sagemaker.aws import Aws, AwsError
+
+    fake_aws.expect("s3api", "head-object", stderr=stderr)
+    with pytest.raises(AwsError, match=shown) as error:
+        Aws(settings_data, fake_aws).head_object("zen/test/packages/code-" + "b" * 64 + "/manifest.json")
+    assert error.value.uncertain and not error.value.missing
+    assert all(word not in str(error.value) for word in ("secret-place", "https", "123456789012"))
+
+
 def test_fr004_slow_connections_have_time_to_move_each_file():
     """One file has an hour, and picture archives are small enough for a 1 Mbit/s connection."""
     import inspect

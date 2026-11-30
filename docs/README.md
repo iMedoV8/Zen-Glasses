@@ -381,7 +381,7 @@ uv run --no-sync python -m zen_glasses.sagemaker.launch upload PLAN.yaml --start
 uv run --no-sync python -m zen_glasses.sagemaker.launch train PLAN.yaml --start --approval APPROVAL.json
 ```
 
-The pictures take about 1.7 GB in 35 files, so a 1 Mbit/s upload takes about 4 hours. Keep the laptop open and plugged in. If an upload stops, a new approval sends only the missing files. The launcher never waits and starts jobs later: it refuses a batch that would go over a limit.
+The pictures take about 1.7 GB in 35 files, so a 1 Mbit/s upload takes about 4 hours. Keep the laptop open and plugged in, and **do not run large downloads or other uploads at the same time**. A file can pause for up to 5 minutes. If an upload stops, the launcher says why, if it can, and how many new files were uploaded. Then a new approval sends only the missing files. The launcher never waits and starts jobs later: it refuses a batch that would go over a limit.
 
 **7. Watch, stop and download.**
 
