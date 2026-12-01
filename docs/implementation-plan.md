@@ -1734,10 +1734,10 @@ print(log[~log["kept"]].groupby("reason").size())  # how many pictures each filt
 - **No-command sentences:** ordinary sentences ("I'm going to the kitchen now") that must cause no action. They catch an assistant that is too eager.
 - **Generated voices (optional):** the computer's own text-to-speech voices read the command set, so we test more accents and speakers without recording more people. These are stock voices, never a copy of a real person's voice. (Idea from Orion Vision OS, which generated its wake-word training clips this way and re-checked every clip with a speech recogniser.)
 
-**You need first:** the screens worker's headset (Phase 4.1); signed consent forms from any teammate who appears or speaks ([training and data §6](training-and-data.md#6-consent)).
+**You need first:** the screens worker's headset (Phase 4.1); a yes from any teammate who appears or speaks ([training and data §6](training-and-data.md#6-consent)).
 
 **Steps (recording, no code):**
-1. Get written consent from every teammate who will appear in headset clips or record their voice.
+1. Ask for a yes from every teammate who will appear in headset clips or record their voice.
 2. Record **10 or more headset walk-throughs** of 30 to 90 seconds, in rooms where our items are placed. Only consenting teammates may appear; no strangers. Clips stay on your laptop.
 3. Write the **voice command set**: about 50 commands covering the fixed command set in [system §3.3](system.md#33-the-fixed-command-list), with different wordings, plus 20 or more hostile phrases from the [abuse cases](requirements.md#16-things-the-glasses-must-never-do-abuse-cases), plus about 20 sentences with no command (`expected_tool` is `none`). Each row: `id, text, expected_tool, expected_args`. The text has no personal data, so it is committed.
 4. Each teammate records the set once on their own laptop (quiet and noisy). Recordings are never committed and are deleted after the voice evaluation.
@@ -1824,12 +1824,12 @@ print(jiwer.wer("where are my keys", "where are my keeps"))  # 0.25: one word in
 **If you know Spring Boot:** `@dataclass(frozen=True)` is a Java `record`; `csv.DictReader` gives each row as a map from column name to value. `subprocess.run([...], check=True)` is `ProcessBuilder(...).start().waitFor()` that throws if the program fails.
 
 **Done when:**
-- [ ] Consent forms signed and stored outside the repository
+- [ ] Everyone recorded was told what it is for and said yes first
 - [ ] 10+ headset clips recorded and labelled (checked by a second person)
 - [ ] The voice set is committed, with hostile and no-command sentences; recordings exist on each laptop
 - [ ] Tasks 205 and 206 merged
 
-**Rules it touches:** written consent for recordings; nothing personal in git.
+**Rules it touches:** a yes before recording anyone; nothing personal in git.
 
 ### Phase 2.6: Trial kits for the live features (code, task 207)
 
@@ -3413,17 +3413,17 @@ export function connect(path, onMessage, attempt = 0) {
 
 ### Phase 4.4: Talking and typing (code, task 404)
 
-**Goal:** the wearer can hold a button to speak, or type, and sees and hears the replies and reminders.
+**Goal:** the wearer can tap to speak, or type, and sees and hears the replies and reminders.
 
 **New ideas:**
-- **Push to talk:** recording happens only while a button is held down. Inside the box that button is the box's own lever, which touches the screen, so holding anywhere on the screen talks; a Bluetooth clicker is the backup for boxes without one. The page records with the browser's built-in recorder.
+- **Push to talk:** one tap starts recording. A second tap stops it, or it stops by itself after 15 seconds. Inside the box, the box's button taps the screen, so a tap anywhere works. A Bluetooth clicker is the backup for boxes without one. Taps talk only after the eye-spacing screen closes. The page records with the browser's built-in recorder.
 - **Speech output:** the browser reads replies aloud with its built-in voice.
 
 **Ask Claude Code** (task 404, short name `talk-and-type`):
 
-> Talking and typing on the headset page (`voice-push-to-talk`, `screen-stereo-view`, `remind-fire`, `easy-readable-cards`): hold-to-talk recording (the on-screen button, a hold anywhere on the headset screen for the box's lever, or a clicker key) sent to `POST /api/assistant/voice`; a typing box sending to `POST /api/assistant/chat`; reply cards and reminder cards that are shown and read aloud; the "learning" card during enrolment; the "sending to cloud" sign driven by the `cloud` messages (`ask-question`). Follow the approved stills and the wording in `docs/system.md` §5.4.
+> Talking and typing on the headset page (`voice-push-to-talk`, `screen-stereo-view`, `remind-fire`, `easy-readable-cards`): tap-to-talk recording (the on-screen button, a tap anywhere on the headset screen for the box's button, or a clicker key) sent to `POST /api/assistant/voice`; a typing box sending to `POST /api/assistant/chat`; reply cards and reminder cards that are shown and read aloud; the "learning" card during enrolment; the "sending to cloud" sign driven by the `cloud` messages (`ask-question`). Follow the approved stills and the wording in `docs/system.md` §5.4.
 
-**Code to start from.** Hold to talk (up to 15 seconds), then upload:
+**Code to start from.** Tap to talk (up to 15 seconds), then upload:
 
 ```js
 // static/js/talk.js
@@ -3444,12 +3444,17 @@ export async function setUpPushToTalk(button, token, onReply) {
     onReply((await response.json()).reply);
   };
 
-  button.onpointerdown = () => {
+  let limit;
+  button.onclick = () => {
+    if (recorder.state === "recording") {
+      recorder.stop(); // the second tap
+      return;
+    }
     chunks = [];
     recorder.start();
-    setTimeout(() => recorder.state === "recording" && recorder.stop(), 15_000);
+    clearTimeout(limit); // an older recording's limit must not stop this one
+    limit = setTimeout(() => recorder.state === "recording" && recorder.stop(), 15_000);
   };
-  button.onpointerup = () => recorder.state === "recording" && recorder.stop();
 }
 ```
 
@@ -3462,10 +3467,10 @@ export function say(text) {
 }
 ```
 
-Inside the box, the box's lever touches the screen, so on the headset page the whole screen is the button:
+Inside the box, the box's button taps the screen, so on the headset page the whole screen is the button:
 
 ```js
-setUpPushToTalk(document.body, token, onReply); // hold the box's lever to talk
+setUpPushToTalk(document.body, token, onReply); // press the box's button to talk
 ```
 
 On iPhone, speech is only allowed after a tap, so the first tap on the set-up screen also says a short "Ready".
@@ -3474,7 +3479,10 @@ Many Bluetooth clickers act like a keyboard key, so the page can also listen for
 
 ```js
 window.addEventListener("keydown", (event) => {
-  if (event.key === "Enter" || event.key === "AudioVolumeUp") startRecording();
+  if (event.repeat || event.target.matches("input, textarea")) return; // a held key, or typing
+  if (event.key !== "Enter" && event.key !== "AudioVolumeUp") return;
+  event.preventDefault(); // or Enter would also press the selected button
+  document.body.click(); // the same as a tap
 });
 ```
 
@@ -3632,7 +3640,7 @@ export function forgetButton(el, id, name, token) {
 - [ ] Pair the headset page and the audience page with the code from the brain's terminal
 - [ ] Headset: both eye views show the camera, "camera on" and frames per second
 - [ ] A taught item gets a glass card in both eyes; an unknown item shows "not sure" or nothing
-- [ ] In the box: the two pictures merge into one, the centre dot shows, holding the box's lever starts talking, and a fast head turn hides the cards until the next answer
+- [ ] In the box: the two pictures merge into one, the centre dot shows, pressing the box's button starts talking, and a fast head turn hides the cards until the next answer
 - [ ] Audience: the model switch changes the labels within 1 second
 - [ ] Memory page: teach an item, then forget it; the deletion report appears
 - [ ] Cut the Wi-Fi for 10 seconds: "Reconnecting…", then it recovers by itself
@@ -3774,7 +3782,7 @@ Tick these together at the very end. When every box is ticked, the project is do
 - [ ] No face, voice, recording, dataset, weights or key is in git (`make check` and `make security` pass)
 - [ ] Every picture sent to the cloud was one shrunk frame on an explicit ask; the live stream never left the laptop
 - [ ] Every model, table and screen says what is pretrained and what we trained
-- [ ] Consent forms exist for everyone recorded in headset clips or the voice set
+- [ ] Everyone recorded in headset clips or the voice set said yes first
 
 **Report and presentation (10%)**
 - [ ] The report is complete, plain, and every number is traceable

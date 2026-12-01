@@ -195,29 +195,28 @@ Problems met while cleaning go into the data report (the data milestone asks for
 | Situation | Consent needed |
 |---|---|
 | Being enrolled as a person in the glasses | No ([Decision 18](design.md#decisions)) |
-| Appearing in headset clips | Yes, written |
-| Voice recordings for the voice set | Yes, written |
+| Appearing in headset clips | Yes: a simple yes, spoken or in a message |
+| Voice recordings for the voice set | Yes: a simple yes, spoken or in a message |
 | Items recorded for Zen Lookalikes | The owner agrees the item may be published |
 
+Tell each person this before recording them, then ask for a yes. No signed form is needed.
+
 ```text
-Zen Glasses — CS366 course project · Consent form
+Zen Glasses (CS366 course project) would like to do one or both of these:
+- record you in headset test clips (kept on the team's laptops, never published)
+- record your voice reading test commands (deleted after evaluation, never published)
 
-I, ____________________, agree that the Zen Glasses team may:
-[ ] record me in headset test clips (kept on the team's laptops, never published)
-[ ] record my voice reading test commands (deleted after evaluation, never published)
-
-I understand that:
-- my voice recordings for the test set stay on the team's laptops;
+Please know that:
+- your voice recordings for the test set stay on the team's laptops;
 - when the wearer asks the glasses a question about what they see, one picture may be sent to a cloud AI service without blurring; this is shown on screen while it happens;
-- I can ask for my data to be deleted at any time ("forget"), and it will be deleted within 24 hours;
-- my face data is deleted at the latest when the course ends: ____ (date);
+- you can ask for your data to be deleted at any time ("forget"), and it will be deleted within 24 hours;
+- your face data is deleted at the latest when the course ends: ____ (date);
 - taking part is voluntary and does not affect any grade.
 
-Signature: ____________________   Date: __________
-Team contact: ____________________
+Is that OK?
 ```
 
-Signed forms are kept on paper or as a photo **outside the repository**.
+If they say no, or do not answer, do not record them.
 
 ## 7. Storage, release and deletion
 
