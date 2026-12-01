@@ -10,7 +10,13 @@ from time import monotonic
 import numpy as np
 
 from zen_glasses.perception.detect import Detector, square_crop
-from zen_glasses.perception.faces import FaceModels, FaceRecognition, PersonDetection
+from zen_glasses.perception.faces import (
+    FaceCapture,
+    FaceModels,
+    FaceRecognition,
+    PersonDetection,
+    PreparedPerson,
+)
 from zen_glasses.perception.gallery import Gallery
 from zen_glasses.perception.matcher import ModelSlot, ObjectMatcher, TrainedBy
 from zen_glasses.perception.teaching import (
@@ -139,7 +145,7 @@ class PerceptionPipeline:
                 return
             words = {item.kind for item in self._items.values()}
             capture = self._active_capture()
-            if capture is not None:
+            if capture is not None and not isinstance(capture, FaceCapture):
                 words.add(capture.kind)
             try:
                 self._set_prompts(sorted(words))
@@ -185,6 +191,16 @@ class PerceptionPipeline:
                 gallery._vectors, gallery._entities = vectors, entities
             self._items = prepared.items
 
+    def prepare_person(self, name: str, vectors: list[np.ndarray]) -> PreparedPerson:
+        with self._lock:
+            if self.faces is None:
+                raise ModelNotReady
+            return self.faces.prepare_person(name, vectors)
+
+    def publish_person(self, prepared: PreparedPerson) -> None:
+        with self._lock:
+            self.faces.publish_person(prepared)
+
     def start_capture(
         self, capture: Capture, connection: Event | None, kind: str | None, track_id: int | None
     ) -> None:
@@ -206,11 +222,30 @@ class PerceptionPipeline:
             capture.registered()
             self._capture = capture
 
+    def start_face_capture(
+        self, capture: FaceCapture, connection: Event | None, track_id: int | None
+    ) -> None:
+        with self._lock:
+            if self.faces is None or self.detector is None or self.active_slot not in self.models:
+                raise ModelNotReady
+            if capture.cancelled.is_set() or (connection is not None and connection.is_set()):
+                raise ValueError("The headset disconnected. Try again.")
+            if track_id is not None:
+                box = self.faces.latest.get(track_id)
+                if connection is None or connection is not self._track_connection or box is None:
+                    raise ValueError("Choose a track from the latest picture on the connected headset.")
+                capture.track_id, capture.box = track_id, box
+            capture.connection = connection
+            capture.registered()
+            self._capture = capture
+
     def clear_capture(self, capture: Capture, *, refresh: bool = True) -> None:
         with self._lock:
+            if isinstance(capture, FaceCapture):
+                capture.clear_reference()
             if self._capture is capture:
                 self._capture = None
-                if refresh:
+                if refresh and not isinstance(capture, FaceCapture):
                     self._set_prompts(sorted({item.kind for item in self._items.values()}))
 
     def _active_capture(self) -> Capture | None:
@@ -231,13 +266,19 @@ class PerceptionPipeline:
                 raise ModelNotReady
             model = self.models[self.active_slot]
             capture = self._active_capture()
-            collecting = capture is not None and not capture.complete.is_set()
-            if collecting and not capture.before_prompts():
+            face_capture = capture if isinstance(capture, FaceCapture) else None
+            item_capture = capture if face_capture is None else None
+            collecting = item_capture is not None and not item_capture.complete.is_set()
+            if collecting and not item_capture.before_prompts():
                 items = self._recognize(frame, model, None, arrived_at)[0]
-                teaching = CaptureUpdate(capture, error=TIMEOUT)
+                teaching = CaptureUpdate(item_capture, error=TIMEOUT)
             else:
-                items, teaching = self._recognize(frame, model, capture, arrived_at)
-            people = self.faces.recognize(frame, arrived_at) if self.faces is not None else []
+                items, teaching = self._recognize(frame, model, item_capture, arrived_at)
+            people = []
+            if self.faces is not None:
+                people, face_teaching = self.faces.recognize(frame, arrived_at, face_capture)
+                if face_capture is not None:
+                    teaching = face_teaching
             return FrameResult(items, model.name, model.trained_by, teaching, people)
 
     def _set_prompts(self, prompts: list[str]) -> None:

@@ -3,21 +3,32 @@
 import logging
 import os
 import stat
-from collections.abc import Iterator
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field, replace
 from hashlib import sha256
-from math import isfinite
+from math import ceil, floor, isfinite
 from pathlib import Path
+from threading import Event
 
 import cv2
 import numpy as np
 
-from zen_glasses.perception.fingerprints import FACE_DIM, fingerprint_bytes, read_face_fingerprint
+from zen_glasses.perception.fingerprints import (
+    FACE_DIM,
+    FACE_EXAMPLES,
+    fingerprint_bytes,
+    read_face_fingerprint,
+)
 from zen_glasses.perception.gallery import Gallery
-from zen_glasses.perception.tracker import Box, Tracker, visible_box
+from zen_glasses.perception.teaching import MIN_SHARPNESS, MIN_SIDE, Capture, CaptureUpdate
+from zen_glasses.perception.tracker import MAX_MISSED_FRAMES, MIN_OVERLAP, Box, Tracker, iou, visible_box
 
 logger = logging.getLogger(__name__)
 MAX_RECOGNIZED_FACES = 5
+FACE_LOST = "I lost track of the face. Try again with just that person in view."
+FACE_TIMEOUT = "I did not get 10 clear pictures of the face in time. Try again."
+FACE_CHANGED = "The face changed while I was learning it. Try again with just that person in view."
+FACE_MODEL_FAILURE = "I could not learn the face. Try again."
 FACE_MODEL_FILES = {
     "YuNet": (
         "yunet/face_detection_yunet_2026may.onnx",
@@ -135,6 +146,82 @@ class PersonDetection:
     confirmed_since: float | None = None
 
 
+class FaceCapture(Capture):
+    def __init__(self, clock: Callable[[], float]):
+        super().__init__(clock)
+        self.connection: Event | None = None
+        self._reference: Gallery | None = None
+
+    def before_prompts(self) -> bool:
+        left = self.seconds_left()
+        return left is None or left > 0
+
+    def after_prompts(self) -> None:
+        # Faces use the deadline from registration because there are no detector words to load.
+        pass
+
+    def stopped(self) -> bool:
+        return (
+            self.cancelled.is_set()
+            or self.complete.is_set()
+            or (self.connection is not None and self.connection.is_set())
+        )
+
+    def clear_reference(self) -> None:
+        self._reference = None
+
+    def follow_face(self, boxes: list[Box], track_ids: list[int]) -> tuple[int | None, str | None]:
+        if self.box is None:
+            if not boxes:
+                return None, None
+            self.track_id, self.box = track_ids[0], boxes[0]
+
+        if any(track_id != self.track_id for track_id in track_ids):
+            self._alone = False
+        chosen = next((index for index, track_id in enumerate(track_ids) if track_id == self.track_id), None)
+        if chosen is None or iou(self.box, boxes[chosen]) < MIN_OVERLAP:
+            self._missed += 1
+            return None, FACE_LOST if self._missed > MAX_MISSED_FRAMES else None
+
+        box = boxes[chosen]
+        if any(iou(box, other) >= MIN_OVERLAP for index, other in enumerate(boxes) if index != chosen):
+            return None, FACE_LOST
+        if self._missed and not self._alone:
+            # The tracker can reuse a track after a gap when another face was in view.
+            return None, FACE_LOST
+        self._missed = 0
+        self.box = box
+        return chosen, None
+
+    def matches_first(self, blob: bytes, threshold: float) -> bool:
+        vector = read_face_fingerprint(blob)
+        if self._reference is None:
+            reference = Gallery(FACE_DIM)
+            reference.add(1, vector[None, :])
+            self._reference = reference
+            return True
+        return self._reference.best_match(vector)[1] >= threshold
+
+
+@dataclass(frozen=True)
+class FaceCaptureUpdate(CaptureUpdate):
+    capture: FaceCapture
+    example: None = field(default=None, init=False)
+    fingerprint: bytes | None = None
+
+
+@dataclass(frozen=True)
+class PreparedPerson:
+    name: str
+    names: dict[int, str]
+    gallery: Gallery
+    model_key: str
+
+    def bind(self, entity_id: int) -> None:
+        self.names[entity_id] = self.name
+        self.gallery._entities[-FACE_EXAMPLES:] = entity_id
+
+
 class FaceRecognition:
     """Live face state, used under the pipeline lock."""
 
@@ -157,6 +244,17 @@ class FaceRecognition:
         self.names = names
         return True
 
+    def prepare_person(self, name: str, vectors: list[np.ndarray]) -> PreparedPerson:
+        if len(vectors) != FACE_EXAMPLES:
+            raise ValueError(f"Teaching a person needs {FACE_EXAMPLES} fingerprints.")
+        prepared = self.gallery.prepare_examples(np.asarray(vectors))
+        gallery = Gallery(FACE_DIM)
+        gallery._vectors, gallery._entities = self.gallery._with_examples(0, prepared)
+        return PreparedPerson(name, self.names.copy(), gallery, self.models.model_key)
+
+    def publish_person(self, prepared: PreparedPerson) -> None:
+        self.names, self.gallery = prepared.names, prepared.gallery
+
     def reset_tracks(self) -> None:
         self.tracker.reset()
         self.latest.clear()
@@ -177,7 +275,9 @@ class FaceRecognition:
             self._reported_errors.add((operation, error_type))
             logger.error("Face %s failed: %s", operation, error_type)
 
-    def recognize(self, picture: np.ndarray, arrived_at: float) -> list[PersonDetection]:
+    def recognize(
+        self, picture: np.ndarray, arrived_at: float, capture: FaceCapture | None = None
+    ) -> tuple[list[PersonDetection], FaceCaptureUpdate | None]:
         try:
             found = self.models.find(picture)
         except Exception as error:
@@ -193,10 +293,14 @@ class FaceRecognition:
         faces.sort(key=lambda face: -(face.box[2] - face.box[0]) * (face.box[3] - face.box[1]))
 
         matches: list[tuple[int | None, float]] = [(None, 0.0)] * len(faces)
+        fingerprints: dict[int, np.ndarray | None] = {}
         if self.names:
             for index, face in enumerate(faces[:MAX_RECOGNIZED_FACES]):
+                fingerprints[index] = None  # Teaching must not retry a failed recognition fingerprint.
                 try:
-                    matches[index] = self.gallery.best_match(self.models.fingerprint(picture, face))
+                    vector = self.models.fingerprint(picture, face)
+                    fingerprints[index] = vector
+                    matches[index] = self.gallery.best_match(vector)
                 except Exception as error:
                     self._report_error("fingerprint", error)
 
@@ -211,7 +315,7 @@ class FaceRecognition:
         boxes = [face.box for face in faces]
         tracks = self.tracker.update(boxes, candidates, arrived_at=arrived_at)
         self.latest = {track_id: box for (track_id, _), box in zip(tracks, boxes, strict=True)}
-        return [
+        people = [
             PersonDetection(
                 track_id,
                 entity_id,
@@ -224,3 +328,56 @@ class FaceRecognition:
                 tracks, matches, boxes, strict=True
             )
         ]
+        teaching = (
+            self._collect(capture, picture, faces, list(self.latest), fingerprints)
+            if capture is not None
+            else None
+        )
+        return people, teaching
+
+    def _collect(
+        self,
+        capture: FaceCapture,
+        picture: np.ndarray,
+        faces: list[Face],
+        track_ids: list[int],
+        fingerprints: dict[int, np.ndarray | None],
+    ) -> FaceCaptureUpdate | None:
+        if capture.stopped():
+            return None
+        if capture.seconds_left() <= 0:
+            return FaceCaptureUpdate(capture, error=FACE_TIMEOUT)
+        chosen, error = capture.follow_face([face.box for face in faces], track_ids)
+        if error is not None:
+            return FaceCaptureUpdate(capture, error=error)
+        if chosen is None:
+            return None
+        face = faces[chosen]
+        x1, y1, x2, y2 = face.box
+        if min(x2 - x1, y2 - y1) < MIN_SIDE:
+            return None
+        try:
+            crop = picture[floor(y1) : ceil(y2), floor(x1) : ceil(x2)]
+            gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+            if cv2.Laplacian(gray, cv2.CV_64F).var() < MIN_SHARPNESS:
+                return None
+            vector = (
+                fingerprints[chosen] if chosen in fingerprints else self.models.fingerprint(picture, face)
+            )
+            if vector is None:
+                return FaceCaptureUpdate(capture, error=FACE_MODEL_FAILURE)
+            if capture.stopped():
+                return None
+            if capture.seconds_left() <= 0:
+                return FaceCaptureUpdate(capture, error=FACE_TIMEOUT)
+            blob = fingerprint_bytes(vector)
+            if not capture.matches_first(blob, self.threshold):
+                return FaceCaptureUpdate(capture, error=FACE_CHANGED)
+        except Exception as error:
+            self._report_error("fingerprint", error)
+            return FaceCaptureUpdate(capture, error=FACE_MODEL_FAILURE)
+        if capture.stopped():
+            return None
+        if capture.seconds_left() <= 0:
+            return FaceCaptureUpdate(capture, error=FACE_TIMEOUT)
+        return FaceCaptureUpdate(capture, fingerprint=blob)

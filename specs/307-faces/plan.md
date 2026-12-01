@@ -100,7 +100,7 @@ Work out midnight from the local date, not by subtracting 24 hours. Daylight sav
 2. The person's gallery entries, face track names and the latest face boxes, cleared inside `PerceptionPipeline.forget`. "Forget everything" clears every face.
 3. Older face results and person teaching, covered by 306's version check and by cancelling teaching. Tests pause work before and after the fingerprint, before the commit and before the live update.
 
-If forget wins before the commit, teaching must not save. If teaching commits first, forget runs after the live update and removes both. Both run in order on the memory worker. Never hold the pipeline and store locks at the same time.
+The save's last `may_commit` check decides which goes first, as it does for items. If teaching is cancelled before that check, it must not save. If the check has passed, the save and live update can finish even if forget starts before SQLite commits. Forget runs next, and removes the saved rows and the live data before it reports that it has finished. Both run in order on the memory worker. Never hold the pipeline and store locks at the same time.
 
 ## Existing tests that must change
 
