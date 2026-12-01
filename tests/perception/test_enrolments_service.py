@@ -332,3 +332,501 @@ def test_forget_notifies_active_teaching_once_without_retaining_its_result(
                 await service.close()
 
         asyncio.run(run())
+
+
+@pytest.fixture
+def person_pipeline(teaching_pipeline):
+    from test_face_teaching import FaceModels
+
+    pipeline, detector = teaching_pipeline
+    models = FaceModels()
+    pipeline.enable_faces(models, 0.363)
+    return pipeline, detector
+
+
+def _face_update(capture, vector=None):
+    from test_face_teaching import FIRST
+
+    from zen_glasses.perception.faces import FaceCaptureUpdate
+    from zen_glasses.perception.fingerprints import fingerprint_bytes
+
+    return FaceCaptureUpdate(capture, fingerprint=fingerprint_bytes(FIRST if vector is None else vector))
+
+
+def _person_state(pipeline, folder):
+    gallery = pipeline.faces.gallery
+    return (
+        (folder / "zen.db").read_bytes(),
+        pipeline.faces.names.copy(),
+        gallery._vectors.tobytes(),
+        gallery._entities.tobytes(),
+    )
+
+
+@pytest.mark.parametrize("mode", ["faces", "detector", "active", "key", "memory", "resetting", "closed"])
+def test_teach_start_person_checks_kind_before_readiness(tmp_path, person_pipeline, mode):
+    from zen_glasses.enrolment.items import ItemEnrolments
+    from zen_glasses.perception.pipeline import ModelNotReady
+
+    pipeline, _ = person_pipeline
+    with MemoryStore(tmp_path) as store, ThreadPoolExecutor(max_workers=1) as worker:
+
+        async def run():
+            service = ItemEnrolments(pipeline, store, worker.submit, clock=lambda: 0)
+            if mode == "faces":
+                pipeline.faces = None
+            elif mode == "detector":
+                pipeline.detector = None
+            elif mode == "active":
+                pipeline.active_slot = None
+            elif mode == "key":
+                pipeline.models["untrained"].model_key = ""
+            elif mode == "memory":
+                store.close()
+            elif mode == "resetting":
+                service.resetting = True
+            else:
+                await service.close()
+            with pytest.raises(ValueError, match="kind"):
+                await service.start("Person", "person", kind="private word")
+            with pytest.raises(ModelNotReady):
+                await service.start("Person", "person")
+            with pytest.raises(ValueError):
+                await service.start("Person", "unsupported")
+            await service.close()
+
+        asyncio.run(run())
+
+
+@pytest.mark.parametrize("first, second", [("item", "person"), ("person", "item")])
+def test_teach_start_items_and_people_share_a_slot_and_word_guard(
+    tmp_path, person_pipeline, first, second, caplog
+):
+    from threading import Lock
+
+    from zen_glasses.enrolment.items import ItemEnrolments, TeachingBusy
+    from zen_glasses.perception.teaching import CaptureUpdate
+
+    pipeline, detector = person_pipeline
+    with MemoryStore(tmp_path) as store, ThreadPoolExecutor(max_workers=1) as worker:
+
+        async def run():
+            service = ItemEnrolments(pipeline, store, worker.submit, clock=lambda: 0)
+            state = _person_state(pipeline, tmp_path)
+            service.word_guard = Lock()
+            with service.word_guard:
+                with pytest.raises(TeachingBusy, match="search words"):
+                    await service.start("Made-up", first)
+            status = await service.start(" ...! " if first == "person" else "Bottle", first)
+            try:
+                assert service.teaching_busy() and not service.word_guard.locked()
+                with pytest.raises(TeachingBusy):
+                    await service.start("Other", second)
+                capture = service._active.capture
+                mismatched = (
+                    CaptureUpdate(capture, (b"private example", {}), error="private error")
+                    if first == "person"
+                    else _face_update(capture)
+                )
+                service.picture(mismatched)
+                assert service.get(status.id) == status
+                if first == "person":
+                    assert status.message == "Keep the face in view."
+                    assert detector.prompts == []
+                    service.picture(_face_update(capture))
+                    assert service.get(status.id).collected == 1
+            finally:
+                await service.close()
+            assert service.get(status.id).status == "failed"
+            assert _person_state(pipeline, tmp_path) == state
+
+        asyncio.run(run())
+    assert "private error" not in caplog.text
+
+
+@pytest.mark.parametrize("action", ["accept", "forget", "recognition failed", "disconnect", "close"])
+def test_faces_learn_on_naming_handles_results_before_registration_returns(
+    tmp_path, person_pipeline, monkeypatch, action
+):
+    from zen_glasses.enrolment.items import ItemEnrolments
+
+    pipeline, _ = person_pipeline
+    ready, release = Event(), Event()
+    with MemoryStore(tmp_path) as store, ThreadPoolExecutor(max_workers=1) as worker:
+        original = pipeline.start_face_capture
+
+        def start(*args):
+            original(*args)
+            ready.set()
+            assert release.wait(5)
+
+        monkeypatch.setattr(pipeline, "start_face_capture", start)
+
+        async def run():
+            service = ItemEnrolments(pipeline, store, worker.submit, clock=lambda: 0)
+            before = _person_state(pipeline, tmp_path)
+            connection = service.connected()
+            request = asyncio.create_task(service.start("Made-up person", "person"))
+            closing = None
+            try:
+                started = await asyncio.to_thread(ready.wait, 2)
+                if not started and request.done():
+                    await request
+                assert started
+                capture = service._starting.capture
+                service.picture(_face_update(capture))
+                if action == "forget":
+                    service.forget(None)
+                elif action == "recognition failed":
+                    service.recognition_failed(connection)
+                elif action == "disconnect":
+                    service.disconnected(connection)
+                elif action == "close":
+                    begun = asyncio.Event()
+
+                    async def close():
+                        begun.set()
+                        await service.close()
+
+                    closing = asyncio.create_task(close())
+                    await asyncio.wait_for(begun.wait(), 2)
+                    assert not closing.done()
+            finally:
+                release.set()
+            try:
+                if action in ("forget", "disconnect", "close"):
+                    with pytest.raises(ValueError):
+                        await asyncio.wait_for(request, 3)
+                else:
+                    status = service.get((await asyncio.wait_for(request, 3)).id)
+                    assert status.collected == 1
+                    if action == "recognition failed":
+                        assert (status.status, status.message) == (
+                            "failed",
+                            "I could not learn the face. Try again.",
+                        )
+                    else:
+                        assert status.status == "collecting"
+                assert service._early == []
+                assert _person_state(pipeline, tmp_path) == before
+            finally:
+                await service.close()
+                if closing is not None:
+                    await closing
+
+        asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "failed save",
+        "commit failed",
+        "saved despite commit error",
+        "name race",
+        "renamed",
+        "disconnect",
+        "shutdown",
+        "store closing",
+        "timeout",
+        "recognition failed",
+    ],
+)
+def test_faces_learn_on_naming_saves_all_or_nothing_and_discards_collected_data(
+    tmp_path, person_pipeline, monkeypatch, caplog, mode
+):
+    import sqlite3
+    from contextlib import contextmanager
+
+    from test_face_teaching import FIRST
+
+    from zen_glasses.enrolment.items import ItemEnrolments
+    from zen_glasses.memory import store as memory
+    from zen_glasses.perception.fingerprints import fingerprint_bytes
+
+    pipeline, _ = person_pipeline
+    paused, release = Event(), Event()
+    now = [0]
+    name = "Made-up private name"
+    with MemoryStore(tmp_path) as store, ThreadPoolExecutor(max_workers=1) as worker:
+        if mode == "renamed":
+            store.save_person(name, None, pipeline.faces.models.model_key, [fingerprint_bytes(FIRST)] * 10)
+        original_save = store.save_person
+        original_transaction = memory.write_transaction
+
+        def save(*args, **kwargs):
+            if mode == "failed save":
+                raise sqlite3.OperationalError("private save error")
+            if mode == "store closing":
+                store.close()
+            if mode in ("disconnect", "shutdown"):
+                may_commit = kwargs["may_commit"]
+
+                def check():
+                    paused.set()
+                    assert release.wait(5)
+                    return may_commit()
+
+                kwargs["may_commit"] = check
+            return original_save(*args, **kwargs)
+
+        @contextmanager
+        def transaction(db):
+            with original_transaction(db):
+                yield
+                if mode == "commit failed":
+                    raise sqlite3.OperationalError("private commit error")
+            if mode == "saved despite commit error":
+                raise sqlite3.OperationalError("private commit error")
+
+        def unexpected(*args, **kwargs):
+            pytest.fail("Person teaching used item or picture storage")
+
+        monkeypatch.setattr(store, "save_person", save)
+        monkeypatch.setattr(store, "save_examples", unexpected)
+        monkeypatch.setattr(store._closeups, "create_folder", unexpected)
+        monkeypatch.setattr(store._snapshots, "write", unexpected)
+
+        async def run():
+            service = ItemEnrolments(pipeline, store, worker.submit, clock=lambda: now[0])
+            connection = service.connected()
+            status = await service.start(name, "person", add_to_existing=mode == "renamed")
+            teaching = service._active
+            capture = teaching.capture
+            if mode == "name race":
+                store.add_entity(name.upper(), "item")
+            if mode == "renamed":
+                store._db.execute("UPDATE entity SET name = 'Renamed', name_key = 'renamed'")
+            before = _person_state(pipeline, tmp_path)
+            if mode in ("commit failed", "saved despite commit error"):
+                monkeypatch.setattr(memory, "write_transaction", transaction)
+
+            final = asyncio.Event()
+            service.notify = lambda status: final.set() if status.status in ("failed", "learned") else None
+            closing = None
+            try:
+                for _ in range(9):
+                    service.picture(_face_update(capture))
+                if mode == "timeout":
+                    late = _face_update(capture)
+                    now[0] = 10
+                    service.picture(late)
+                elif mode == "recognition failed":
+                    service.recognition_failed(connection)
+                else:
+                    service.picture(_face_update(capture))
+                if mode in ("disconnect", "shutdown"):
+                    assert await asyncio.to_thread(paused.wait, 3)
+                    if mode == "disconnect":
+                        service.disconnected(connection)
+                    else:
+                        begun = asyncio.Event()
+
+                        async def close():
+                            begun.set()
+                            await service.close()
+
+                        closing = asyncio.create_task(close())
+                        await asyncio.wait_for(begun.wait(), 2)
+                        assert not closing.done()
+                release.set()
+                await asyncio.wait_for(final.wait(), 3)
+                outcome = service.get(status.id)
+                if mode == "saved despite commit error":
+                    assert (outcome.status, outcome.message) == ("learned", "The person is learned.")
+                    assert pipeline.faces.names == {outcome.entity_id: name}
+                    assert store.people_with_fingerprints(pipeline.faces.models.model_key)[0]
+                else:
+                    assert outcome.status == "failed"
+                    if mode in ("failed save", "commit failed", "store closing"):
+                        assert outcome.message == "I could not save the person. Try again."
+                    if mode in ("name race", "renamed"):
+                        assert outcome.message == "That name is already in use."
+                    assert _person_state(pipeline, tmp_path) == before
+                assert not teaching.fingerprints
+            finally:
+                release.set()
+                await service.close()
+                if closing is not None:
+                    await asyncio.wait_for(closing, 3)
+
+        asyncio.run(run())
+    assert name not in caplog.text and "private save error" not in caplog.text
+    assert "private commit error" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("stage", "target"),
+    [
+        (stage, target)
+        for stage in (
+            "prepare",
+            "bind",
+            "before check",
+            "after check",
+            "after commit",
+            "before publish",
+            "after publish",
+        )
+        for target in ("person", "everything with existing person", "everything with a new person")
+    ]
+    + [("after commit", "new person by ID")],
+)
+def test_faces_learn_on_naming_forget_orders_face_save_and_publish(
+    tmp_path, person_pipeline, sharp_picture, monkeypatch, stage, target
+):
+    from contextlib import contextmanager
+    from threading import get_ident
+
+    from test_face_teaching import FIRST
+
+    from zen_glasses.api.live_forget import LiveForget
+    from zen_glasses.api.live_memory import LiveMemory
+    from zen_glasses.api.live_reminders import LiveReminders
+    from zen_glasses.api.startup import restore_people
+    from zen_glasses.enrolment.items import FORGOTTEN, ItemEnrolments
+    from zen_glasses.memory import store as memory_module
+    from zen_glasses.perception.fingerprints import fingerprint_bytes
+    from zen_glasses.perception.pipeline import PerceptionPipeline
+
+    pipeline, detector = person_pipeline
+    key = pipeline.faces.models.model_key
+    name = "Private person being erased"
+    reached, release = Event(), Event()
+    past_check = stage in ("after check", "after commit", "before publish", "after publish")
+    existed = target in ("person", "everything with existing person")
+
+    def pause():
+        if not reached.is_set():
+            reached.set()
+            assert release.wait(5)
+
+    with MemoryStore(tmp_path) as store:
+        person = store.save_person(name, None, key, [fingerprint_bytes(FIRST)] * 10) if existed else None
+        if person is not None:
+            pipeline.add_person(person.id, person.name, [FIRST] * 10)
+        for time in range(3):
+            track = pipeline.process(sharp_picture, arrived_at=time).people[0].track_id
+        assert (pipeline.faces.tracker.confirmed_since(track) is not None) == existed
+        before = _person_state(pipeline, tmp_path)
+        prepare = pipeline.prepare_person
+        save = store.save_person
+        transaction = memory_module.write_transaction
+        publish = pipeline.publish_person
+        writers = []
+        bound_ids = []
+
+        def prepare_person(*args):
+            assert not store._lock.locked()
+            writers.append(get_ident())
+            result = prepare(*args)
+            if stage == "prepare":
+                pause()
+            return result
+
+        def save_person(*args, bind_entity, may_commit):
+            def bind(entity_id):
+                assert store._lock.locked() and not pipeline._lock.locked()
+                bind_entity(entity_id)
+                bound_ids.append(entity_id)
+                if stage == "bind":
+                    pause()
+
+            def check():
+                if stage == "before check":
+                    pause()
+                return may_commit()
+
+            assert get_ident() == writers[0]
+            return save(*args, bind_entity=bind, may_commit=check)
+
+        @contextmanager
+        def save_transaction(db):
+            with transaction(db):
+                yield
+                if stage == "after check":
+                    pause()
+            if stage == "after commit":
+                pause()
+
+        def publish_person(prepared):
+            assert get_ident() == writers[0]
+            assert not store._lock.locked()
+            if stage == "before publish":
+                pause()
+            publish(prepared)
+            writers.append(get_ident())
+            if stage == "after publish":
+                pause()
+
+        monkeypatch.setattr(pipeline, "prepare_person", prepare_person)
+        monkeypatch.setattr(store, "save_person", save_person)
+        monkeypatch.setattr(pipeline, "publish_person", publish_person)
+        monkeypatch.setattr(memory_module, "write_transaction", save_transaction)
+
+        async def run():
+            memory = LiveMemory(store)
+            reminders = LiveReminders(memory, 0)
+            service = ItemEnrolments(pipeline, store, memory.save_enrolment, clock=lambda: 0)
+            forget = LiveForget(memory, reminders, pipeline, service)
+            cancelled = asyncio.Event()
+            updates = []
+            service.notify = updates.append
+            cancel = service.forget
+            erase = forget._save
+
+            def signal(entity_id):
+                cancel(entity_id)
+                cancelled.set()
+
+            def verify_before_erase(entity_id):
+                if past_check:
+                    assert len(writers) == 2
+                    assert list(pipeline.faces.names.values()) == [name]
+                else:
+                    assert len(writers) == 1
+                    assert _person_state(pipeline, tmp_path) == before
+                return erase(entity_id)
+
+            monkeypatch.setattr(service, "forget", signal)
+            monkeypatch.setattr(forget, "_save", verify_before_erase)
+            request = None
+            try:
+                status = await service.start(name, "person", add_to_existing=existed)
+                capture = service._active.capture
+                for _ in range(10):
+                    service.picture(_face_update(capture))
+                assert await asyncio.to_thread(reached.wait, 3)
+                entity_id = person.id if target == "person" else None
+                if target == "new person by ID":
+                    entity_id = bound_ids[-1]
+                request = asyncio.create_task(forget.forget(entity_id))
+                await asyncio.wait_for(cancelled.wait(), 3)
+                assert capture.cancelled.is_set() and not request.done()
+                release.set()
+                report = await asyncio.wait_for(request, 3)
+                assert report.counts["fingerprints"] == 10 * (existed + past_check)
+                assert store.people_with_fingerprints(key) == ([], 0, 0)
+                assert store.get_entity_by_name(name) is None
+                assert pipeline.faces.gallery.best_match(FIRST) == (None, 0)
+                assert pipeline.faces.names == {} and pipeline.faces.latest == {}
+                assert pipeline.faces.tracker.confirmed_since(track) is None
+                assert service.get(status.id) is None
+                assert [update.status for update in updates] == ["collecting", "saving", "failed"]
+                assert updates[-1].message == FORGOTTEN
+            finally:
+                release.set()
+                if request is not None:
+                    await asyncio.gather(request, return_exceptions=True)
+                await service.close()
+                await reminders.close()
+                await asyncio.to_thread(memory.close)
+
+        asyncio.run(run())
+
+    with MemoryStore(tmp_path) as restarted:
+        fresh = PerceptionPipeline(detector, pipeline.models)
+        fresh.enable_faces(pipeline.faces.models, 0.363)
+        restore_people(restarted, fresh)
+        assert restarted.get_entity_by_name(name) is None
+        assert fresh.faces.names == {} and fresh.faces.gallery.best_match(FIRST) == (None, 0)

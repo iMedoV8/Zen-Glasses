@@ -45,7 +45,7 @@ Build the models, storage, recognition and teaching first. Then add sightings, r
   - Choose the tapped face, or the largest. Refuse old tracks and the wrong type.
   - Skip small or blurry faces. Stop for a lost or overlapping face, a fingerprint that does not match the first, or a timeout. Never switch to another face after a gap.
   - Object teaching still works, and ignores face captures. While teaching, do not make fingerprints for other faces just for teaching.
-- [ ] T007 [US1] Test in `tests/perception/test_enrolments_service.py`, `tests/api/test_enrolment.py` and `tests/api/test_live_people.py`. Then change `enrolment/items.py` and `api/enrolments.py`.
+- [x] T007 [US1] Test in `tests/perception/test_enrolments_service.py`, `tests/api/test_enrolment.py` and `tests/api/test_live_people.py`. Then change `enrolment/items.py` and `api/enrolments.py`.
   - Test a new and an existing person, all 10 steps, a disconnect, a timeout, another teaching request, name races, shutdown and a failed save. Only a complete save changes live recognition (`test_faces_learn_on_naming`).
   - A `kind` gives 422, and missing face models give 503. No close-up, fingerprint or private error appears in any reply, log or message.
 

@@ -81,7 +81,7 @@ def test_teach_start_api_checks_token_codes_names_and_track_inputs(tmp_path):
             for track in (True, "1", 0, -1, 2**63, 2**1000, 1.0):
                 error(await session.post(track_id=track), "VALIDATION_ERROR", 422)
             error(await session.post(track_id=1), "VALIDATION_ERROR", 422)
-            error(await session.post(type="person"), "VALIDATION_ERROR", 422)
+            error(await session.post(type="person"), "MODEL_NOT_READY", 503)
             error(await session.post(name="...!!!"), "VALIDATION_ERROR", 422)
             error(await session.post(name="Already"), "NAME_TAKEN", 409)
             error(await session.post(name="Already", add_to_existing=True), "NAME_TAKEN", 409)
@@ -343,6 +343,54 @@ def test_teach_start_idle_timer_publishes_failure_without_a_GET(tmp_path, monkey
             handle.cancel()
             loop.call_soon(timeout)
             assert (await until(headset, "enrolment", status="failed"))["id"] == response.json()["id"]
+
+    with MemoryStore(tmp_path) as store:
+        asyncio.run(run(store))
+
+
+@pytest.mark.parametrize("ready", [False, True])
+def test_teach_start_person_validation_and_shared_slot(tmp_path, ready):
+    from types import SimpleNamespace
+
+    from zen_glasses.perception.faces import Face
+
+    async def run(store):
+        session = EnrolmentSession(store if ready else None)
+        if ready:
+            session.pipeline.enable_faces(
+                SimpleNamespace(
+                    model_key="synthetic", find=lambda _: (Face((16, 16, 112, 112), ((32, 32),) * 5, 0.9),)
+                ),
+                0.363,
+            )
+            store.add_entity("Made-up item", "item", kind="bottle")
+            store.add_entity("Made-up person", "person")
+        async with session.app.router.lifespan_context(session.app), session.client as client:
+            error(await client.post(PATH, json={"name": "Private", "type": "person"}), "NOT_PAIRED", 401)
+            for kind in ("private kind", None):
+                reply = await session.post(type="person", kind=kind)
+                error(reply, "VALIDATION_ERROR", 422)
+                assert "private kind" not in reply.text
+            if not ready:
+                error(await session.post(type="person"), "MODEL_NOT_READY", 503)
+                return
+            for add in (False, True):
+                error(
+                    await session.post(type="person", name="MADE-UP ITEM", add_to_existing=add),
+                    "NAME_TAKEN",
+                    409,
+                )
+                error(await session.post(name="MADE-UP PERSON", add_to_existing=add), "NAME_TAKEN", 409)
+            error(await session.post(type="person", name="MADE-UP PERSON"), "NAME_TAKEN", 409)
+            reply = await session.post(type="person", name="No such person", add_to_existing=True)
+            error(reply, "ENTITY_NOT_FOUND", 404)
+            assert reply.json()["error"]["message"] == "No person has that name."
+            response = await session.post(type="person", name="!!!")
+            assert response.status_code == 202 and response.headers["cache-control"] == "no-store"
+            state = response.json()
+            assert state["message"] == "Keep the face in view."
+            assert (await session.get(state["id"])).json() == state
+            error(await session.post(), "VALIDATION_ERROR", 409)
 
     with MemoryStore(tmp_path) as store:
         asyncio.run(run(store))

@@ -1,4 +1,4 @@
-"""Teach items without HTTP or SQL."""
+"""Teach items and people without HTTP or SQL."""
 
 import asyncio
 import logging
@@ -13,6 +13,8 @@ from uuid import uuid4
 import numpy as np
 
 from zen_glasses.memory.store import MemoryStore, NameTaken, NewExample, clean_name
+from zen_glasses.perception.faces import FACE_MODEL_FAILURE, FACE_TIMEOUT, FaceCapture, FaceCaptureUpdate
+from zen_glasses.perception.fingerprints import FACE_EXAMPLES, read_face_fingerprint
 from zen_glasses.perception.pipeline import ModelNotReady, PerceptionPipeline
 from zen_glasses.perception.teaching import MODEL_FAILURE, TIMEOUT, Capture, CaptureUpdate, read_fingerprint
 
@@ -21,15 +23,17 @@ WANTED = 10
 HISTORY = 20
 DISCONNECTED = "The headset disconnected. Try again."
 SAVE_FAILED = "I could not save the item. Try again."
+CLOSED = "Teaching stopped when the brain closed."
 FORGOTTEN = "Teaching stopped. Try again."
+PERSON_KIND_ERROR = "A person does not have a kind."
 
 
 class TeachingBusy(ValueError):
-    """Only one item can be taught at once."""
+    """Only one item or person can be taught at once."""
 
 
 class MissingItem(ValueError):
-    """There is no item to add examples to."""
+    """There is no matching entity to add examples to."""
 
 
 @dataclass(frozen=True)
@@ -45,6 +49,7 @@ class Status:
 @dataclass
 class _Starting:
     capture: Capture
+    type: str
     existing_id: int | None = None
     forgotten_ids: set[int] = field(default_factory=set)
     stop_message: str = DISCONNECTED
@@ -54,10 +59,13 @@ class _Starting:
 @dataclass
 class _Teaching:
     capture: Capture
+    type: str
     name: str
     existing_id: int | None
     status: Status
     examples: list[NewExample] = field(default_factory=list)
+    fingerprints: list[bytes] = field(default_factory=list)
+    bound_id: int | None = None
 
 
 def _kind_from_name(name: str) -> str:
@@ -127,10 +135,12 @@ class ItemEnrolments:
                 starting.stop_message = FORGOTTEN
                 starting.capture.cancelled.set()
             elif starting.existing_id is None:
-                # The name lookup can already have read this item without returning to the loop.
+                # The name lookup can already have read this entity without returning to the loop.
                 starting.forgotten_ids.add(entity_id)
         teaching = self._active
-        if teaching is not None and (entity_id is None or teaching.existing_id == entity_id):
+        if teaching is not None and (
+            entity_id is None or entity_id in (teaching.existing_id, teaching.bound_id)
+        ):
             self._finish(teaching, FORGOTTEN, remember=False)
         if entity_id is None:
             self._results.clear()
@@ -158,21 +168,27 @@ class ItemEnrolments:
         track_id: int | None = None,
         add_to_existing: bool = False,
     ) -> Status:
-        if type != "item":
-            raise ValueError("Only items can be taught yet.")
-        if not self.start_allowed():
+        if type not in ("item", "person"):
+            raise ValueError("Choose an item or a person to teach.")
+        if type == "person" and kind is not None:
+            raise ValueError(PERSON_KIND_ERROR)
+        if not self.start_allowed() or (
+            type == "person"
+            and (self.pipeline.faces is None or self.pipeline.active_slot not in self.pipeline.models)
+        ):
             raise ModelNotReady
         self._expire()
-        if self._active is not None or self._starting is not None:
-            raise TeachingBusy("One item is already being taught.")
+        busy = self._active or self._starting
+        if busy is not None:
+            raise TeachingBusy(f"One {busy.type} is already being taught.")
         name = clean_name(name)
         if kind is not None:
             try:
                 kind = clean_name(kind).casefold()
             except ValueError:
                 raise ValueError("An item kind must be 1–60 characters with no control characters.") from None
-        capture = Capture(self.clock)
-        starting = _Starting(capture)
+        capture = FaceCapture(self.clock) if type == "person" else Capture(self.clock)
+        starting = _Starting(capture, type)
         guard = self.word_guard
         if guard is not None and not guard.acquire(blocking=False):
             raise TeachingBusy("Video is setting its search words. Try again.")
@@ -182,7 +198,9 @@ class ItemEnrolments:
             if capture.cancelled.is_set():
                 raise ValueError(starting.stop_message)
             status = Status(f"en_{uuid4().hex}")
-            self._active = _Teaching(capture, name, starting.existing_id, status)
+            if type == "person":
+                status = replace(status, message="Keep the face in view.", wanted=FACE_EXAMPLES)
+            self._active = _Teaching(capture, type, name, starting.existing_id, status)
             self._schedule_timeout(capture.seconds_left())
             self.notify(status)
             for update in self._early:
@@ -209,15 +227,20 @@ class ItemEnrolments:
         if starting.stop_message == FORGOTTEN or starting.capture.cancelled.is_set():
             raise ValueError(starting.stop_message)
         if existing is not None:
-            if not add_to_existing or existing.type != "item":
+            if not add_to_existing or existing.type != starting.type:
                 raise NameTaken("That name is already in use.")
+            name = existing.name
+        elif add_to_existing:
+            raise MissingItem(f"No {starting.type} has that name.")
+        if starting.type == "person":
+            await asyncio.to_thread(self.pipeline.start_face_capture, starting.capture, connection, track_id)
+            return name
+        if existing is not None:
             if not existing.kind:
                 raise ValueError("That item has no detector kind.")
             if kind is not None and kind != existing.kind.casefold():
                 raise ValueError("Use the existing item's kind when adding examples.")
-            name, kind = existing.name, existing.kind
-        elif add_to_existing:
-            raise MissingItem("No item has that name.")
+            kind = existing.kind
         if kind is None and track_id is None:
             kind = _kind_from_name(name)
         await asyncio.to_thread(self.pipeline.start_capture, starting.capture, connection, kind, track_id)
@@ -247,11 +270,18 @@ class ItemEnrolments:
         if teaching is not None and teaching.status.status == "collecting":
             left = teaching.capture.seconds_left()
             if left is not None and left <= 0:
-                self._finish(teaching, TIMEOUT)
+                self._finish(teaching, FACE_TIMEOUT if teaching.type == "person" else TIMEOUT)
 
     def picture(self, update: CaptureUpdate | None) -> None:
         if update is None:
             return
+        face_update = isinstance(update, FaceCaptureUpdate)
+        if face_update != isinstance(update.capture, FaceCapture):
+            return
+        if face_update:
+            if update.capture.stopped():
+                return
+            self._expire()
         teaching = self._active
         if teaching is None and self._starting is not None and update.capture is self._starting.capture:
             self._early.append(update)
@@ -263,43 +293,67 @@ class ItemEnrolments:
             return
         if update.error is not None:
             self._finish(teaching, update.error)
+            return
+        if face_update:
+            if not isinstance(update.fingerprint, bytes):
+                return
+            teaching.fingerprints.append(update.fingerprint)
+            collected = len(teaching.fingerprints)
         elif update.example is not None:
             teaching.examples.append(update.example)
-            teaching.status = replace(teaching.status, collected=len(teaching.examples))
-            if len(teaching.examples) == WANTED:
-                teaching.capture.complete.set()
-                if self._timer is not None:
-                    self._timer.cancel()
-                teaching.status = replace(teaching.status, status="saving", message="Saving the item.")
-                self.notify(teaching.status)
-                save = asyncio.create_task(self._save(teaching))
-                self._saves.add(save)
-                save.add_done_callback(self._saves.discard)
+            collected = len(teaching.examples)
+        else:
+            return
+        teaching.status = replace(teaching.status, collected=collected)
+        if collected == teaching.status.wanted:
+            teaching.capture.complete.set()
+            if self._timer is not None:
+                self._timer.cancel()
+            teaching.status = replace(
+                teaching.status, status="saving", message=f"Saving the {teaching.type}."
+            )
+            # The worker owns the batch now. Forget can clear the capture without changing its input.
+            fingerprints, teaching.fingerprints = teaching.fingerprints, []
+            self.notify(teaching.status)
+            save = asyncio.create_task(self._save(teaching, fingerprints))
+            self._saves.add(save)
+            save.add_done_callback(self._saves.discard)
 
     def recognition_failed(self, connection: Event) -> None:
         if self._connection is connection:
             teaching = self._active
             if teaching is not None and teaching.status.status == "collecting":
-                self._finish(teaching, MODEL_FAILURE)
+                self._finish(teaching, FACE_MODEL_FAILURE if teaching.type == "person" else MODEL_FAILURE)
             elif self._starting is not None:
-                self._early.append(CaptureUpdate(self._starting.capture, error=MODEL_FAILURE))
+                capture = self._starting.capture
+                if isinstance(capture, FaceCapture):
+                    self._early.append(FaceCaptureUpdate(capture, error=FACE_MODEL_FAILURE))
+                else:
+                    self._early.append(CaptureUpdate(capture, error=MODEL_FAILURE))
 
-    async def _save(self, teaching: _Teaching) -> None:
+    async def _save(self, teaching: _Teaching, fingerprints: list[bytes]) -> None:
         if self._active is not teaching:
             return
         try:
-            entity_id = await asyncio.wrap_future(self.submit(lambda: self._write(teaching)))
+            entity_id = await asyncio.wrap_future(self.submit(lambda: self._write(teaching, fingerprints)))
         except NameTaken:
             self._finish(teaching, "That name is already in use.")
         except Exception:
-            message = DISCONNECTED if teaching.capture.cancelled.is_set() else SAVE_FAILED
+            if teaching.capture.cancelled.is_set():
+                message = CLOSED if teaching.type == "person" and self._closing else DISCONNECTED
+            else:
+                message = (
+                    "I could not save the person. Try again." if teaching.type == "person" else SAVE_FAILED
+                )
             self._finish(teaching, message)
         else:
-            self._finish(teaching, "The item is learned.", entity_id)
+            self._finish(teaching, f"The {teaching.type} is learned.", entity_id)
 
-    def _write(self, teaching: _Teaching) -> int:
+    def _write(self, teaching: _Teaching, fingerprints: list[bytes]) -> int:
         # The pipeline and store locks are never held together. Either may take a capture lock inside it,
         # but a capture lock never takes another lock.
+        if teaching.type == "person":
+            return self._write_person(teaching, fingerprints)
         models = self.pipeline.models_by_key()
         vectors = {
             key: np.stack(
@@ -324,6 +378,29 @@ class ItemEnrolments:
         self.pipeline.publish_item(prepared)
         return entity.id
 
+    def _write_person(self, teaching: _Teaching, fingerprints: list[bytes]) -> int:
+        prepared = self.pipeline.prepare_person(
+            teaching.name, [read_face_fingerprint(blob) for blob in fingerprints]
+        )
+        if teaching.capture.cancelled.is_set():
+            raise ValueError(DISCONNECTED)
+
+        def bind(entity_id: int) -> None:
+            prepared.bind(entity_id)
+            teaching.bound_id = entity_id
+
+        entity = self.store.save_person(
+            teaching.name,
+            teaching.existing_id,
+            prepared.model_key,
+            fingerprints,
+            bind_entity=bind,
+            may_commit=lambda: not teaching.capture.cancelled.is_set(),
+        )
+        # A queued forget runs on this worker after both the commit and the live update.
+        self.pipeline.publish_person(prepared)
+        return entity.id
+
     def _finish(
         self, teaching: _Teaching, message: str, entity_id: int | None = None, *, remember: bool = True
     ) -> None:
@@ -333,6 +410,7 @@ class ItemEnrolments:
             self._timer.cancel()
             self._timer = None
         teaching.capture.cancelled.set()
+        teaching.fingerprints.clear()
         # Forget refreshes the words after its file job.
         self._clear_capture(teaching.capture, refresh=remember)
         self._active = None
@@ -366,8 +444,11 @@ class ItemEnrolments:
             starting.capture.cancelled.set()
             await starting.done.wait()
         teaching = self._active
-        if teaching is not None and teaching.status.status == "collecting":
-            self._finish(teaching, "Teaching stopped when the brain closed.")
+        if teaching is not None:
+            if teaching.status.status == "collecting":
+                self._finish(teaching, CLOSED)
+            elif teaching.type == "person":
+                teaching.capture.cancelled.set()
         if self._saves:
             await asyncio.shield(asyncio.gather(*self._saves))
         if self._cleanups:

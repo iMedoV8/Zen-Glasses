@@ -376,8 +376,4 @@ class FaceRecognition:
         except Exception as error:
             self._report_error("fingerprint", error)
             return FaceCaptureUpdate(capture, error=FACE_MODEL_FAILURE)
-        if capture.stopped():
-            return None
-        if capture.seconds_left() <= 0:
-            return FaceCaptureUpdate(capture, error=FACE_TIMEOUT)
         return FaceCaptureUpdate(capture, fingerprint=blob)

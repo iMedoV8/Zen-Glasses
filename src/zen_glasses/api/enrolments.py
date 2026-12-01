@@ -1,4 +1,4 @@
-"""The paired requests for teaching an item."""
+"""The paired requests for teaching an item or a person."""
 
 from dataclasses import asdict
 from typing import Literal
@@ -7,7 +7,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, field_validator
 
-from zen_glasses.enrolment.items import ItemEnrolments, MissingItem, TeachingBusy
+from zen_glasses.enrolment.items import PERSON_KIND_ERROR, ItemEnrolments, MissingItem, TeachingBusy
 from zen_glasses.memory.snapshots import MAX_ENTITY_ID
 from zen_glasses.memory.store import NameTaken
 from zen_glasses.perception.pipeline import ModelNotReady
@@ -35,14 +35,16 @@ class EnrolmentRequest(BaseModel):
 def create_enrolment_router(service: ItemEnrolments | None) -> APIRouter:
     router = APIRouter()
 
-    def require_service() -> ItemEnrolments:
+    def require_service(type: str = "item") -> ItemEnrolments:
         if service is None or not service.start_allowed():
-            raise HTTPException(503, "Item teaching is not ready.")
+            raise HTTPException(503, f"{type.capitalize()} teaching is not ready.")
         return service
 
     @router.post(ENROLMENT_PATH, status_code=202)
     async def start(request: EnrolmentRequest):
-        teaching = require_service()
+        if request.type == "person" and "kind" in request.model_fields_set:
+            raise HTTPException(422, PERSON_KIND_ERROR)
+        teaching = require_service(request.type)
         try:
             return asdict(await teaching.start(**request.model_dump()))
         except NameTaken:
@@ -55,7 +57,7 @@ def create_enrolment_router(service: ItemEnrolments | None) -> APIRouter:
         except TeachingBusy as exc:
             raise HTTPException(409, str(exc)) from None
         except ModelNotReady:
-            raise HTTPException(503, "Item teaching is not ready.") from None
+            raise HTTPException(503, f"{request.type.capitalize()} teaching is not ready.") from None
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
 

@@ -318,3 +318,124 @@ def test_faces_startup_main_keeps_other_services_available(tmp_path, monkeypatch
     assert person.name not in terminal
     if state in ("YuNet", "SFace"):
         assert f"{state} model could not be verified" in terminal
+
+
+@pytest.mark.parametrize("mode", ["new", "already live", "not live"])
+def test_faces_learn_on_naming_app_saves_only_fingerprints_and_names_after_restart(
+    tmp_path, monkeypatch, caplog, mode
+):
+    from test_enrolment import EnrolmentSession, picture, until
+
+    from zen_glasses.api import live
+    from zen_glasses.api.startup import restore_people
+    from zen_glasses.perception.fingerprints import FACE_EXAMPLES
+
+    now = [0.0]
+    monkeypatch.setattr(live, "monotonic", lambda: now[0])
+    jpg = picture()
+    name = "Private made-up person"
+    face = Face((16, 16, 112, 112), ((32, 32),) * 5, 0.9)
+    captured = []
+
+    def fingerprint(*_):
+        vector = KNOWN * (len(captured) + 1)
+        captured.append(fingerprint_bytes(vector))
+        return vector
+
+    box_models = SimpleNamespace(model_key=FACE_KEY, find=lambda _: (face,), fingerprint=fingerprint)
+
+    def files():
+        return {
+            path.relative_to(tmp_path): None if path.is_dir() else path.read_bytes()
+            for path in tmp_path.rglob("*")
+            if path.name != "zen.db"
+        }
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Face enrolment tried to save an image or use a detector word")
+
+    async def run(store):
+        old = _save_person(store, name) if mode != "new" else None
+        old_rows = [tuple(row) for row in store._db.execute("SELECT * FROM face_example ORDER BY id")]
+        worker_type = live._FrameWorker
+        workers = []
+
+        def make_worker(pipeline):
+            worker = worker_type(pipeline)
+            workers.append(worker)
+            return worker
+
+        monkeypatch.setattr(live, "_FrameWorker", make_worker)
+        session = EnrolmentSession(store)
+        (worker,) = workers
+        session.pipeline.enable_faces(box_models, 0.363)
+        monkeypatch.setattr(session.pipeline.detector, "set_prompts", forbidden)
+        monkeypatch.setattr(store, "save_examples", forbidden)
+        monkeypatch.setattr(store._closeups, "create_folder", forbidden)
+        monkeypatch.setattr(store._snapshots, "write", forbidden)
+        before, db_before = files(), (tmp_path / "zen.db").read_bytes()
+        async with (
+            session.app.router.lifespan_context(session.app),
+            session.client,
+            session.socket() as headset,
+        ):
+            if mode == "not live":
+                session.pipeline.forget(old.id)
+            assert bool(session.pipeline.faces.names) == (mode == "already live")
+            response = await session.post(type="person", name=name, add_to_existing=old is not None)
+            assert response.status_code == 202 and response.headers["cache-control"] == "no-store"
+            status = response.json()
+            assert set(status) == {"id", "status", "message", "collected", "wanted", "entity_id"}
+            assert name not in response.text
+            assert (await until(headset, "enrolment", status="collecting"))[
+                "message"
+            ] == "Keep the face in view."
+            for index in range(FACE_EXAMPLES):
+                now[0] += 0.26
+                headset.frame(index, jpg)
+                detection = await until(headset, "detections")
+                assert detection["items"] == [] and "people" not in detection
+                await asyncio.wait_for(worker.job, 3)
+            learned = await until(headset, "enrolment", status="learned")
+            assert learned["message"] == "The person is learned." and name not in repr(learned)
+            assert set(learned) == {"type", "id", "status", "message"}
+            latest = await session.get(status["id"])
+            assert latest.status_code == 200 and latest.headers["cache-control"] == "no-store"
+            state = latest.json()
+            assert {key: state[key] for key in ("id", "status", "message")} == {
+                key: learned[key] for key in ("id", "status", "message")
+            }
+            assert (state["collected"], state["wanted"]) == (FACE_EXAMPLES, FACE_EXAMPLES)
+            identifier = state["entity_id"]
+            assert old is None or identifier == old.id
+            assert name not in latest.text
+            new_rows = [tuple(row) for row in store._db.execute("SELECT * FROM face_example ORDER BY id")]
+            assert new_rows[: len(old_rows)] == old_rows
+            assert len(new_rows) == len(old_rows) + FACE_EXAMPLES
+            assert [row[3] for row in new_rows[len(old_rows) :]] == captured == captured[:FACE_EXAMPLES]
+            assert store._db.execute("SELECT COUNT(*) FROM example").fetchone()[0] == 0
+            assert session.pipeline.faces.names[identifier] == name
+            expected_gallery_rows = FACE_EXAMPLES if mode == "not live" else len(new_rows)
+            assert len(session.pipeline.faces.gallery._entities) == expected_gallery_rows
+            # Start a fresh run to check the three-picture rule after teaching.
+            session.pipeline.reset_tracks()
+            taught = [
+                session.pipeline.process(np.zeros((128, 128, 3), dtype=np.uint8)).people[0].label
+                for _ in range(3)
+            ]
+            assert taught == [None, None, name]
+            assert files() == before and (tmp_path / "zen.db").read_bytes() != db_before
+        return identifier
+
+    with _store(tmp_path) as store:
+        identifier = asyncio.run(run(store))
+    with _store(tmp_path) as store:
+        restarted = _pipeline(faces=False)
+        restarted.enable_faces(box_models, 0.363)
+        restore_people(store, restarted)
+        taught = [
+            restarted.process(np.zeros((128, 128, 3), dtype=np.uint8)).people[0].entity_id for _ in range(3)
+        ]
+        assert taught == [None, None, identifier]
+        assert store.get_entity(identifier).name == name
+    assert name not in caplog.text and jpg not in caplog.text
