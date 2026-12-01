@@ -1,3 +1,4 @@
+import cv2
 import numpy as np
 import pytest
 
@@ -153,3 +154,168 @@ def test_faces_strangers_unknown_video_keeps_no_unmatched_picture(monkeypatch):
 
     assert list(recognize_frames(chosen, pipeline)) == []
     assert [time for time, _ in pipeline.received] == [0, 0.25, 0.5]
+
+
+def write_clip(path, codec):
+    writer = cv2.VideoWriter(str(path), cv2.CAP_FFMPEG, cv2.VideoWriter_fourcc(*codec), 8, (32, 24))
+    assert writer.isOpened()
+    try:
+        for index in range(8):
+            writer.write(np.full((24, 32, 3), index * 20, dtype=np.uint8))
+    finally:
+        writer.release()
+
+
+@pytest.mark.parametrize("suffix", ["mp4", "mov"])
+def test_security_upload_checks_checks_video_details(tmp_path, suffix):
+    from zen_glasses.video.search import open_video
+
+    clip = tmp_path / f"synthetic.{suffix}"
+    write_clip(clip, "mp4v")
+    with open_video(clip) as frames:
+        chosen = list(frames)
+
+    assert [time for time, _ in chosen] == [0, 0.25, 0.5, 0.75]
+    assert all(frame.shape == (24, 32, 3) for _, frame in chosen)
+
+
+@pytest.mark.parametrize("renamed_avi", [False, True])
+def test_privacy_stays_on_laptop_decoder_prints_no_path(tmp_path, capfd, renamed_avi):
+    from zen_glasses.video.search import open_video
+
+    clip = tmp_path / "private-test-path.mp4"
+    if renamed_avi:
+        avi = clip.with_suffix(".avi")
+        write_clip(avi, "MJPG")
+        avi.rename(clip)
+    else:
+        clip.write_bytes(b"\x00\x00\x00\x18ftypisom")
+
+    capfd.readouterr()
+    with pytest.raises(ValueError) as error, open_video(clip) as frames:
+        list(frames)
+    captured = capfd.readouterr()
+    assert clip.name not in str(error.value)
+    assert clip.name not in captured.out + captured.err
+
+
+class FakeCapture:
+    def __init__(self, fps=4, frame_count=4, actual_count=4):
+        self.fps = fps
+        self.frame_count = frame_count
+        self.actual_count = actual_count
+        self.frame = np.zeros((1, 1, 3), dtype=np.uint8)
+        self.properties = []
+        self.reads = 0
+        self.released = False
+
+    def isOpened(self):
+        return True
+
+    def get(self, prop):
+        self.properties.append(prop)
+        return {cv2.CAP_PROP_FPS: self.fps, cv2.CAP_PROP_FRAME_COUNT: self.frame_count}[prop]
+
+    def read(self):
+        self.reads += 1
+        return self.reads <= self.actual_count, self.frame
+
+    def grab(self):
+        return self.reads < self.actual_count
+
+    def release(self):
+        self.released = True
+
+
+@pytest.mark.parametrize("exit_early", [False, True])
+def test_security_upload_checks_reads_and_checks_one_ffmpeg_capture(tmp_path, monkeypatch, exit_early):
+    import os
+
+    from zen_glasses.video.search import open_video
+
+    capture = FakeCapture()
+    opened = []
+    path = tmp_path / "clip.mp4"
+
+    def open_capture(filename, backend):
+        assert os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] == "input_format;mov|protocol_whitelist;file"
+        opened.append((filename, backend))
+        return capture
+
+    monkeypatch.setattr(cv2, "VideoCapture", open_capture)
+    with open_video(path) as frames:
+        assert next(frames) == (0, capture.frame)
+        if not exit_early:
+            assert [time for time, _ in frames] == [0.25, 0.5, 0.75]
+        assert not capture.released
+
+    assert opened == [(str(path), cv2.CAP_FFMPEG)]
+    assert capture.properties == [cv2.CAP_PROP_FPS, cv2.CAP_PROP_FRAME_COUNT]
+    assert capture.reads == (1 if exit_early else 5)
+    assert capture.released
+
+
+@pytest.mark.parametrize(
+    ("fps", "frame_count"),
+    [
+        (float("nan"), 4),
+        (float("inf"), 4),
+        (-float("inf"), 4),
+        (0, 4),
+        (-1, 4),
+        (0.5, 4),
+        (241, 4),
+        (4, float("nan")),
+        (4, float("inf")),
+        (4, -float("inf")),
+        (4, 0),
+        (4, -1),
+        (4, 481),
+    ],
+)
+def test_security_upload_checks_rejects_bad_metadata_before_reading(tmp_path, monkeypatch, fps, frame_count):
+    from zen_glasses.video.search import open_video
+
+    capture = FakeCapture(fps=fps, frame_count=frame_count)
+    monkeypatch.setattr(cv2, "VideoCapture", lambda *_args: capture)
+    with pytest.raises(ValueError, match="frame rate|duration"), open_video(tmp_path / "clip.mp4") as frames:
+        list(frames)
+
+    assert capture.reads == 0
+    assert capture.released
+
+
+@pytest.mark.parametrize("bad_time", [float("nan"), float("inf"), -float("inf"), -0.01, 0.01, 0.125])
+def test_security_upload_checks_rejects_invalid_times_in_skipped_frames(bad_time):
+    from zen_glasses.video.search import sample_frames
+
+    frame = np.zeros((1, 1, 3), dtype=np.uint8)
+    frames = [(0.125, frame), (bad_time, frame)]
+    with pytest.raises(ValueError, match="Invalid frame time"):
+        list(sample_frames(frames, duration=0.25, frame_rate=4))
+
+
+def test_security_upload_checks_limits_frames_even_in_skipped_slots():
+    from zen_glasses.video.search import sample_frames
+
+    frame = np.zeros((1, 1, 3), dtype=np.uint8)
+    frames = ((index / 100_000, frame) for index in range(28_801))
+    with pytest.raises(ValueError, match="frame count limit"):
+        list(sample_frames(frames, duration=1, frame_rate=240))
+
+
+@pytest.mark.parametrize("actual_count", [0, 28_800, 28_801])
+def test_security_upload_checks_closes_capture_at_frame_limit(tmp_path, monkeypatch, actual_count):
+    from zen_glasses.video.search import open_video
+
+    capture = FakeCapture(fps=240, frame_count=28_800, actual_count=actual_count)
+    monkeypatch.setattr(cv2, "VideoCapture", lambda *_args: capture)
+    with open_video(tmp_path / "clip.mp4") as frames:
+        if actual_count == 28_800:
+            assert len(list(frames)) == 480
+        else:
+            with pytest.raises(ValueError, match="ended early|frame count limit"):
+                list(frames)
+
+    assert capture.reads == max(1, min(actual_count, 28_800))
+    assert capture.released

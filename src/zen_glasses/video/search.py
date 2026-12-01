@@ -2,17 +2,24 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+import os
+from collections.abc import Callable, Generator, Iterable, Iterator
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
-from math import floor
+from math import floor, isfinite
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
+    import cv2
     import numpy as np
 
     from zen_glasses.perception.pipeline import ItemDetection, PerceptionPipeline
 
 MAX_VIDEO_SECONDS = 120
+MAX_FRAME_RATE = 240
+MAX_VIDEO_FRAMES = MAX_VIDEO_SECONDS * MAX_FRAME_RATE
 MAX_FRAME_PIXELS = 12_000_000
 MAX_MISSING_SECONDS = 1
 PICTURES_PER_SECOND = 4
@@ -29,11 +36,19 @@ class VideoPicture:
 
 def sample_frames(
     frames: Iterable[tuple[float, np.ndarray]], *, duration: float, frame_rate: float
-) -> Iterator[tuple[float, np.ndarray]]:
+) -> Generator[tuple[float, np.ndarray], None, None]:
     """Keep the first picture in each quarter second from frames in video-time order."""
+    if not 1 <= frame_rate <= MAX_FRAME_RATE:
+        raise ValueError("Invalid video frame rate.")
+    if not 0 < duration <= MAX_VIDEO_SECONDS:
+        raise ValueError("Invalid video duration.")
     last_slot = -1
     last_time = None
-    for video_time, frame in frames:
+    for count, (video_time, frame) in enumerate(frames, 1):
+        if count > MAX_VIDEO_FRAMES:
+            raise ValueError("Video exceeds the frame count limit.")
+        if not isfinite(video_time) or video_time < 0 or (last_time is not None and video_time <= last_time):
+            raise ValueError("Invalid frame time.")
         if video_time >= MAX_VIDEO_SECONDS:
             raise ValueError("Video exceeds the time limit.")
         height, width = frame.shape[:2]
@@ -48,6 +63,58 @@ def sample_frames(
     # The final picture covers one more frame interval after its timestamp.
     if last_time is None or last_time + 1 / frame_rate + MAX_MISSING_SECONDS < duration:
         raise ValueError("Video ended early.")
+
+
+def _read_frames(
+    capture: cv2.VideoCapture, frame_rate: float, before_read: Callable[[], None] | None
+) -> Iterator[tuple[float, np.ndarray]]:
+    for index in range(MAX_VIDEO_FRAMES):
+        if before_read is not None:
+            before_read()
+        ok, frame = capture.read()
+        if not ok:
+            return
+        yield index / frame_rate, frame
+
+    # Check for a frame beyond the limit without retrieving its pixels.
+    if before_read is not None:
+        before_read()
+    if capture.grab():
+        raise ValueError("Video exceeds the frame count limit.")
+
+
+@contextmanager
+def open_video(
+    path: Path, *, before_read: Callable[[], None] | None = None
+) -> Iterator[Iterator[tuple[float, np.ndarray]]]:
+    """Read sampled frames from one local MP4/MOV capture and always close it."""
+    import cv2
+
+    with ExitStack() as cleanup:
+        for key, value in (
+            ("OPENCV_FFMPEG_CAPTURE_OPTIONS", "input_format;mov|protocol_whitelist;file"),
+            ("OPENCV_FFMPEG_LOGLEVEL", "-8"),
+        ):
+            if key in os.environ:
+                cleanup.callback(os.environ.__setitem__, key, os.environ[key])
+            else:
+                cleanup.callback(os.environ.pop, key, None)
+            os.environ[key] = value
+        log = cv2 if hasattr(cv2, "setLogLevel") else cv2.utils.logging
+        cleanup.callback(log.setLogLevel, log.getLogLevel())
+        log.setLogLevel(0)
+        capture = cv2.VideoCapture(str(path.absolute()), cv2.CAP_FFMPEG)
+        cleanup.callback(capture.release)
+        if not capture.isOpened():
+            raise ValueError("Cannot read this MP4 or MOV video.")
+        frame_rate = capture.get(cv2.CAP_PROP_FPS)
+        frame_count = capture.get(cv2.CAP_PROP_FRAME_COUNT)
+        duration = frame_count / frame_rate if frame_rate else 0
+        frames = sample_frames(
+            _read_frames(capture, frame_rate, before_read), duration=duration, frame_rate=frame_rate
+        )
+        cleanup.callback(frames.close)
+        yield frames
 
 
 def _copy_picture(frame: np.ndarray) -> np.ndarray:
