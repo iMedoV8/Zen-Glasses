@@ -261,3 +261,42 @@ def test_where_log_sightings_marks_video(store):
     assert store.last_sighting(charger.id) == live
     modes = {session.id: session.mode for session in store.list_sessions()}
     assert (modes[video.session_id], modes[first.session_id]) == ("video", "headset")
+
+
+def test_forget_by_name_everything_deletes_video_jobs(store, tmp_path):
+    charger = store.add_entity("Charger", "item")
+    done, unfinished = "a" * 32, "c" * 32
+    for job in (done, unfinished):
+        store.create_video_job(job, job + ".mp4")
+    store.save_video_results(done, NOW, "zen-ft", [found(charger)])
+
+    result = store.forget(None)
+    store._clean_up_files(result.paths)
+    assert store.get_video_job(done) is None and store.get_video_job(unfinished) is None
+    assert store._db.execute("SELECT COUNT(*) FROM video_job").fetchone()[0] == 0
+    assert store.list_sightings() == [] and store.list_sessions() == [] and files(tmp_path) == []
+    # A search that was still running cannot bring anything back.
+    with pytest.raises(ValueError, match="unfinished video"):
+        store.save_video_results(unfinished, NOW, "zen-ft", [found(charger)])
+    assert files(tmp_path) == []
+
+
+def test_forget_by_name_everything_keeps_video_jobs_if_the_save_fails(store, monkeypatch):
+    store.create_video_job("a" * 32, "b" * 32 + ".mp4")  # the only row: no item and no session
+    database = store._db
+
+    class CommitError:
+        def __getattr__(self, name):
+            return getattr(database, name)
+
+        def execute(self, sql, *args):
+            if sql != "COMMIT":
+                return database.execute(sql, *args)
+            database.execute("ROLLBACK")
+            raise sqlite3.OperationalError("commit")
+
+    monkeypatch.setattr(store, "_db", CommitError())
+    with pytest.raises(sqlite3.OperationalError, match="commit"):
+        store.forget(None)
+    monkeypatch.setattr(store, "_db", database)
+    assert store.get_video_job("a" * 32).status == "queued"

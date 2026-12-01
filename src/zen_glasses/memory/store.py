@@ -418,6 +418,8 @@ class MemoryStore:
                         [(f"removed/{sighting_id}", sighting_id) for sighting_id in selected.pictureless_ids],
                     )
                     self._db.execute("DELETE FROM entity WHERE ? IS NULL OR id = ?", target)
+                    if entity_id is None:
+                        self._db.execute("DELETE FROM video_job")
                     self._db.executemany(
                         "DELETE FROM capture_session WHERE id = ?", [(id_,) for id_ in sessions]
                     )
@@ -434,7 +436,8 @@ class MemoryStore:
                 # A COMMIT error can arrive after the transaction was saved.
                 if entity_id is None:
                     remaining = self._db.execute(
-                        "SELECT 1 FROM entity UNION ALL SELECT 1 FROM capture_session LIMIT 1"
+                        "SELECT 1 FROM entity UNION ALL SELECT 1 FROM capture_session "
+                        "UNION ALL SELECT 1 FROM video_job LIMIT 1"
                     ).fetchone()
                 else:
                     remaining = self._db.execute("SELECT 1 FROM entity WHERE id = ?", (entity_id,)).fetchone()
