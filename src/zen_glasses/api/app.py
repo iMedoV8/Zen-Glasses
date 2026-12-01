@@ -20,6 +20,7 @@ from zen_glasses.api.live import create_live_router
 from zen_glasses.api.live_forget import LiveForget
 from zen_glasses.api.live_memory import LiveMemory
 from zen_glasses.api.live_reminders import LiveReminders
+from zen_glasses.api.live_video import VIDEO_STOP_SECONDS, load_video_models, start_video
 from zen_glasses.api.memory import is_memory_path, is_snapshot_path
 from zen_glasses.api.memory import router as memory_router
 from zen_glasses.api.pairing import WAIT_SECONDS, Pairing
@@ -31,6 +32,7 @@ from zen_glasses.enrolment.items import ItemEnrolments
 from zen_glasses.memory.store import MemoryStore
 from zen_glasses.perception.matcher import ModelSlot
 from zen_glasses.perception.pipeline import ModelNotReady, PerceptionPipeline
+from zen_glasses.video.models import VideoModels
 
 logger = logging.getLogger(__name__)
 
@@ -123,6 +125,7 @@ def create_app(
     store: MemoryStore | None = None,
     enrolment_clock: Callable[[], float] = monotonic,
     reminder_clock: Callable[[], float] = monotonic,
+    video_model_loader: Callable[[PerceptionPipeline], VideoModels | None] = load_video_models,
 ) -> FastAPI:
     if settings.detections == "fake":
         pipeline = None
@@ -144,24 +147,41 @@ def create_app(
                     await asyncio.to_thread(restore_items, store, pipeline)
                 except Exception as exc:
                     logger.error("Item fingerprint restoration failed: %s", type(exc).__name__)
+            if memory is not None and store.is_open:
+                try:
+                    app.state.video_jobs = await asyncio.to_thread(
+                        start_video, memory, pipeline, teaching, video_model_loader
+                    )
+                except Exception as exc:
+                    logger.error("Video could not start: %s", type(exc).__name__)
             yield
         finally:
+            video = app.state.video_jobs
             try:
-                if reminders is not None:
-                    await reminders.close()
+                if video is not None:
+                    try:
+                        if not await asyncio.to_thread(video.stop, VIDEO_STOP_SECONDS):
+                            logger.error("Video did not stop cleanly before shutdown.")
+                    except Exception as exc:
+                        logger.error("Video shutdown failed: %s", type(exc).__name__)
             finally:
                 try:
-                    if teaching is not None:
-                        await teaching.close()
+                    if reminders is not None:
+                        await reminders.close()
                 finally:
-                    if memory is not None:
-                        await asyncio.to_thread(memory.close)
-                        app.state.memory_store = None
+                    try:
+                        if teaching is not None:
+                            await teaching.close()
+                    finally:
+                        if memory is not None:
+                            await asyncio.to_thread(memory.close)
+                            app.state.memory_store = None
 
     app = FastAPI(lifespan=lifespan)
     models = pipeline.models if pipeline is not None else {}
     app.state.memory_store = store
     app.state.reminders = reminders
+    app.state.video_jobs = None
     app.state.pairing = pairing if pairing is not None else Pairing()
 
     @app.middleware("http")

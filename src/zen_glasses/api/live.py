@@ -37,6 +37,7 @@ from zen_glasses.enrolment.items import ItemEnrolments, Status
 from zen_glasses.perception.pipeline import ModelNotReady, PerceptionPipeline
 from zen_glasses.perception.teaching import CaptureUpdate
 from zen_glasses.reminders.records import ReminderRecord
+from zen_glasses.video.jobs import VideoJobs
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +54,31 @@ class _FrameWorker:
 
     def busy(self) -> bool:
         return self.job is not None and not self.job.done()
+
+    def submit(
+        self,
+        message: Frame,
+        max_bytes: int,
+        arrived_at: float,
+        reset_tracks: bool,
+        connection: Event | None,
+        video: VideoJobs | None,
+    ) -> asyncio.Future:
+        token = video.begin_live_picture(arrived_at) if video is not None else None
+
+        def run():
+            try:
+                return self.process(message, max_bytes, arrived_at, reset_tracks, connection)
+            finally:
+                if video is not None:
+                    video.end_live_picture(token)
+
+        try:
+            return asyncio.get_running_loop().run_in_executor(None, run)
+        except BaseException:
+            if video is not None:
+                video.end_live_picture(token)
+            raise
 
     def process(
         self,
@@ -364,15 +390,13 @@ async def _receive_frames(
     async def process(
         message: Frame,
         arrived_at: float,
-        reset_tracks: bool,
+        result: asyncio.Future,
         seen_at: datetime | None,
         device: str,
         version: int,
     ) -> None:
         try:
-            detections, model, finished_at, picture, update, confirmed = await asyncio.to_thread(
-                worker.process, message, settings.max_frame_bytes, arrived_at, reset_tracks, connection
-            )
+            detections, model, finished_at, picture, update, confirmed = await asyncio.shield(result)
         except PictureError as exc:
             await send_picture(
                 message.frame_id, version, LiveError(code=exc.code, message=str(exc)).model_dump()
@@ -457,9 +481,11 @@ async def _receive_frames(
 
             accepted_at.append(arrived_at)
             device = session.device if session is not None else ""
-            worker.job = asyncio.create_task(
-                process(message, arrived_at, first_picture, seen_at, device, version)
+            video = getattr(websocket.app.state, "video_jobs", None)
+            result = worker.submit(
+                message, settings.max_frame_bytes, arrived_at, first_picture, connection, video
             )
+            worker.job = asyncio.create_task(process(message, arrived_at, result, seen_at, device, version))
             first_picture = False
     finally:
         # The worker thread cannot be cancelled. Its result will be dropped by send().

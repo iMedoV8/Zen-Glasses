@@ -125,13 +125,18 @@ async def save_upload(
     content_type: str | None,
     directory: Path,
     *,
+    file_name: str | None = None,
     deadline: float | None = None,
     clock: Callable[[], float] = monotonic,
 ) -> Path:
     """Save a checked body to a new private file and remove it on failure."""
+    if file_name is None:
+        file_name = f"{uuid4().hex}.mp4"
+    if not UPLOAD_NAME.fullmatch(file_name):
+        raise ValueError("Invalid upload name.")
     if deadline is None:
         deadline = clock() + VIDEO_TIMEOUT
-    writer = _UploadFile(directory / f"{uuid4().hex}.mp4")
+    writer = _UploadFile(directory / file_name)
     received = 0
     prefix = bytearray()
     body = aiter(chunks)

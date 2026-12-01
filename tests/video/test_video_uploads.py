@@ -50,6 +50,34 @@ async def chunks(*parts):
         yield part
 
 
+@pytest.mark.parametrize(
+    "name", ["path/" + "a" * 32 + ".mp4", "..", "A" * 32 + ".mp4", "a" * 32 + ".mov", "a" * 32 + ".mp4\n"]
+)
+def test_security_upload_checks_rejects_invalid_reserved_name(tmp_path, name):
+    from zen_glasses.video.uploads import save_upload
+
+    directory = tmp_path / "videos"
+
+    async def unread():
+        pytest.fail("An invalid filename read an upload.")
+        yield b""
+
+    with pytest.raises(ValueError, match="Invalid upload name"):
+        asyncio.run(save_upload(unread(), MP4, directory, file_name=name))
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_security_upload_checks_does_not_delete_reserved_name_collision(tmp_path):
+    from zen_glasses.video.uploads import save_upload
+
+    path = tmp_path / ("a" * 32 + ".mp4")
+    path.write_bytes(b"original")
+    with pytest.raises(FileExistsError):
+        asyncio.run(save_upload(chunks(file_start(b"isom")), MP4, tmp_path, file_name=path.name))
+    assert list(tmp_path.iterdir()) == [path]
+    assert path.read_bytes() == b"original"
+
+
 @pytest.mark.parametrize("extra", [0, 1])
 def test_security_upload_checks_counts_received_bytes(tmp_path, monkeypatch, extra):
     from zen_glasses.video import uploads

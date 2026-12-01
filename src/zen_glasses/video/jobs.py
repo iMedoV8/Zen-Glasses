@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import AsyncIterable, Callable, Iterable, Iterator
+from concurrent.futures import Future
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -58,6 +59,8 @@ class _Run:
     loop: asyncio.AbstractEventLoop
     upload: asyncio.Task | None
     worker: Thread | None = None
+    record_created: bool = False
+    failure_record_queued: bool = False
     stopped: Event = field(default_factory=Event)
     done: Event = field(default_factory=Event)
 
@@ -69,12 +72,16 @@ class VideoJobs:
         try_pipeline: Callable[[], PerceptionPipeline | None],
         save_results: Callable[[str, datetime, str, dict[int, VideoPicture]], None],
         *,
+        create_job: Callable[[str, str], None] | None = None,
+        finish_job: Callable[[str], Future[None]] | None = None,
         open_frames: Callable[..., AbstractContextManager[Frames]] = open_video,
         clock: Callable[[], float] = monotonic,
     ):
         self._directory = directory
         self._try_pipeline = try_pipeline
         self._save_results = save_results
+        self._create_job = create_job
+        self._finish_job = finish_job
         self._open_frames = open_frames
         self._clock = clock
         self._changed = Condition()
@@ -102,8 +109,19 @@ class VideoJobs:
 
         path = None
         try:
+            file_name = f"{queued.id}.mp4"
+            if self._create_job is not None:
+                await _file_action(self._create_job, queued.id, file_name)
+                with self._changed:
+                    run.record_created = True
+            self._check(run)
             path = await save_upload(
-                body, content_type, self._directory, deadline=run.deadline, clock=self._clock
+                body,
+                content_type,
+                self._directory,
+                file_name=file_name,
+                deadline=run.deadline,
+                clock=self._clock,
             )
             seen_at = datetime.now(UTC)
             with self._changed:
@@ -120,9 +138,9 @@ class VideoJobs:
                 if path is not None:
                     await _file_action(self._remove_video, path)
             except BaseException as cleanup_error:
-                self._finish(run, cleanup_error)
+                await _file_action(self._finish, run, cleanup_error)
                 raise
-            self._finish(run, error)
+            await _file_action(self._finish, run, error)
             raise
 
     def status(self, job_id: str) -> VideoJob | None:
@@ -168,7 +186,12 @@ class VideoJobs:
             ended = run is None or run.done.wait(timeout)
         with self._changed:
             self._stop_failed |= not ended or self._cleanup_failed
-            return not self._stop_failed
+            stopped = not self._stop_failed
+            record_failure = not ended and run is not None and run.record_created
+        if record_failure:
+            # A stalled reader may never get to _finish. Queue the record without extending the stop.
+            self._record_failure(run, wait=False)
+        return stopped
 
     @staticmethod
     def _cancel_upload(run: _Run) -> None:
@@ -250,8 +273,33 @@ class VideoJobs:
     def _finish(self, run: _Run, error: BaseException | None = None) -> None:
         if error is not None:
             logger.warning("Video work failed: %s", type(error).__name__)
+            self._record_failure(run, wait=True)
         with self._changed:
             self._cleanup_failed |= isinstance(error, UploadCleanupError)
             run.job = replace(run.job, status="failed" if error is not None else "done")
             run.upload = None
             run.done.set()
+
+    def _record_failure(self, run: _Run, *, wait: bool) -> None:
+        if self._finish_job is None:
+            return
+        with self._changed:
+            if run.failure_record_queued:
+                return
+            try:
+                record = self._finish_job(run.job.id)
+            except Exception as exc:
+                logger.error("Video job failure could not be saved: %s", type(exc).__name__)
+                return
+            run.failure_record_queued = True
+        if wait:
+            self._check_failure_record(record)
+        else:
+            record.add_done_callback(self._check_failure_record)
+
+    @staticmethod
+    def _check_failure_record(record: Future[None]) -> None:
+        try:
+            record.result()
+        except Exception as exc:
+            logger.error("Video job failure could not be saved: %s", type(exc).__name__)

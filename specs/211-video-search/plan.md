@@ -38,6 +38,7 @@ Video has its own detector and object models. Each search puts them in a new pip
 
 The order is: stop reading → delete the video → save all the results in one transaction. If deletion fails, save nothing and block uploads until it works.
 
+- Save results and job records on the memory worker. Otherwise, forget's file clean-up could delete a new picture before its row is saved. Load search words **outside** that worker, because live sightings are skipped while it is busy.
 - If a save reports an error, check whether it worked before deleting snapshots, as `save_examples()` does.
 - Give each item one sighting, with `seen_at` and `video_offset`. Live "last seen" and its 10-second rule ignore video sessions.
 - `video_job` (`docs/system.md:423`) stores the ID, session, file name, status, progress and creation time. Use `ON DELETE SET NULL` for its session, or start-up clean-up will fail. Choose its migration number only after 306.
@@ -72,6 +73,7 @@ Forget stops video first. If that fails, it changes nothing and reports an error
 ```text
 src/zen_glasses/video/{__init__,uploads,search,models,jobs}.py
 src/zen_glasses/api/videos.py                         # needs 306
+src/zen_glasses/api/live_video.py                     # T011: start-up, search preparation and saving
 tests/video/, tests/api/test_videos*.py, tests/memory/test_video_store.py
 ```
 

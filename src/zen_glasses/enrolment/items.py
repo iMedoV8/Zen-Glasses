@@ -5,7 +5,7 @@ import logging
 from collections.abc import Callable
 from concurrent.futures import Future
 from dataclasses import dataclass, field, replace
-from threading import Event
+from threading import Event, Lock
 from time import monotonic
 from unicodedata import category
 from uuid import uuid4
@@ -48,6 +48,7 @@ class _Starting:
     existing_id: int | None = None
     forgotten_ids: set[int] = field(default_factory=set)
     stop_message: str = DISCONNECTED
+    done: asyncio.Event = field(default_factory=asyncio.Event)
 
 
 @dataclass
@@ -97,6 +98,11 @@ class ItemEnrolments:
         self._cleanups: set[asyncio.Task] = set()
         self._closing = False
         self.resetting = False
+        self.word_guard: Lock | None = None
+
+    def teaching_busy(self) -> bool:
+        """Called by video while it holds the word guard."""
+        return self._starting is not None or self._active is not None or bool(self._cleanups)
 
     def connected(self) -> Event:
         self._connection = Event()
@@ -166,7 +172,11 @@ class ItemEnrolments:
             except ValueError:
                 raise ValueError("An item kind must be 1–60 characters with no control characters.") from None
         capture = Capture(self.clock)
-        starting = self._starting = _Starting(capture)
+        starting = _Starting(capture)
+        guard = self.word_guard
+        if guard is not None and not guard.acquire(blocking=False):
+            raise TeachingBusy("Video is setting its search words. Try again.")
+        self._starting = starting
         try:
             name = await self._register(starting, self._connection, name, kind, track_id, add_to_existing)
             if capture.cancelled.is_set():
@@ -187,6 +197,9 @@ class ItemEnrolments:
         finally:
             self._starting = None
             self._early.clear()
+            if guard is not None:
+                guard.release()
+            starting.done.set()
 
     async def _register(self, starting, connection, name, kind, track_id, add_to_existing) -> str:
         existing = await asyncio.to_thread(self.store.get_entity_by_name, name)
@@ -348,8 +361,10 @@ class ItemEnrolments:
 
     async def close(self) -> None:
         self._closing = True
-        if self._starting is not None:
-            self._starting.capture.cancelled.set()
+        starting = self._starting
+        if starting is not None:
+            starting.capture.cancelled.set()
+            await starting.done.wait()
         teaching = self._active
         if teaching is not None and teaching.status.status == "collecting":
             self._finish(teaching, "Teaching stopped when the brain closed.")
