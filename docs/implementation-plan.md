@@ -2575,7 +2575,7 @@ def fire_reminders(reminders: list, entity_id: int, seen_for_seconds: float) -> 
 
 **Forget is built (task 306).** The real code replaces the first sketch, which missed close-ups, reminders already in memory and late work. Read it in this order:
 
-1. `MemoryStore.forget` in `memory/store.py` saves all the database changes in one transaction. For a person, it also removes the picture from other items' sightings that list them.
+1. `MemoryStore.forget` in `memory/store.py` saves all the database changes in one transaction. For a person, it also removes the picture from every other item's or person's sighting that lists them.
 2. `LiveForget` in `api/live_forget.py` stops older pictures, teaching and reminders from bringing the entity back. It deletes the files after the database save, without blocking the live view.
 3. `test_forget_delete_all` in `tests/api/test_live_forget.py` forgets an item, a made-up person and everything. It checks the database, files, live results, a model switch and a restart.
 
@@ -2586,7 +2586,7 @@ def fire_reminders(reminders: list, entity_id: int, seen_for_seconds: float) -> 
 - [ ] "Refill me" on one bottle fires only for that bottle, 5 times out of 5
 - [ ] The forget test passes
 
-**Rules it touches:** "forget means forget"; speed target `speed-reminder`.
+**Rules it touches:** forget (Decision 22); speed target `speed-reminder`.
 
 ### Phase 3.6: Faces (code, task 307, second review)
 
@@ -2641,7 +2641,7 @@ else:
 - [ ] Task merged after the second review
 - [ ] A named teammate is recognised; a stranger is not; forget deletes the teammate's data and the pictures where they were recognised, and says what may remain
 
-**Rules it touches:** strangers never named; forget means forget; face fingerprints never leave the laptop.
+**Rules it touches:** strangers never named; forget (Decision 22); face fingerprints never leave the laptop.
 
 ### Phase 3.7: The voice assistant and "ask about what I see" (code, tasks 308 and 309, second review)
 
@@ -3556,7 +3556,12 @@ export function forgetButton(el, id, name, token) {
   const ask = async () => {
     // Without confirm=true, the brain deletes nothing. It answers 409 with the counts and notice.
     const preview = await fetch(`/api/entities/${id}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } });
-    const { counts, notice } = (await preview.json()).error.details;
+    const { error } = await preview.json();
+    if (preview.status !== 409) {
+      el.replaceChildren(say(error.message)); // for example, it was already forgotten
+      return;
+    }
+    const { counts, notice } = error.details;
     const dialog = Object.assign(document.createElement("div"), { role: "dialog" });
     dialog.append(
       say(`Delete everything about ${name}? This can't be undone.`),
@@ -3573,7 +3578,12 @@ export function forgetButton(el, id, name, token) {
       method: "DELETE",
       headers: { Authorization: `Bearer ${token}` },
     });
-    const { counts, files, notice } = await response.json();
+    const result = await response.json();
+    if (!response.ok) {
+      el.replaceChildren(say(`Forget did not finish: ${result.error.message}`));
+      return;
+    }
+    const { counts, files, notice } = result;
     el.replaceChildren(
       say(`Deleted ${counts.sightings} sightings, ${counts.reminders} reminders and ${files.deleted} files. Files left: ${files.left}.`),
       say(notice ?? ""),

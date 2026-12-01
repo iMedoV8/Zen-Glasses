@@ -32,7 +32,7 @@ Tell the wearer's own item apart from near-identical lookalikes, with **our trai
 
 | Tag | What it must do | Priority | Checked by |
 |---|---|---|---|
-| `where-log-sightings` | Every confidently recognised item or enrolled person is logged as a sighting, at most once every 10 seconds per thing. A sighting stores the time, the confidence, the box, a small snapshot of the whole picture (640 px at most, [Decision 19](design.md#decisions)), the other things in the frame, and the session (live or uploaded video). If a person in its picture is forgotten, another item's sighting stays without that picture. | Must | Test |
+| `where-log-sightings` | Every confidently recognised item or enrolled person is logged as a sighting, at most once every 10 seconds per thing. A sighting stores the time, the confidence, the box, a small snapshot of the whole picture (640 px at most, [Decision 19](design.md#decisions)), the other things in the frame, and the session (live or uploaded video). If a forgotten person was recognised in another thing's sighting, that sighting stays without its picture. | Must | Test |
 | `where-last-seen` | Given a name, the glasses answer with the most recent sighting: "Last seen at 08:12 near the laptop", with the snapshot (unless forget removed it), or "I haven't seen it". They never claim the thing is there now. | Must | Test; demo check "Where and who" |
 
 ## 3. Teach a new item

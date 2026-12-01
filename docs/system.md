@@ -99,7 +99,8 @@ class MemoryStore:  # memory/store.py
     def people_seen_since(self, t: datetime) -> list[PersonSeen]: ...
 
 
-def forget(store: MemoryStore, entity_id: int) -> DeletionReport: ...  # memory/forget.py
+class LiveForget:  # api/live_forget.py: no ID means everything; no report means it was not found
+    async def forget(self, entity_id: int | None) -> ForgetReport | None: ...
 
 
 class Assistant:  # assistant/service.py
