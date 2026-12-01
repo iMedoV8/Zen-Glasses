@@ -200,13 +200,16 @@ def test_privacy_stays_on_laptop_decoder_prints_no_path(tmp_path, capfd, renamed
 
 
 class FakeCapture:
-    def __init__(self, fps=4, frame_count=4, actual_count=4):
+    def __init__(self, fps=4, frame_count=4, actual_count=4, width=1, height=1):
         self.fps = fps
         self.frame_count = frame_count
         self.actual_count = actual_count
+        self.width = width
+        self.height = height
         self.frame = np.zeros((1, 1, 3), dtype=np.uint8)
         self.properties = []
         self.reads = 0
+        self.grabs = 0
         self.released = False
 
     def isOpened(self):
@@ -214,13 +217,19 @@ class FakeCapture:
 
     def get(self, prop):
         self.properties.append(prop)
-        return {cv2.CAP_PROP_FPS: self.fps, cv2.CAP_PROP_FRAME_COUNT: self.frame_count}[prop]
+        return {
+            cv2.CAP_PROP_FRAME_WIDTH: self.width,
+            cv2.CAP_PROP_FRAME_HEIGHT: self.height,
+            cv2.CAP_PROP_FPS: self.fps,
+            cv2.CAP_PROP_FRAME_COUNT: self.frame_count,
+        }[prop]
 
     def read(self):
         self.reads += 1
         return self.reads <= self.actual_count, self.frame
 
     def grab(self):
+        self.grabs += 1
         return self.reads < self.actual_count
 
     def release(self):
@@ -250,8 +259,70 @@ def test_security_upload_checks_reads_and_checks_one_ffmpeg_capture(tmp_path, mo
         assert not capture.released
 
     assert opened == [(str(path), cv2.CAP_FFMPEG)]
-    assert capture.properties == [cv2.CAP_PROP_FPS, cv2.CAP_PROP_FRAME_COUNT]
+    assert capture.properties == [
+        cv2.CAP_PROP_FRAME_WIDTH,
+        cv2.CAP_PROP_FRAME_HEIGHT,
+        cv2.CAP_PROP_FPS,
+        cv2.CAP_PROP_FRAME_COUNT,
+    ]
     assert capture.reads == (1 if exit_early else 5)
+    assert capture.released
+
+
+@pytest.mark.parametrize("dimension", ["width", "height"])
+@pytest.mark.parametrize("size", [0, -1, 0.5, float("nan"), float("inf"), -float("inf")])
+def test_security_upload_checks_rejects_invalid_declared_dimensions(tmp_path, monkeypatch, dimension, size):
+    from zen_glasses.video.search import open_video
+
+    capture = FakeCapture(**{dimension: size})
+    monkeypatch.setattr(cv2, "VideoCapture", lambda *_args: capture)
+    path = tmp_path / "private-test-path.mp4"
+    with pytest.raises(ValueError, match="Invalid video dimensions") as error, open_video(path) as frames:
+        list(frames)
+
+    assert capture.reads == capture.grabs == 0
+    assert capture.released
+    assert path.name not in str(error.value)
+
+
+@pytest.mark.parametrize("height", [3000, 3001])
+def test_security_upload_checks_checks_declared_pixel_limit_before_reading(tmp_path, monkeypatch, height):
+    from zen_glasses.video.search import open_video
+
+    capture = FakeCapture(width=4000, height=height)
+    monkeypatch.setattr(cv2, "VideoCapture", lambda *_args: capture)
+    path = tmp_path / "private-test-path.mp4"
+    if height == 3000:
+        with open_video(path) as frames:
+            assert len(list(frames)) == 4
+        assert capture.reads == 5
+    else:
+        with pytest.raises(ValueError, match="pixel limit") as error, open_video(path) as frames:
+            list(frames)
+        assert capture.reads == 0
+        assert path.name not in str(error.value)
+    assert capture.grabs == 0
+    assert capture.released
+
+
+def test_security_upload_checks_rejects_oversized_decoded_frame_after_valid_metadata(tmp_path, monkeypatch):
+    from zen_glasses.video.search import open_video
+
+    capture = FakeCapture(fps=8)
+    oversized = np.broadcast_to(np.zeros(3, dtype=np.uint8), (3001, 4000, 3))
+    read = capture.read
+
+    def read_frame():
+        ok, frame = read()
+        return ok, oversized if capture.reads == 2 else frame
+
+    monkeypatch.setattr(capture, "read", read_frame)
+    monkeypatch.setattr(cv2, "VideoCapture", lambda *_args: capture)
+    with open_video(tmp_path / "clip.mp4") as frames:
+        assert next(frames)[0] == 0
+        with pytest.raises(ValueError, match="pixel limit"):
+            next(frames)
+    assert capture.reads == 2 and capture.grabs == 0
     assert capture.released
 
 
@@ -281,7 +352,7 @@ def test_security_upload_checks_rejects_bad_metadata_before_reading(tmp_path, mo
     with pytest.raises(ValueError, match="frame rate|duration"), open_video(tmp_path / "clip.mp4") as frames:
         list(frames)
 
-    assert capture.reads == 0
+    assert capture.reads == capture.grabs == 0
     assert capture.released
 
 
@@ -318,4 +389,5 @@ def test_security_upload_checks_closes_capture_at_frame_limit(tmp_path, monkeypa
                 list(frames)
 
     assert capture.reads == max(1, min(actual_count, 28_800))
+    assert capture.grabs == int(actual_count >= 28_800)
     assert capture.released

@@ -107,6 +107,12 @@ def open_video(
         cleanup.callback(capture.release)
         if not capture.isOpened():
             raise ValueError("Cannot read this MP4 or MOV video.")
+        width = capture.get(cv2.CAP_PROP_FRAME_WIDTH)
+        height = capture.get(cv2.CAP_PROP_FRAME_HEIGHT)
+        if not isfinite(width) or not isfinite(height) or width < 1 or height < 1:
+            raise ValueError("Invalid video dimensions.")
+        if width * height > MAX_FRAME_PIXELS:
+            raise ValueError("Video exceeds the pixel limit.")
         frame_rate = capture.get(cv2.CAP_PROP_FPS)
         frame_count = capture.get(cv2.CAP_PROP_FRAME_COUNT)
         duration = frame_count / frame_rate if frame_rate else 0
