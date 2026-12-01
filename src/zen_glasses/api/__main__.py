@@ -39,9 +39,11 @@ def main() -> None:
         pairing = Pairing(announce=lambda code: print(f"Pairing code: {code}", flush=True))
         pipeline = None
         if settings.detections == "real":
-            from zen_glasses.api.startup import load_recognition
+            from zen_glasses.api.startup import load_faces, load_recognition
 
             pipeline = load_recognition()
+            if pipeline is not None:
+                load_faces(pipeline, settings.face_threshold)
         app = create_app(settings, pairing, pipeline=pipeline, store=store)
         server_log = logging.getLogger("uvicorn.error")
         log_filter = _WebSocketLogFilter()

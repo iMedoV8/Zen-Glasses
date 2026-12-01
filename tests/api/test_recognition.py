@@ -418,3 +418,24 @@ def test_faces_strangers_unknown_live_messages_memory_and_reminders_stay_item_on
                 assert [face.entity_id for face in results[-1].people] == [person.id, None]
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("faces_ready", [False, True])
+def test_faces_health_reports_both_models_together(pipeline, faces_ready):
+    from types import SimpleNamespace
+
+    if faces_ready:
+        pipeline.enable_faces(SimpleNamespace(model_key="private face model key"), 0.363)
+
+    async def run():
+        session = Session(pipeline)
+        async with session.client as client:
+            health = await client.get("/api/health")
+        assert health.status_code == 200
+        assert health.headers["cache-control"] == "no-store"
+        models = health.json()["models"]
+        ready = "ready" if faces_ready else "not_loaded"
+        assert (models["face_detector"], models["face_recognizer"]) == (ready, ready)
+        assert "private face model key" not in health.text
+
+    asyncio.run(run())

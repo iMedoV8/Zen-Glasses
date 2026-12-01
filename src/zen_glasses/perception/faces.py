@@ -147,9 +147,15 @@ class FaceRecognition:
         self.latest: dict[int, Box] = {}
         self._reported_errors: set[tuple[str, str]] = set()
 
-    def add_person(self, entity_id: int, name: str, vectors: list[np.ndarray]) -> None:
+    def add_person(self, entity_id: int, name: str, vectors: list[np.ndarray]) -> bool:
+        if entity_id in self.names:
+            return False
+        # Prepare the name first so failure cannot leave gallery rows without it.
+        names = self.names.copy()
+        names[entity_id] = name
         self.gallery.add(entity_id, np.asarray(vectors))
-        self.names[entity_id] = name
+        self.names = names
+        return True
 
     def reset_tracks(self) -> None:
         self.tracker.reset()

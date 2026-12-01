@@ -96,11 +96,11 @@ class PerceptionPipeline:
         with self._lock:
             self.faces = FaceRecognition(models, threshold, self._track_ids)
 
-    def add_person(self, entity_id: int, name: str, vectors: list[np.ndarray]) -> None:
+    def add_person(self, entity_id: int, name: str, vectors: list[np.ndarray]) -> bool:
         with self._lock:
             if self.faces is None:
                 raise ModelNotReady
-            self.faces.add_person(entity_id, name, vectors)
+            return self.faces.add_person(entity_id, name, vectors)
 
     def reset_tracks(self, connection: Event | None = None) -> None:
         with self._lock:

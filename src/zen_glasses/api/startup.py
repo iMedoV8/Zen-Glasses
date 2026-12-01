@@ -5,6 +5,7 @@ import numpy as np
 from zen_glasses.common import ROOT, pick_device
 from zen_glasses.memory.store import Entity, MemoryStore
 from zen_glasses.perception.detect import Detector
+from zen_glasses.perception.faces import FaceModels
 from zen_glasses.perception.matcher import ModelSlot, ObjectMatcher
 from zen_glasses.perception.pipeline import PerceptionPipeline
 from zen_glasses.perception.teaching import decode_closeup, make_fingerprint, read_fingerprint
@@ -27,6 +28,34 @@ def load_recognition() -> PerceptionPipeline:
     except Exception as error:
         print(f"object detector not loaded: {error}", flush=True)
     return PerceptionPipeline(detector, models)
+
+
+def load_faces(pipeline: PerceptionPipeline, threshold: float) -> None:
+    try:
+        models = FaceModels.load(ROOT / "artifacts")
+        pipeline.enable_faces(models, threshold)
+    except ValueError as error:
+        print(f"Face models not loaded: {error}", flush=True)
+    except Exception as error:
+        print(f"Face models not loaded: {type(error).__name__}", flush=True)
+
+
+def restore_people(store: MemoryStore, pipeline: PerceptionPipeline) -> None:
+    faces = pipeline.faces
+    if faces is None:
+        return
+    people, unreadable, other_model = store.people_with_fingerprints(faces.models.model_key)
+    restored = failed = 0
+    for person, vectors in people:
+        try:
+            restored += pipeline.add_person(person.id, person.name, vectors)
+        except Exception:
+            failed += 1
+    print(
+        f"Restored {restored} people. Unreadable fingerprints: {unreadable}. "
+        f"Fingerprints from another model: {other_model}. Failed people: {failed}.",
+        flush=True,
+    )
 
 
 def restore_items(store: MemoryStore, pipeline: PerceptionPipeline) -> None:

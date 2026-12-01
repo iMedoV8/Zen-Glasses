@@ -40,3 +40,39 @@ def test_reliable_demo_twice_startup_uses_independent_local_model_slots(monkeypa
     assert "trained object model not loaded: Bad package" in shown
     assert "untrained object model not loaded" not in shown
     assert ("object detector not loaded: Missing text weights" in shown) == (not detector_ready)
+
+
+@pytest.mark.parametrize("missing", [None, "YuNet", "SFace"])
+def test_faces_startup_loads_both_models_in_a_separate_step(monkeypatch, capsys, tmp_path, missing):
+    from zen_glasses.api import startup
+    from zen_glasses.perception.faces import FaceModels
+
+    loaded = []
+    models = SimpleNamespace(model_key="synthetic-face-key")
+
+    def load(folder):
+        loaded.append(folder)
+        if missing is not None:
+            raise ValueError(f"{missing} model could not be verified.")
+        return models
+
+    monkeypatch.setattr(FaceModels, "load", load)
+    monkeypatch.setattr(startup, "ROOT", tmp_path)
+    monkeypatch.setattr(startup, "pick_device", lambda: "cpu")
+    monkeypatch.setattr(startup.ObjectMatcher, "load", lambda *_: object())
+    monkeypatch.setattr(startup, "Detector", lambda _: object())
+
+    pipeline = startup.load_recognition()
+    assert loaded == [] and pipeline.faces is None
+    detector, objects = pipeline.detector, pipeline.models.copy()
+
+    startup.load_faces(pipeline, 0.67)
+    assert loaded == [tmp_path / "artifacts"]
+    assert pipeline.detector is detector and pipeline.models == objects
+    terminal = capsys.readouterr().out
+    if missing is None:
+        assert pipeline.faces.models is models and pipeline.faces.threshold == 0.67
+        assert terminal == ""
+    else:
+        assert pipeline.faces is None
+        assert missing in terminal and "not loaded" in terminal

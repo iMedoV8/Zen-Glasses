@@ -26,7 +26,7 @@ from zen_glasses.api.memory import router as memory_router
 from zen_glasses.api.pairing import WAIT_SECONDS, Pairing
 from zen_glasses.api.reminders import REMINDER_PATH
 from zen_glasses.api.reminders import router as reminder_router
-from zen_glasses.api.startup import restore_items
+from zen_glasses.api.startup import restore_items, restore_people
 from zen_glasses.api.videos import create_video_router, is_video_path
 from zen_glasses.config import BrainSettings
 from zen_glasses.enrolment.items import ItemEnrolments
@@ -144,11 +144,17 @@ def create_app(
         try:
             if reminders is not None and store.is_open:
                 await reminders.load()
-            if pipeline is not None and pipeline.models and store is not None and store.is_open:
-                try:
-                    await asyncio.to_thread(restore_items, store, pipeline)
-                except Exception as exc:
-                    logger.error("Item fingerprint restoration failed: %s", type(exc).__name__)
+            if pipeline is not None and store is not None and store.is_open:
+                if pipeline.models:
+                    try:
+                        await asyncio.to_thread(restore_items, store, pipeline)
+                    except Exception as exc:
+                        logger.error("Item fingerprint restoration failed: %s", type(exc).__name__)
+                if getattr(pipeline, "faces", None) is not None:
+                    try:
+                        await asyncio.to_thread(restore_people, store, pipeline)
+                    except Exception as exc:
+                        logger.error("Face fingerprint restoration failed: %s", type(exc).__name__)
             if memory is not None and store.is_open:
                 try:
                     app.state.video_jobs = await asyncio.to_thread(
@@ -221,6 +227,7 @@ def create_app(
     async def health():
         database = app.state.memory_store
         detector_ready = pipeline is not None and pipeline.detector is not None
+        face_status = "ready" if getattr(pipeline, "faces", None) is not None else "not_loaded"
         return {
             "status": "ok",
             "models": {
@@ -228,8 +235,8 @@ def create_app(
                 "object_matcher": "ready" if models else "not_loaded",
                 "trained": "ready" if "trained" in models else "not_loaded",
                 "untrained": "ready" if "untrained" in models else "not_loaded",
-                "face_detector": "not_loaded",
-                "face_recognizer": "not_loaded",
+                "face_detector": face_status,
+                "face_recognizer": face_status,
             },
             "database": "ready" if database is not None and database.is_open else "not_loaded",
             "detections": settings.detections,
