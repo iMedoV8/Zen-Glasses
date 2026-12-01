@@ -85,6 +85,21 @@ class SeenItem:
 
 
 @dataclass(frozen=True)
+class NewVideoSighting:
+    item: SeenItem
+    frame: np.ndarray
+    video_time: float
+    others: tuple[SeenItem, ...] = ()
+
+
+@dataclass(frozen=True)
+class VideoRecord:
+    id: str
+    status: str  # "queued" until the search ends; live progress is kept only in memory
+    session_id: int | None
+
+
+@dataclass(frozen=True)
 class NewSession:
     device: str
     mode: str
@@ -211,6 +226,9 @@ class MemoryStore:
             self._db.execute("DELETE FROM sighting WHERE seen_at < ?", (cutoff,))
             # A session says when the glasses were used, so it goes with its last sighting.
             self._db.execute("DELETE FROM capture_session WHERE id NOT IN (SELECT session_id FROM sighting)")
+            # A video's results stay together: its job goes only after its last sighting.
+            self._db.execute("DELETE FROM video_job WHERE created_at < ? AND session_id IS NULL", (cutoff,))
+            self._db.execute("UPDATE video_job SET status = 'failed' WHERE status = 'queued'")
         self._clean_up_files()
 
     def _clean_up_files(self, paths: tuple[str, ...] = ()) -> dict[str, int]:
@@ -628,7 +646,9 @@ class MemoryStore:
         if entity is None or entity["type"] != "item":
             return False
         row = self._db.execute(
-            "SELECT seen_at FROM sighting WHERE entity_id = ? ORDER BY id DESC LIMIT 1", (entity_id,)
+            "SELECT seen_at FROM sighting WHERE entity_id = ? AND video_offset IS NULL "
+            "ORDER BY id DESC LIMIT 1",
+            (entity_id,),
         ).fetchone()
         return row is None or abs(seen_at - datetime.fromisoformat(row["seen_at"])) >= MIN_SIGHTING_GAP
 
@@ -672,37 +692,168 @@ class MemoryStore:
                     "INSERT INTO capture_session (device, mode, started_at) VALUES (?, ?, ?)",
                     (session.device[:100], session.mode, utc_text(session.started_at)),
                 ).lastrowid
-            sighting_id = self._db.execute(
-                """
-                INSERT INTO sighting (entity_id, session_id, seen_at, confidence, x1, y1, x2, y2,
-                                      snapshot_path, model)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (item.entity_id, session, stamp, item.confidence, *item.box, path, model),
-            ).lastrowid
-            other_ids = []
-            for other in sorted(others, key=lambda other: _centre_distance(item.box, other.box)):
-                if other.entity_id == item.entity_id or other.entity_id in other_ids:
-                    continue
-                exists = self._db.execute("SELECT id FROM entity WHERE id = ?", (other.entity_id,)).fetchone()
-                if exists is not None:
-                    self._db.execute(
-                        "INSERT INTO sighting_other (sighting_id, entity_id, position) VALUES (?, ?, ?)",
-                        (sighting_id, other.entity_id, len(other_ids)),
-                    )
-                    other_ids.append(other.entity_id)
-            return Sighting(
-                sighting_id,
-                item.entity_id,
-                session,
-                datetime.fromisoformat(stamp),
-                item.confidence,
-                item.box,
-                path,
-                model,
-                None,
-                tuple(other_ids),
+            return self._add_sighting(item, stamp, path, session, model, others)
+
+    def _add_sighting(self, item, stamp, path, session, model, others, video_offset=None) -> Sighting:
+        """Add one sighting and its nearby items. The caller holds the lock and the transaction."""
+        sighting_id = self._db.execute(
+            """
+            INSERT INTO sighting (entity_id, session_id, seen_at, confidence, x1, y1, x2, y2,
+                                  snapshot_path, model, video_offset)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (item.entity_id, session, stamp, item.confidence, *item.box, path, model, video_offset),
+        ).lastrowid
+        other_ids = []
+        for other in sorted(others, key=lambda other: _centre_distance(item.box, other.box)):
+            if other.entity_id == item.entity_id or other.entity_id in other_ids:
+                continue
+            exists = self._db.execute("SELECT id FROM entity WHERE id = ?", (other.entity_id,)).fetchone()
+            if exists is not None:
+                self._db.execute(
+                    "INSERT INTO sighting_other (sighting_id, entity_id, position) VALUES (?, ?, ?)",
+                    (sighting_id, other.entity_id, len(other_ids)),
+                )
+                other_ids.append(other.entity_id)
+        return Sighting(
+            sighting_id,
+            item.entity_id,
+            session,
+            datetime.fromisoformat(stamp),
+            item.confidence,
+            item.box,
+            path,
+            model,
+            video_offset,
+            tuple(other_ids),
+        )
+
+    def create_video_job(self, job_id: str, file_name: str) -> None:
+        with self._lock, write_transaction(self._db):
+            self._db.execute(
+                "INSERT INTO video_job (id, file_name, status, created_at) VALUES (?, ?, 'queued', ?)",
+                (job_id, file_name, utc_text(self.clock())),
             )
+
+    def finish_video_job(self, job_id: str) -> None:
+        """Mark an unfinished search as failed. Saving results marks it as done."""
+        with self._lock, write_transaction(self._db):
+            self._db.execute(
+                "UPDATE video_job SET status = 'failed' WHERE id = ? AND status = 'queued'", (job_id,)
+            )
+
+    def _video_job(self, job_id: str) -> VideoRecord | None:
+        row = self._db.execute(
+            "SELECT id, status, session_id FROM video_job WHERE id = ?", (job_id,)
+        ).fetchone()
+        return VideoRecord(*row) if row is not None else None
+
+    def get_video_job(self, job_id: str) -> VideoRecord | None:
+        with self._lock:
+            return self._video_job(job_id)
+
+    def save_video_results(
+        self, job_id: str, seen_at: datetime, model: str, results: list[NewVideoSighting]
+    ) -> None:
+        """Save all the results and mark the search as done, or save nothing."""
+        stamp = utc_text(seen_at)
+        with self._idle:
+            if self._closing:
+                raise ValueError("The memory database is closing.")
+            self._check_unfinished(job_id)
+            known = {id_ for (id_,) in self._db.execute("SELECT id FROM entity WHERE type = 'item'")}
+            self._writes += 1
+        paths: list[str] = []
+        saved = False
+        try:
+            # Write the pictures before the transaction, so live saves do not wait for them.
+            pictures = []
+            for result in results:
+                if result.item.entity_id in known:
+                    paths.append(self._snapshots.write(result.frame, seen_at))
+                    pictures.append((result, paths[-1]))
+            unused = self._insert_video_results(job_id, stamp, model, pictures)
+            saved = True
+            for path in unused:
+                self._delete_snapshot(path)
+        finally:
+            if not saved and not self._video_results_may_be_saved(job_id):
+                for path in paths:
+                    self._delete_snapshot(path)
+            with self._idle:
+                self._writes -= 1
+                self._idle.notify_all()
+
+    def _check_unfinished(self, job_id: str) -> None:
+        job = self._video_job(job_id)
+        if job is None or job.status != "queued":
+            raise ValueError("There is no unfinished video search with that ID.")
+
+    def _insert_video_results(self, job_id, stamp, model, pictures) -> list[str]:
+        """Return the pictures of items that were forgotten while the pictures were written."""
+        unused = []
+        committing = False
+        with self._lock:
+            try:
+                with write_transaction(self._db):
+                    self._check_unfinished(job_id)
+                    session = None
+                    for result, path in pictures:
+                        item = result.item
+                        if not self._db.execute(
+                            "SELECT 1 FROM entity WHERE id = ? AND type = 'item'", (item.entity_id,)
+                        ).fetchone():
+                            unused.append(path)
+                            continue
+                        if session is None:
+                            session = self._db.execute(
+                                "INSERT INTO capture_session (device, mode, started_at, ended_at) "
+                                "VALUES ('', 'video', ?, ?)",
+                                (stamp, stamp),
+                            ).lastrowid
+                        self._add_sighting(
+                            item, stamp, path, session, model, result.others, result.video_time
+                        )
+                    self._db.execute(
+                        "UPDATE video_job SET status = 'done', session_id = ? WHERE id = ?", (session, job_id)
+                    )
+                    committing = True
+            except BaseException:
+                # COMMIT can report an error after the results were saved.
+                if not committing or self._db.in_transaction:
+                    raise
+                job = self._video_job(job_id)
+                if job is None or job.status != "done":
+                    raise
+        return unused
+
+    def _video_results_may_be_saved(self, job_id: str) -> bool:
+        """After an error, keep the pictures if a row may name them. The next start decides."""
+        with self._lock:
+            try:
+                job = self._video_job(job_id)
+                return self._db.in_transaction or (job is not None and job.status == "done")
+            except sqlite3.Error:
+                return True
+
+    def video_last_seen(self, job_id: str, entity_id: int) -> LastSeen | None:
+        """Answer only from this video. There is no answer before its search is done."""
+        with self._lock:
+            job = self._video_job(job_id)
+            entity = self._entity(
+                self._db.execute("SELECT * FROM entity WHERE id = ?", (entity_id,)).fetchone()
+            )
+            if job is None or job.status != "done" or entity is None:
+                return None
+            row = self._db.execute(
+                "SELECT * FROM sighting WHERE session_id = ? AND entity_id = ?", (job.session_id, entity_id)
+            ).fetchone()
+            sighting = self._sighting(row) if row is not None else None
+        if sighting is None:
+            return LastSeen(entity, None, f"I have no clear sighting of {_named(entity)} in this video.")
+        minutes, seconds = divmod(int(sighting.video_offset), 60)
+        reply = f"Last clearly seen at {minutes}:{seconds:02} in this video"
+        return LastSeen(entity, sighting, reply + self._near(sighting) + ".")
 
     def _delete_snapshot(self, path: str) -> None:
         try:
@@ -729,9 +880,11 @@ class MemoryStore:
         )
 
     def last_sighting(self, entity_id: int) -> Sighting | None:
+        """Return the last live sighting. Only video sightings have a video offset."""
         with self._lock:
             row = self._db.execute(
-                "SELECT * FROM sighting WHERE entity_id = ? ORDER BY seen_at DESC, id DESC LIMIT 1",
+                "SELECT * FROM sighting WHERE entity_id = ? AND video_offset IS NULL "
+                "ORDER BY seen_at DESC, id DESC LIMIT 1",
                 (entity_id,),
             ).fetchone()
             return self._sighting(row) if row is not None else None
@@ -748,12 +901,12 @@ class MemoryStore:
         seen = sighting.seen_at.astimezone(self._local_tz)
         today = self.clock().astimezone(self._local_tz).date()
         day = "" if seen.date() == today else f" on {seen.day} {MONTHS[seen.month - 1]}"
-        reply = f"Last seen{day} at {seen:%H:%M}"
+        return LastSeen(entity, sighting, f"Last seen{day} at {seen:%H:%M}{self._near(sighting)}.")
+
+    def _near(self, sighting: Sighting) -> str:
         nearby = [self.get_entity(other_id) for other_id in sighting.other_entity_ids[:2]]
         names = [_named(other) for other in nearby if other is not None]
-        if names:
-            reply += " near " + " and ".join(names)
-        return LastSeen(entity, sighting, reply + ".")
+        return " near " + " and ".join(names) if names else ""
 
     def list_sessions(self) -> list[CaptureSession]:
         with self._lock:

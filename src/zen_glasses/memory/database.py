@@ -96,6 +96,17 @@ MIGRATIONS = (
         END
         """,
     ),
+    (
+        """
+        CREATE TABLE video_job (
+            id TEXT PRIMARY KEY CHECK (length(id) = 32),
+            session_id INTEGER REFERENCES capture_session (id) ON DELETE SET NULL,
+            file_name TEXT NOT NULL,
+            status TEXT NOT NULL CHECK (status IN ('queued', 'done', 'failed')),
+            created_at TEXT NOT NULL
+        )
+        """,
+    ),
 )
 VERSION_ONE_COLUMNS = {
     "entity": "id name name_key type kind detector_prompt lookalike_group",
@@ -112,12 +123,14 @@ VERSION_THREE_COLUMNS = {
     "reminder": "id entity_id text status repeat created_at delivered_at revision",
 }
 VERSION_FOUR_COLUMNS = {**VERSION_THREE_COLUMNS, "entity_counter": "last_id"}
+VERSION_FIVE_COLUMNS = {**VERSION_FOUR_COLUMNS, "video_job": "id session_id file_name status created_at"}
 COLUMNS_BY_VERSION = (
     {},
     VERSION_ONE_COLUMNS,
     VERSION_TWO_COLUMNS,
     VERSION_THREE_COLUMNS,
     VERSION_FOUR_COLUMNS,
+    VERSION_FIVE_COLUMNS,
 )
 
 

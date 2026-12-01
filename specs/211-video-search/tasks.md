@@ -36,8 +36,8 @@ There are 14 steps. **NOW** steps can start when the steps they need are done ([
 
 ## Phase 4: Save results
 
-- [ ] T009 [US2] **306.** In `tests/memory/test_video_store.py`, test database upgrades, and that results are saved together or not at all (`test_reliable_demo_twice_video_results_are_all_or_none`). Answers use only their own video, and still work after a restart (`test_video_last_seen_answers_after_restart`). Unfinished jobs become `failed`. Data over 7 days old is deleted (`test_privacy_no_video_stored_cleans_up_video_data`). Then update `src/zen_glasses/memory/database.py` and `src/zen_glasses/memory/store.py`. In `tests/memory/test_database.py`, change only the expected version numbers.
-- [ ] T010 [US4] **306.** In the same new test file, test that video and live sightings do not change each other's "last seen" or 10-second rule. The sightings list marks video sightings (`test_where_last_seen_ignores_video`, `test_where_log_sightings_marks_video`). Then update `src/zen_glasses/memory/store.py`. All existing memory tests must pass.
+- [x] T009 [US2] **306.** In `tests/memory/test_video_store.py`, test database upgrades, and that results are saved together or not at all (`test_reliable_demo_twice_video_results_are_all_or_none`). Answers use only their own video, and still work after a restart (`test_video_last_seen_answers_after_restart`). Unfinished jobs become `failed`. Data over 7 days old is deleted (`test_privacy_no_video_stored_cleans_up_video_data`). Then update `src/zen_glasses/memory/database.py` and `src/zen_glasses/memory/store.py`. In `tests/memory/test_database.py`, change only the expected version numbers.
+- [x] T010 [US4] **306.** In the same new test file, test that video and live sightings do not change each other's "last seen" or 10-second rule. The sightings list marks video sightings (`test_where_last_seen_ignores_video`, `test_where_log_sightings_marks_video`). Then update `src/zen_glasses/memory/store.py`. All existing memory tests must pass.
 
 ## Phase 5: Connect the app
 
