@@ -340,3 +340,81 @@ def test_reliable_demo_twice_health_reports_detection_mode(monkeypatch, mode):
                         assert (await audience.receive())["type"] == "frame_preview"
 
     asyncio.run(run())
+
+
+def test_faces_strangers_unknown_live_messages_memory_and_reminders_stay_item_only(
+    pipeline, tmp_path, monkeypatch
+):
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from zen_glasses.memory.store import MemoryStore, utc_text
+    from zen_glasses.perception.faces import Face
+
+    person_face = Face((0, 8, 8, 16), ((4, 12),) * 5, 0.95)
+    stranger_face = Face((8, 8, 16, 16), ((12, 12),) * 5, 0.95)
+    known, unknown = np.eye(128)[:2]
+    pipeline.enable_faces(
+        SimpleNamespace(
+            model_key="face-key",
+            find=lambda _: (person_face, stranger_face),
+            fingerprint=lambda _, face: known if face == person_face else unknown,
+        ),
+        0.363,
+    )
+    results = []
+    process = pipeline.process
+
+    def collect(*args, **kwargs):
+        result = process(*args, **kwargs)
+        results.append(result)
+        return result
+
+    monkeypatch.setattr(pipeline, "process", collect)
+    now = [0.0]
+    monkeypatch.setattr(live, "monotonic", lambda: now[0])
+    worker = live._FrameWorker(pipeline)
+    monkeypatch.setattr(live, "_FrameWorker", lambda _: worker)
+    stamp = datetime(2026, 12, 2, tzinfo=UTC)
+
+    async def run():
+        with MemoryStore(tmp_path, clock=lambda: stamp) as store:
+            item = store.add_entity("My bottle", "item", kind="bottle")
+            person = store.add_entity("Made-up private person", "person")
+            pipeline.add_person(person.id, person.name, [known])
+            # Seed the pending person reminder while the public create route is item-only.
+            store._db.execute(
+                "INSERT INTO reminder (entity_id, text, status, repeat, created_at) "
+                "VALUES (?, 'Private person reminder', 'pending', 0, ?)",
+                (person.id, utc_text(stamp)),
+            )
+            item_reminder = store.create_reminder(item.id, "Bring the bottle")
+            codes = []
+            pairing = Pairing(announce=codes.append)
+            settings = load_settings().model_copy(update={"detections": "real"})
+            app = create_app(settings, pairing, pipeline=pipeline, store=store, reminder_clock=lambda: 0)
+            token = pairing.pair(codes[0])
+
+            async with app.router.lifespan_context(app):
+                async with Socket(app, token, "glasses") as headset:
+                    for frame_id in range(3):
+                        now[0] = float(frame_id)
+                        headset.frame(frame_id)
+                        message = await headset.receive()
+                        assert message["type"] == "detections"
+                        assert [entry["type"] for entry in message["items"]] == ["item"]
+                        assert "people" not in message and person.name not in repr(message)
+                        await asyncio.wait_for(worker.job, 3)
+                    reminder = await headset.receive()
+                    assert reminder["type"] == "reminder" and reminder["reminder_id"] == item_reminder.id
+                    assert headset.outgoing.empty()
+                reminders = app.state.reminders
+                await asyncio.wait_for(asyncio.wrap_future(reminders.memory.submit(lambda: None)), 3)
+                assert set(reminders.engine._last_confirmed) == {item.id}
+                (sighting,) = store.list_sightings()
+                assert sighting.entity_id == item.id and sighting.other_entity_ids == ()
+                assert len(list((tmp_path / "snapshots").rglob("*.jpg"))) == 1
+                assert [row.entity_id for row in store.list_reminders("pending")] == [person.id]
+                assert [face.entity_id for face in results[-1].people] == [person.id, None]
+
+    asyncio.run(run())

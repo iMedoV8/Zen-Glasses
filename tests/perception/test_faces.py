@@ -221,3 +221,248 @@ def test_faces_learn_on_naming_rejects_invalid_model_fingerprint(output):
 def test_faces_learn_on_naming_rejects_bad_vectors_for_storage(vector):
     with pytest.raises(ValueError, match="fingerprint"):
         fingerprint_bytes(vector)
+
+
+@pytest.fixture
+def face_recognition(teaching_pipeline, monkeypatch):
+    pipeline, _ = teaching_pipeline
+    models = SimpleNamespace(model_key="face-key")
+    detections = []
+    find_calls = []
+    fingerprint_calls = []
+    vectors = {}
+
+    def find(picture):
+        assert pipeline._lock.locked()
+        find_calls.append(picture)
+        return tuple(detections)
+
+    def fingerprint(picture, face):
+        assert pipeline._lock.locked()
+        assert picture is find_calls[-1]
+        fingerprint_calls.append(face.landmarks[0][0])
+        vector = vectors[face.landmarks[0][0]]
+        if isinstance(vector, BaseException):
+            raise vector
+        return vector
+
+    monkeypatch.setattr(models, "find", find, raising=False)
+    monkeypatch.setattr(models, "fingerprint", fingerprint, raising=False)
+    pipeline.enable_faces(models, 0.363)
+    return pipeline, detections, vectors, find_calls, fingerprint_calls
+
+
+def _face(box, index):
+    return faces.Face(box, ((index, 1),) * 5, 0.9)
+
+
+def _unknown(person):
+    assert (person.entity_id, person.label, person.confidence, person.confirmed_since) == (
+        None,
+        None,
+        0,
+        None,
+    )
+
+
+def test_faces_name_if_sure_includes_exact_cutoff_and_restarts_on_a_gap_or_change(
+    face_recognition, monkeypatch
+):
+    pipeline, detections, vectors, find_calls, _ = face_recognition
+    picture = np.zeros((10, 20, 3), dtype=np.uint8)
+    detections.append(_face((1, 1, 9, 9), 0))
+    first_vector, second_vector = np.eye(128)[:2]
+    vectors[0] = first_vector
+    pipeline.add_person(10, "First", [first_vector])
+    pipeline.add_person(20, "Second", [second_vector])
+    match = [(10, np.nextafter(0.363, 0.0))]
+    monkeypatch.setattr(pipeline.faces.gallery, "best_match", lambda _: match[0])
+
+    def picture_at(time):
+        result = pipeline.process(picture, arrived_at=time)
+        assert result.items == []
+        return result.people[0]
+
+    for time in (1, 2, 3):
+        _unknown(picture_at(time))
+    match[0] = (10, 0.363)
+    _unknown(picture_at(4))
+    _unknown(picture_at(5))
+    confirmed = picture_at(6)
+    assert (confirmed.entity_id, confirmed.label, confirmed.confidence, confirmed.confirmed_since) == (
+        10,
+        "First",
+        0.363,
+        4,
+    )
+    assert confirmed.box == (0.05, 0.1, 0.45, 0.9)
+    with pytest.raises(FrozenInstanceError):
+        confirmed.label = "Different"
+
+    face = detections.pop()
+    assert pipeline.process(picture, arrived_at=7).people == []
+    detections.append(face)
+    _unknown(picture_at(8))
+    _unknown(picture_at(9))
+    again = picture_at(10)
+    assert (again.track_id, again.confirmed_since) == (confirmed.track_id, 8)
+
+    match[0] = (20, 1.00000001)
+    _unknown(picture_at(11))
+    _unknown(picture_at(12))
+    new = picture_at(13)
+    assert (new.track_id, new.label, new.confidence, new.confirmed_since) == (
+        confirmed.track_id,
+        "Second",
+        1,
+        11,
+    )
+    match[0] = (20, np.nextafter(0.363, 0.0))
+    _unknown(picture_at(14))
+    assert len(find_calls) == 14
+
+
+def test_faces_name_if_sure_two_people_tie_and_only_the_better_face_can_match(face_recognition):
+    pipeline, detections, vectors, _, _ = face_recognition
+    picture = np.zeros((20, 30, 3), dtype=np.uint8)
+    detections.extend([_face((0, 0, 12, 12), 0), _face((14, 0, 24, 10), 1)])
+    first, second, other = np.eye(128)[:3]
+    vectors.update({0: first + second, 1: first + 0.1 * other})
+    pipeline.add_person(10, "First", [first])
+    pipeline.add_person(20, "Second", [second])
+    for _ in range(3):
+        tied, better = pipeline.process(picture).people
+    _unknown(tied)
+    assert better.entity_id == 10
+
+    vectors[0] = first + 0.5 * other
+    weaker, winner = pipeline.process(picture).people
+    _unknown(weaker)
+    assert winner == better
+
+    vectors[0] = first
+    for _ in range(3):
+        better_now, previous = pipeline.process(picture).people
+    assert (better_now.track_id, better_now.entity_id) == (tied.track_id, 10)
+    _unknown(previous)
+
+
+def test_faces_strangers_unknown_track_every_face_but_only_fingerprint_the_largest_five(face_recognition):
+    pipeline, detections, vectors, find_calls, calls = face_recognition
+    picture = np.zeros((20, 70, 3), dtype=np.uint8)
+    detections.extend(
+        [
+            _face((0, 0, 3, 3), 0),
+            _face((5, 0, 10, 5), 1),
+            _face((13, 0, 18, 5), 2),
+            _face((21, 0, 24, 4), 3),
+            _face((27, 0, 35, 7), 4),
+            _face((39, 0, 43, 4), 5),
+        ]
+    )
+    first = pipeline.process(picture).people
+    assert len(first) == 6 and len(find_calls) == 1 and calls == []
+    for person in first:
+        _unknown(person)
+
+    taught, stranger = np.eye(128)[:2]
+    vectors.update({index: stranger for index in range(6)})
+    vectors[0] = taught
+    pipeline.add_person(10, "Only taught face", [taught])
+    for _ in range(3):
+        people = pipeline.process(picture).people
+    assert calls == [4, 1, 2, 5, 3] * 3
+    assert [person.track_id for person in people] == [person.track_id for person in first]
+    for person in people:
+        _unknown(person)
+
+    detections[0] = _face((0, 0, 4, 4), 0)
+    for _ in range(3):
+        people = pipeline.process(picture).people
+    assert calls[-5:] == [4, 1, 2, 0, 5]
+    assert people[3].track_id == first[-1].track_id and people[3].entity_id == 10
+
+
+def test_faces_strangers_unknown_skip_bad_boxes_and_landmarks(face_recognition):
+    pipeline, detections, _, _, _ = face_recognition
+    detections.extend(
+        [
+            _face((np.nan, 0, 5, 5), 0),
+            _face((11, 0, 20, 5), 1),
+            _face((5, 5, 5, 10), 2),
+            _face((0, 0, 5, 5), np.inf),
+            _face((-2, 6, 7, 13), 4),
+        ]
+    )
+    picture = np.zeros((10, 10, 3), dtype=np.uint8)
+    (person,) = pipeline.process(picture).people
+    assert person.box == (0, 0.6, 0.7, 1)
+    _unknown(person)
+
+
+@pytest.mark.parametrize("error_type", [ValueError, RuntimeError, faces.cv2.error])
+def test_faces_strangers_unknown_a_failed_fingerprint_only_clears_that_face(
+    face_recognition, sharp_picture, error_type, caplog
+):
+    pipeline, detections, vectors, _, _ = face_recognition
+    pipeline.add_item(1, "Bottle", "bottle", [sharp_picture])
+    pipeline.detector.boxes = [("bottle", (0, 0, 100, 100))]
+    detections.extend([_face((0, 0, 12, 12), 0), _face((14, 0, 24, 10), 1)])
+    first, second = np.eye(128)[:2]
+    pipeline.add_person(10, "First", [first])
+    pipeline.add_person(20, "Second", [second])
+    vectors.update({0: first, 1: second})
+    for time in range(3):
+        ready = pipeline.process(sharp_picture, arrived_at=time)
+    vectors[0] = error_type("private model input or name")
+    for time in (3, 4):
+        result = pipeline.process(sharp_picture, arrived_at=time)
+        assert result.items == ready.items
+        _unknown(result.people[0])
+        assert result.people[1] == ready.people[1]
+    assert "private model input or name" not in caplog.text
+    assert [record.getMessage().split()[-1] for record in caplog.records] == [error_type.__name__]
+
+
+def test_faces_name_if_sure_failed_find_counts_as_a_gap_and_keeps_items(
+    face_recognition, sharp_picture, monkeypatch, caplog
+):
+    pipeline, detections, vectors, _, _ = face_recognition
+    pipeline.add_item(1, "Bottle", "bottle", [sharp_picture])
+    pipeline.detector.boxes = [("bottle", (0, 0, 100, 100))]
+    detections.append(_face((0, 0, 12, 12), 0))
+    vectors[0] = np.eye(128)[0]
+    pipeline.add_person(10, "First", [vectors[0]])
+    for time in range(3):
+        ready = pipeline.process(sharp_picture, arrived_at=time)
+    assert ready.people[0].entity_id == 10
+
+    def fail(_):
+        raise RuntimeError("private model input or name")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pipeline.faces.models, "find", fail)
+        for time in (3, 4):
+            result = pipeline.process(sharp_picture, arrived_at=time)
+            assert result.items == ready.items and result.people == []
+        assert pipeline.faces.latest == {}
+    recovered = pipeline.process(sharp_picture, arrived_at=5).people[0]
+    _unknown(recovered)
+    assert recovered.track_id == ready.people[0].track_id
+    assert "private model input or name" not in caplog.text
+    assert [record.getMessage().split()[-1] for record in caplog.records] == ["RuntimeError"]
+
+
+@pytest.mark.parametrize("method", ["find", "fingerprint"])
+def test_faces_strangers_unknown_does_not_swallow_base_exception(face_recognition, monkeypatch, method):
+    pipeline, detections, vectors, _, _ = face_recognition
+    detections.append(_face((0, 0, 5, 5), 0))
+    vectors[0] = np.eye(128)[0]
+    pipeline.add_person(10, "First", [vectors[0]])
+
+    def interrupt(*_):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(pipeline.faces.models, method, interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        pipeline.process(np.zeros((10, 10, 3), dtype=np.uint8))

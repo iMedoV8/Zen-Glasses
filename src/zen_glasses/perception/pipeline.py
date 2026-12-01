@@ -1,14 +1,16 @@
-"""Find taught items and track them across pictures. No storage or HTTP."""
+"""Find items and faces and track them across pictures. No storage or HTTP."""
 
 import logging
-from dataclasses import dataclass
-from math import ceil, floor, isfinite
+from dataclasses import dataclass, field
+from itertools import count
+from math import ceil, floor
 from threading import Event, Lock
 from time import monotonic
 
 import numpy as np
 
 from zen_glasses.perception.detect import Detector, square_crop
+from zen_glasses.perception.faces import FaceModels, FaceRecognition, PersonDetection
 from zen_glasses.perception.gallery import Gallery
 from zen_glasses.perception.matcher import ModelSlot, ObjectMatcher, TrainedBy
 from zen_glasses.perception.teaching import (
@@ -20,7 +22,7 @@ from zen_glasses.perception.teaching import (
     CaptureUpdate,
     make_example,
 )
-from zen_glasses.perception.tracker import Box, Tracker, iou
+from zen_glasses.perception.tracker import Box, Tracker, iou, visible_box
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +47,7 @@ class FrameResult:
     model_name: str
     trained_by: TrainedBy
     teaching: CaptureUpdate | None = None
+    people: list[PersonDetection] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -66,14 +69,6 @@ class PreparedItem:
             entities[-added:] = entity_id
 
 
-def _visible_box(box: Box, width: int, height: int) -> Box | None:
-    if len(box) != 4 or not all(isfinite(value) for value in box):
-        return None
-    x1, y1, x2, y2 = box
-    clipped = max(0, x1), max(0, y1), min(width, x2), min(height, y2)
-    return clipped if clipped[0] < clipped[2] and clipped[1] < clipped[3] else None
-
-
 def _crop(frame: np.ndarray, box: Box) -> np.ndarray:
     x1, y1, x2, y2 = box
     # Very small boxes can fall inside a single pixel. Include that pixel.
@@ -89,17 +84,31 @@ class PerceptionPipeline:
         self.active_slot = "trained" if "trained" in models else "untrained" if models else None
         self._items: dict[int, TaughtItem] = {}
         self._prompts: list[str] | None = []
-        self._tracker = Tracker()
+        self._track_ids = count(1)
+        self._tracker = Tracker(self._track_ids)
+        self.faces: FaceRecognition | None = None
         self._lock = Lock()
         self._track_connection: Event | None = None
         self._latest: dict[int, tuple[str, Box]] = {}
         self._capture: Capture | None = None
+
+    def enable_faces(self, models: FaceModels, threshold: float) -> None:
+        with self._lock:
+            self.faces = FaceRecognition(models, threshold, self._track_ids)
+
+    def add_person(self, entity_id: int, name: str, vectors: list[np.ndarray]) -> None:
+        with self._lock:
+            if self.faces is None:
+                raise ModelNotReady
+            self.faces.add_person(entity_id, name, vectors)
 
     def reset_tracks(self, connection: Event | None = None) -> None:
         with self._lock:
             self._track_connection = connection
             self._latest.clear()
             self._tracker.reset()
+            if self.faces is not None:
+                self.faces.reset_tracks()
 
     def set_object_model(self, name: ModelSlot) -> None:
         with self._lock:
@@ -121,6 +130,8 @@ class PerceptionPipeline:
                 self._items.pop(entity_id, None)
             self._tracker.forget(entity_id)
             self._latest.clear()
+            if self.faces is not None:
+                self.faces.forget(entity_id)
 
     def refresh_prompts(self) -> None:
         with self._lock:
@@ -223,9 +234,11 @@ class PerceptionPipeline:
             collecting = capture is not None and not capture.complete.is_set()
             if collecting and not capture.before_prompts():
                 items = self._recognize(frame, model, None, arrived_at)[0]
-                return FrameResult(items, model.name, model.trained_by, CaptureUpdate(capture, error=TIMEOUT))
-            items, teaching = self._recognize(frame, model, capture, arrived_at)
-            return FrameResult(items, model.name, model.trained_by, teaching)
+                teaching = CaptureUpdate(capture, error=TIMEOUT)
+            else:
+                items, teaching = self._recognize(frame, model, capture, arrived_at)
+            people = self.faces.recognize(frame, arrived_at) if self.faces is not None else []
+            return FrameResult(items, model.name, model.trained_by, teaching, people)
 
     def _set_prompts(self, prompts: list[str]) -> None:
         if prompts != self._prompts:
@@ -252,7 +265,7 @@ class PerceptionPipeline:
         height, width = frame.shape[:2]
         boxes, kinds = [], []
         for detection in self.detector.detect(frame):
-            box = _visible_box(detection["box"], width, height)
+            box = visible_box(detection["box"], width, height)
             kind = detection["prompt"]
             if box is not None and kind in by_kind:
                 boxes.append(box)

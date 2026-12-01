@@ -142,5 +142,5 @@ If any other existing test fails, **stop and report it**. Do not change it.
 
 - **New code:** `perception/faces.py`, `perception/fingerprints.py`, `api/people.py`.
 - **Changed code:** `perception/{pipeline,tracker}.py`, `enrolment/items.py`, `memory/{database,store}.py`, `api/{app,enrolments,live,live_memory,startup}.py`, `config.py`, and `configs/app.yaml`. `api/__main__.py` calls the separate face step. In `perception/teaching.py`, change only where `read_fingerprint` is imported from. If anything else in `perception/teaching.py`, `api/{live_forget,forget,live_reminders}.py` or another file must change, stop and report it before editing it.
-- **New tests:** `tests/perception/test_faces.py`, `tests/perception/test_face_teaching.py`, `tests/memory/test_people.py`, `tests/api/test_people.py`, `tests/api/test_people_forget.py`. New cases may be added to existing test files. Existing cases change only as listed above.
+- **New tests:** `tests/perception/test_faces.py`, `tests/perception/test_face_teaching.py`, `tests/memory/test_people.py`, `tests/api/test_live_people.py`, `tests/api/test_people_forget.py`. New cases may be added to existing test files. Existing cases change only as listed above.
 - **Documents:** the spec's list, plus these three files.

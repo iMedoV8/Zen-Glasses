@@ -28,14 +28,14 @@ Build the models, storage, recognition and teaching first. Then add sightings, r
 
 ## Recognise people
 
-- [ ] T004 [US2] [US3] Test in `tests/perception/test_tracker.py`, `tests/perception/test_pipeline.py` and `tests/perception/test_faces.py`. Then connect faces to `perception/tracker.py` and `perception/pipeline.py`.
+- [x] T004 [US2] [US3] Test in `tests/perception/test_tracker.py`, `tests/perception/test_pipeline.py` and `tests/perception/test_faces.py`. Then connect faces to `perception/tracker.py` and `perception/pipeline.py`.
   - Object and face track IDs never clash. Faces work when no items are taught, and video search has no face models.
   - Show a name only after 3 pictures in a row at or above the cutoff. Test just below it, exactly at it, a lost face, a tie, and two faces that match one person.
   - Make fingerprints for at most 5 faces, and for none when nobody is taught or being taught. A sixth face is "unknown".
   - Switching the item model clears item names but not people's names. Resetting tracks clears both.
   - Faces go in the separate `FrameResult.people` list, so live messages, reminders, sightings and video search cannot use them yet. Item results are the same with faces on or off, except that new item tracks can get different ID numbers. Each item must still keep its own number while it is tracked.
   - Unknown faces have no ID or name, and confidence 0 (`test_faces_strangers_unknown`). If finding faces or making one fingerprint fails, items still work.
-- [ ] T005 [US1] [US2] Test start-up and health in `tests/api/test_recognition.py` and new `tests/api/test_people.py`. Then change `api/startup.py`, `api/app.py` and `api/__main__.py`. Add faces in a separate start-up step, and keep `load_recognition()` without arguments.
+- [ ] T005 [US1] [US2] Test start-up and health in `tests/api/test_recognition.py` and new `tests/api/test_live_people.py`. Then change `api/startup.py`, `api/app.py` and `api/__main__.py`. Add faces in a separate start-up step, and keep `load_recognition()` without arguments.
   - Show both face models as `ready` only when both load; otherwise, both show `not_loaded`. If either fails, faces stay off and items still work. Health replies show no local paths.
   - Restore people after a restart, including when no items are taught. A bad row affects only itself, and the output gives only counts.
 
@@ -45,21 +45,21 @@ Build the models, storage, recognition and teaching first. Then add sightings, r
   - Choose the tapped face, or the largest. Refuse old tracks and the wrong type.
   - Skip small or blurry faces. Stop for a lost or overlapping face, a fingerprint that does not match the first, or a timeout. Never switch to another face after a gap.
   - Object teaching still works, and ignores face captures. While teaching, do not make fingerprints for other faces just for teaching.
-- [ ] T007 [US1] Test in `tests/perception/test_enrolments_service.py`, `tests/api/test_enrolment.py` and `tests/api/test_people.py`. Then change `enrolment/items.py` and `api/enrolments.py`.
+- [ ] T007 [US1] Test in `tests/perception/test_enrolments_service.py`, `tests/api/test_enrolment.py` and `tests/api/test_live_people.py`. Then change `enrolment/items.py` and `api/enrolments.py`.
   - Test a new and an existing person, all 10 steps, a disconnect, a timeout, another teaching request, name races, shutdown and a failed save. Only a complete save changes live recognition (`test_faces_learn_on_naming`).
   - A `kind` gives 422, and missing face models give 503. No close-up, fingerprint or private error appears in any reply, log or message.
 
 ## Memory and reminders
 
-- [ ] T008 [US2] [US3] Test in `tests/api/test_memory_live.py` and `tests/api/test_people.py`. Then change `api/live.py`, `api/live_memory.py` and `memory/store.py`.
+- [ ] T008 [US2] [US3] Test in `tests/api/test_memory_live.py` and `tests/api/test_live_people.py`. Then change `api/live.py`, `api/live_memory.py` and `memory/store.py`.
   - Names and unknown faces have the right live message format.
   - Save people with the 10-second gap and `sface` as the model. Test a person and item in one picture, and two people. **Each saved picture's list includes everyone else recognised in it.**
   - Only unknown faces: compare the database and files before and after. Nothing is saved (`test_faces_strangers_unknown_saves_nothing`). If a stranger is in an item's picture, no row or fingerprint of their own is added.
   - Video results still accept only items. A busy memory worker never queues live sightings or slows live answers.
-- [ ] T009 [US4] Test in `tests/memory/test_people.py` and `tests/api/test_people.py`. Then add `people_seen_since` to `memory/store.py`, add new `api/people.py`, and connect it in `api/app.py`.
+- [ ] T009 [US4] Test in `tests/memory/test_people.py` and `tests/api/test_live_people.py`. Then add `people_seen_since` to `memory/store.py`, add new `api/people.py`, and connect it in `api/app.py`.
   - Use a fixed clock and time zone. Test just before midnight and exactly at it, and 23- and 25-hour days. Test first and last times, several people, no people, a custom `since`, and forgotten people. Leave out items and video sightings (`test_faces_who_today`).
   - Check pairing, `no-store`, a missing time zone, invalid dates and closed memory.
-- [ ] T010 [US5] Test in `tests/reminders/`, `tests/memory/test_reminder_store.py`, `tests/api/test_reminders.py` and `tests/api/test_people.py`. Then allow people in `memory/store.py`, and connect them in `api/live.py` if T008 did not.
+- [ ] T010 [US5] Test in `tests/reminders/`, `tests/memory/test_reminder_store.py`, `tests/api/test_reminders.py` and `tests/api/test_live_people.py`. Then allow people in `memory/store.py`, and connect them in `api/live.py` if T008 did not.
   - Fire only after the name is confirmed and stays for 1 second. Test a repeat, a failed send, an unknown face, changes to a reminder, and an item and a person together (`test_remind_on_person`). Change only the existing checks listed in the plan.
 
 ## Forget

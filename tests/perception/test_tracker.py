@@ -83,3 +83,19 @@ def test_forget_delete_all_tracker_clears_every_matching_name_and_keeps_other_ru
     tracker.forget(None)
     assert tracker.confirmed_since(other) is None
     assert tracker.update([boxes[2]], [8], arrived_at=5)[0][0] > other
+
+
+def test_faces_name_if_sure_trackers_share_ids_across_resets_and_forget():
+    from itertools import count
+
+    from zen_glasses.perception.tracker import Tracker
+
+    ids = count(1)
+    items, faces = Tracker(ids), Tracker(ids)
+    assert items.update([BOX], [1]) == [(1, None)]
+    assert faces.update([BOX], [2]) == [(2, None)]
+    assert items.update([BOX, (20, 0, 30, 10)], [1, 3]) == [(1, None), (3, None)]
+    items.reset()
+    faces.forget(None)
+    assert faces.update([BOX], [2]) == [(4, None)]
+    assert items.update([BOX], [1]) == [(5, None)]

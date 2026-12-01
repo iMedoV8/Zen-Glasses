@@ -1,17 +1,23 @@
 """Find faces with pretrained YuNet and make fingerprints with pretrained SFace."""
 
+import logging
 import os
 import stat
-from dataclasses import dataclass
+from collections.abc import Iterator
+from dataclasses import dataclass, replace
 from hashlib import sha256
+from math import isfinite
 from pathlib import Path
 
 import cv2
 import numpy as np
 
 from zen_glasses.perception.fingerprints import FACE_DIM, fingerprint_bytes, read_face_fingerprint
-from zen_glasses.perception.tracker import Box
+from zen_glasses.perception.gallery import Gallery
+from zen_glasses.perception.tracker import Box, Tracker, visible_box
 
+logger = logging.getLogger(__name__)
+MAX_RECOGNIZED_FACES = 5
 FACE_MODEL_FILES = {
     "YuNet": (
         "yunet/face_detection_yunet_2026may.onnx",
@@ -117,3 +123,98 @@ class FaceModels:
         if not isinstance(vector, np.ndarray) or vector.shape != (1, FACE_DIM):
             raise ValueError("Wrong fingerprint shape.")
         return read_face_fingerprint(fingerprint_bytes(vector[0])).copy()
+
+
+@dataclass(frozen=True)
+class PersonDetection:
+    track_id: int
+    entity_id: int | None
+    label: str | None
+    confidence: float
+    box: Box
+    confirmed_since: float | None = None
+
+
+class FaceRecognition:
+    """Live face state, used under the pipeline lock."""
+
+    def __init__(self, models: FaceModels, threshold: float, track_ids: Iterator[int]):
+        self.models = models
+        self.threshold = threshold
+        self.gallery = Gallery(FACE_DIM)
+        self.names: dict[int, str] = {}
+        self.tracker = Tracker(track_ids)
+        self.latest: dict[int, Box] = {}
+        self._reported_errors: set[tuple[str, str]] = set()
+
+    def add_person(self, entity_id: int, name: str, vectors: list[np.ndarray]) -> None:
+        self.gallery.add(entity_id, np.asarray(vectors))
+        self.names[entity_id] = name
+
+    def reset_tracks(self) -> None:
+        self.tracker.reset()
+        self.latest.clear()
+
+    def forget(self, entity_id: int | None) -> None:
+        if entity_id is None:
+            self.gallery.clear()
+            self.names.clear()
+        else:
+            self.gallery.remove(entity_id)
+            self.names.pop(entity_id, None)
+        self.tracker.forget(entity_id)
+        self.latest.clear()
+
+    def _report_error(self, operation: str, error: Exception) -> None:
+        error_type = type(error).__name__
+        if (operation, error_type) not in self._reported_errors:
+            self._reported_errors.add((operation, error_type))
+            logger.error("Face %s failed: %s", operation, error_type)
+
+    def recognize(self, picture: np.ndarray, arrived_at: float) -> list[PersonDetection]:
+        try:
+            found = self.models.find(picture)
+        except Exception as error:
+            self._report_error("finding", error)
+            found = ()
+
+        height, width = picture.shape[:2]
+        faces = []
+        for face in found:
+            box = visible_box(face.box, width, height)
+            if box is not None and all(isfinite(value) for point in face.landmarks for value in point):
+                faces.append(face if box == face.box else replace(face, box=box))
+        faces.sort(key=lambda face: -(face.box[2] - face.box[0]) * (face.box[3] - face.box[1]))
+
+        matches: list[tuple[int | None, float]] = [(None, 0.0)] * len(faces)
+        if self.names:
+            for index, face in enumerate(faces[:MAX_RECOGNIZED_FACES]):
+                try:
+                    matches[index] = self.gallery.best_match(self.models.fingerprint(picture, face))
+                except Exception as error:
+                    self._report_error("fingerprint", error)
+
+        candidates = [None] * len(matches)
+        used = set()
+        for index in sorted(range(len(matches)), key=lambda index: -matches[index][1]):
+            entity_id, score = matches[index]
+            if entity_id is not None and score >= self.threshold and entity_id not in used:
+                candidates[index] = entity_id
+                used.add(entity_id)
+
+        boxes = [face.box for face in faces]
+        tracks = self.tracker.update(boxes, candidates, arrived_at=arrived_at)
+        self.latest = {track_id: box for (track_id, _), box in zip(tracks, boxes, strict=True)}
+        return [
+            PersonDetection(
+                track_id,
+                entity_id,
+                self.names[entity_id] if entity_id is not None else None,
+                float(min(1, max(0, score))) if entity_id is not None else 0.0,
+                (x1 / width, y1 / height, x2 / width, y2 / height),
+                self.tracker.confirmed_since(track_id),
+            )
+            for (track_id, entity_id), (_, score), (x1, y1, x2, y2) in zip(
+                tracks, matches, boxes, strict=True
+            )
+        ]
