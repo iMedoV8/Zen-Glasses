@@ -33,7 +33,7 @@ Build the models, storage, recognition and teaching first. Then add sightings, r
   - Show a name only after 3 pictures in a row at or above the cutoff. Test just below it, exactly at it, a lost face, a tie, and two faces that match one person.
   - Make fingerprints for at most 5 faces, and for none when nobody is taught or being taught. A sixth face is "unknown".
   - Switching the item model clears item names but not people's names. Resetting tracks clears both.
-  - Faces go in the separate `FrameResult.people` list, so live messages, reminders, sightings and video search cannot use them yet. Item results are the same with faces on or off.
+  - Faces go in the separate `FrameResult.people` list, so live messages, reminders, sightings and video search cannot use them yet. Item results are the same with faces on or off, except that new item tracks can get different ID numbers. Each item must still keep its own number while it is tracked.
   - Unknown faces have no ID or name, and confidence 0 (`test_faces_strangers_unknown`). If finding faces or making one fingerprint fails, items still work.
 - [ ] T005 [US1] [US2] Test start-up and health in `tests/api/test_recognition.py` and new `tests/api/test_people.py`. Then change `api/startup.py`, `api/app.py` and `api/__main__.py`. Add faces in a separate start-up step, and keep `load_recognition()` without arguments.
   - Show both face models as `ready` only when both load; otherwise, both show `not_loaded`. If either fails, faces stay off and items still work. Health replies show no local paths.

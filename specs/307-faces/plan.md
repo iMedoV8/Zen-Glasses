@@ -32,7 +32,7 @@ Only the live picture thread uses these models, under the pipeline lock. The pin
 ### Finding, tracking and naming: `perception/pipeline.py`, `perception/tracker.py`
 
 - Faces are an optional part of `PerceptionPipeline`. Video search does not pass them in.
-- Keep one `Tracker` for objects and one for faces. They share **one track ID counter**, because a tap sends only `track_id`. Keep the latest object and face boxes in separate dictionaries. Today's `Tracker()` with no arguments must still work.
+- Keep one `Tracker` for objects and one for faces. They share **one track ID counter**, because a tap sends only `track_id`. This means a new item can get a different number when faces are on. The numbers are only temporary labels, and each track keeps its own. Keep the latest object and face boxes in separate dictionaries. Today's `Tracker()` with no arguments must still work.
 - Run faces even when there are no item words. Today `_recognize` returns early in that case. Keep `ModelNotReady` when the item detector or model is missing.
 - Check that each face box is finite and cut it to the picture. Skip faces with no visible area or invalid landmarks.
 - Put faces in order of size, largest first. If anyone is taught, compare only the first 5 with a separate `Gallery(128)`. Reuse its tie rule and each person's one-face limit, then the tracker's 3-picture rule.
