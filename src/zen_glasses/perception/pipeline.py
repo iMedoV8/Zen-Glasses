@@ -1,5 +1,6 @@
 """Find taught items and track them across pictures. No storage or HTTP."""
 
+import logging
 from dataclasses import dataclass
 from math import ceil, floor, isfinite
 from threading import Event, Lock
@@ -20,6 +21,8 @@ from zen_glasses.perception.teaching import (
     make_example,
 )
 from zen_glasses.perception.tracker import Box, Tracker, iou
+
+logger = logging.getLogger(__name__)
 
 
 class ModelNotReady(Exception):
@@ -85,7 +88,7 @@ class PerceptionPipeline:
         self.models = models.copy()
         self.active_slot = "trained" if "trained" in models else "untrained" if models else None
         self._items: dict[int, TaughtItem] = {}
-        self._prompts: list[str] = []
+        self._prompts: list[str] | None = []
         self._tracker = Tracker()
         self._lock = Lock()
         self._track_connection: Event | None = None
@@ -105,6 +108,32 @@ class PerceptionPipeline:
             if self.active_slot != name:
                 self.active_slot = name
                 self._tracker.clear_names()
+
+    def forget(self, entity_id: int | None) -> None:
+        with self._lock:
+            if entity_id is None:
+                for model in self.models.values():
+                    model.gallery.clear()
+                self._items.clear()
+            else:
+                for model in self.models.values():
+                    model.gallery.remove(entity_id)
+                self._items.pop(entity_id, None)
+            self._tracker.forget(entity_id)
+            self._latest.clear()
+
+    def refresh_prompts(self) -> None:
+        with self._lock:
+            if self.detector is None:
+                return
+            words = {item.kind for item in self._items.values()}
+            capture = self._active_capture()
+            if capture is not None:
+                words.add(capture.kind)
+            try:
+                self._set_prompts(sorted(words))
+            except Exception as exc:
+                logger.error("Detector prompt refresh failed: %s", type(exc).__name__)
 
     def add_item(self, entity_id: int, name: str, kind: str, crops: list[np.ndarray]) -> None:
         """Add RGB examples to every loaded model before exposing the new item."""
@@ -172,6 +201,15 @@ class PerceptionPipeline:
                 self._capture = None
                 self._set_prompts(sorted({item.kind for item in self._items.values()}))
 
+    def _active_capture(self) -> Capture | None:
+        capture = self._capture
+        if capture is not None and (
+            capture.cancelled.is_set()
+            or (self._track_connection is not None and self._track_connection.is_set())
+        ):
+            return None
+        return capture
+
     def process(self, frame: np.ndarray, *, arrived_at: float | None = None) -> FrameResult:
         """Process a BGR picture and return normalized boxes and confirmed names."""
         if arrived_at is None:
@@ -180,12 +218,7 @@ class PerceptionPipeline:
             if self.detector is None or self.active_slot is None:
                 raise ModelNotReady
             model = self.models[self.active_slot]
-            capture = self._capture
-            if capture is not None and (
-                capture.cancelled.is_set()
-                or (self._track_connection is not None and self._track_connection.is_set())
-            ):
-                capture = None
+            capture = self._active_capture()
             collecting = capture is not None and not capture.complete.is_set()
             if collecting and not capture.before_prompts():
                 items = self._recognize(frame, model, None, arrived_at)[0]
@@ -195,6 +228,7 @@ class PerceptionPipeline:
 
     def _set_prompts(self, prompts: list[str]) -> None:
         if prompts != self._prompts:
+            self._prompts = None  # Retry if the model fails while changing its words.
             self.detector.set_prompts(prompts)
             self._prompts = prompts
 
