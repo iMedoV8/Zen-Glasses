@@ -209,7 +209,7 @@ Zen Glasses (CS366 course project) would like to do one or both of these:
 Please know that:
 - your voice recordings for the test set stay on the team's laptops;
 - when the wearer asks the glasses a question about what they see, one picture may be sent to a cloud AI service without blurring; this is shown on screen while it happens;
-- you can ask for your data to be deleted at any time ("forget"), and it will be deleted within 24 hours;
+- you can ask any of us to delete your data at any time ("forget"), and it will be deleted within 24 hours;
 - your face data is deleted at the latest when the course ends: ____ (date);
 - taking part is voluntary and does not affect any grade.
 
