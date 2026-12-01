@@ -27,6 +27,7 @@ from zen_glasses.api.pairing import WAIT_SECONDS, Pairing
 from zen_glasses.api.reminders import REMINDER_PATH
 from zen_glasses.api.reminders import router as reminder_router
 from zen_glasses.api.startup import restore_items
+from zen_glasses.api.videos import create_video_router, is_video_path
 from zen_glasses.config import BrainSettings
 from zen_glasses.enrolment.items import ItemEnrolments
 from zen_glasses.memory.store import MemoryStore
@@ -106,6 +107,7 @@ def _http_error(exc: StarletteHTTPException, *, path: str = "") -> JSONResponse:
     code = HTTP_ERROR_CODES.get(exc.status_code, "VALIDATION_ERROR")
     if exc.status_code == 404 and (
         is_memory_path(path)
+        or is_video_path(path)
         or path == REMINDER_PATH
         or (path.startswith((ENROLMENT_PATH + "/", REMINDER_PATH + "/")) and path.count("/") == 3)
     ):
@@ -275,6 +277,7 @@ def create_app(
     app.include_router(reminder_router)
     app.include_router(create_enrolment_router(teaching))
     app.include_router(create_forget_router(forget))
+    app.include_router(create_video_router(pipeline))
     app.include_router(
         create_live_router(settings, pipeline, memory, teaching, reminders, forget),
         dependencies=[Depends(check_connection), Depends(require_token)],

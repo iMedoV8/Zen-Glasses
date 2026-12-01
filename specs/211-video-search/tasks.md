@@ -42,7 +42,7 @@ There are 14 steps. **NOW** steps can start when the steps they need are done ([
 ## Phase 5: Connect the app
 
 - [x] T011 [US3] **306.** In `tests/api/test_videos_live.py`, hold the video thread in the middle of a picture. 3 live pictures get answers, and the third confirms the item (`test_speed_4_fps_live_view_answers_during_video`). After start-up, the first picture finishes while `_LOAD_LOCK` is held. If video has the word guard, teaching returns 409 (`test_speed_4_fps_video_loading_does_not_block_live`). Reminders do not fire (`test_remind_fire_ignores_video`). Start-up deletes leftovers even without models. Shutdown stops video before memory closes (`test_privacy_no_video_stored_start_and_shutdown`). Then update `src/zen_glasses/api/app.py`, `src/zen_glasses/api/live.py` and `src/zen_glasses/enrolment/items.py`.
-- [ ] T012 [US2] **306.** In `tests/api/test_videos.py`, test pairing before the body is read (`test_security_pairing_code_protects_video`). Test the main errors. Upload a synthetic video, check its progress and ask for the answer (`test_video_last_seen_upload_to_answer`). Then create `src/zen_glasses/api/videos.py`, and connect it in `src/zen_glasses/api/app.py`.
+- [x] T012 [US2] **306.** In `tests/api/test_videos.py`, test pairing before the body is read (`test_security_pairing_code_protects_video`). Test the main errors. Upload a synthetic video, check its progress and ask for the answer (`test_video_last_seen_upload_to_answer`). Then create `src/zen_glasses/api/videos.py`, and connect it in `src/zen_glasses/api/app.py`.
 
 ## Phase 6: Forget
 
