@@ -115,9 +115,9 @@ class AskService:  # assistant/ask.py
 
 **Basics**
 - Address: `https://<laptop-ip>:8000`, local network only. Data is JSON. Times are UTC. Boxes are `[x1, y1, x2, y2]` scaled 0–1.
-- **Pairing:** at start-up the brain prints a 6-digit code. After 5 wrong codes in a row it prints a new one and refuses every code for 60 seconds, so nobody can guess it. That answer (401) also has `Retry-After: 60`. This is always 60, even late in the wait. Pages that are already paired keep working. Open `/pair` to type the code. The page sends it to `POST /api/pair` and gets a token, sent afterwards as `Authorization: Bearer <token>` (requests) or `?token=` (WebSocket address).
-- **Before pairing,** only `GET /api/health`, `POST /api/pair` and `GET` requests for these page files work: `/pair`, `/pair/`, `/pair/pair.css`, `/pair/pair.js`, `/css/glass.css` and `/js/api.js`. The fixed list is `PAGE_FILES` in `api/pages.py`. Everything else needs a token. The local-network and origin checks apply to every request.
-- Only the brain's own pages are accepted (origin check). FastAPI shows interactive docs at `/docs` while developing.
+- **Pairing:** at start-up the brain prints a 6-digit code. After 5 wrong six-digit codes in a row it prints a new one and refuses every code for 60 seconds. This makes guessing much slower. A code that is not six digits gets 422 and does not count. During the wait, the answer (401) also has `Retry-After: 60`. This is always 60, even late in the wait. Pages that are already paired keep working. Open `/pair` to type the code. The page sends it to `POST /api/pair` and gets a token, sent afterwards as `Authorization: Bearer <token>` (requests) or `?token=` (WebSocket address).
+- **Before pairing,** only `GET /api/health`, `POST /api/pair` and `GET` requests for these page files work: `/pair`, `/pair/`, `/pair/pair.css`, `/pair/pair.js`, `/css/glass.css` and `/js/api.js`. The fixed list is `PAGE_FILES` in `api/pages.py`. Everything else needs a token. Every connection must come from this laptop or a local-network address (private or link-local). An HTTP request may leave out `Origin`, but a WebSocket must send it. If it is sent, it must match the brain's own HTTPS address.
+- FastAPI's `/docs` and `/openapi.json` need `Authorization: Bearer <token>`, so a browser cannot open them directly.
 - Errors look like `{"error": {"code": "ENTITY_NOT_FOUND", "message": "No person or item called 'Omer'."}}`. Codes: `VALIDATION_ERROR`, `NOT_PAIRED`, `ENTITY_NOT_FOUND`, `NAME_TAKEN`, `CONFIRMATION_REQUIRED`, `FILE_TOO_LARGE`, `UNSUPPORTED_MEDIA`, `MODEL_NOT_READY`.
 
 ### 3.1 Requests (REST)
@@ -524,12 +524,12 @@ A list of items, people and reminders on the left. On the right: the selected th
 
 ### 5.4 Look and wording
 
-| Look | Values (the card was approved on 2026-12-01; the others are proposals) |
+| Look | Values (the card, its corners and the colours were approved on 2026-12-01; the rest are proposals) |
 |---|---|
-| Card | White at 18% opacity over a dark layer (`rgb(16 24 28 / 72%)`, so white text is readable), 24 px background blur, thin white border. Shared values: `api/static/css/glass.css` |
+| Card | White at 18% opacity over a dark layer (`rgb(16 24 28 / 72%)`, so white text is readable), 24 px background blur with 1.5 saturation, 1 px white border at 30% opacity, 22 px corners. Shared values: `api/static/css/glass.css` |
 | Text | White, semibold; headset labels large enough to read in the box |
-| Colour | Soft teal for "confirmed"; amber for reminders; grey for "not sure"; never colour alone (icons + text too) |
-| Corners and motion | 20–24 px radius; cards fade and scale in over 150 ms; no bouncing |
+| Colour | Teal `#5ec8c0` for "confirmed"; amber `#f2b84b` for reminders; grey `#9aa0a6` for "not sure"; red `#c4303c` for delete; dark text `#0c1719`; never colour alone (icons + text too) |
+| Corners and motion | 22 px radius for cards; cards fade and scale in over 150 ms; no bouncing |
 | Font | The system font (SF Pro on iPhone, Roboto on Android) |
 
 | Situation | Text |
