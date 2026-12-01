@@ -42,7 +42,7 @@ There are 12 steps. **The team lead approved the eye-spacing method on 2026-12-0
 
 ## Phase 4: Checks without a phone
 
-- [ ] T009 Update these documents, except their eye-spacing text (T011):
+- [x] T009 Update these documents, except their eye-spacing text (T011):
   - `docs/system.md`: public files (§3.1), ping settings (§3.4) and the headset (§5.1).
   - `docs/README.md`: the Home Screen app, **Start** and the reminder warning.
   - `docs/implementation-plan.md`: T012 replaces Phase 4.1's throwaway page. Correct Phase 4.3's examples for the manifest, pictures, cards, head turns and reconnecting.

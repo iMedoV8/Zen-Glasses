@@ -116,7 +116,7 @@ class AskService:  # assistant/ask.py
 **Basics**
 - Address: `https://<laptop-ip>:8000`, local network only. Data is JSON. Times are UTC. Boxes are `[x1, y1, x2, y2]` scaled 0–1.
 - **Pairing:** at start-up the brain prints a 6-digit code. After 5 wrong six-digit codes in a row it prints a new one and refuses every code for 60 seconds. This makes guessing much slower. A code that is not six digits gets 422 and does not count. During the wait, the answer (401) also has `Retry-After: 60`. This is always 60, even late in the wait. Pages that are already paired keep working. Open `/pair` to type the code. The page sends it to `POST /api/pair` and gets a token, sent afterwards as `Authorization: Bearer <token>` (requests) or `?token=` (WebSocket address).
-- **Before pairing,** only `GET /api/health`, `POST /api/pair` and `GET` requests for these page files work: `/pair`, `/pair/`, `/pair/pair.css`, `/pair/pair.js`, `/css/glass.css` and `/js/api.js`. The fixed list is `PAGE_FILES` in `api/pages.py`. Everything else needs a token. Every connection must come from this laptop or a local-network address (private or link-local). An HTTP request may leave out `Origin`, but a WebSocket must send it. If it is sent, it must match the brain's own HTTPS address.
+- **Before pairing,** only `GET /api/health`, `POST /api/pair` and `GET` requests for the page files listed in `PAGE_FILES` (`api/pages.py`) work: the pairing and headset pages (`/pair` and `/headset`, with or without a final `/`), their own files in `/pair/` and `/headset/`, `/css/glass.css`, `/js/api.js` and `/js/live.js`. No other file is served. The headset page has no data without a token, and opens `/pair` if the brain refuses its token. Everything else needs a token. Every connection must come from this laptop or a local-network address (private or link-local). An HTTP request may leave out `Origin`, but a WebSocket must send it. If it is sent, it must match the brain's own HTTPS address.
 - FastAPI's `/docs` and `/openapi.json` need `Authorization: Bearer <token>`, so a browser cannot open them directly.
 - Errors look like `{"error": {"code": "ENTITY_NOT_FOUND", "message": "No person or item called 'Omer'."}}`. Codes: `VALIDATION_ERROR`, `NOT_PAIRED`, `ENTITY_NOT_FOUND`, `NAME_TAKEN`, `CONFIRMATION_REQUIRED`, `FILE_TOO_LARGE`, `UNSUPPORTED_MEDIA`, `MODEL_NOT_READY`.
 
@@ -363,6 +363,7 @@ The cloud language model may only pick one of these; its choice is checked on th
 | Cloud language model | Timeout 5 s, then the simple rules |
 | Cloud speech-to-text | Timeout 5 s, then faster-whisper on the laptop |
 | Headset connections | 1 (a second one is refused); audience pages ≤ 3 |
+| Live connection check | The brain sends a ping (a small "are you there?" message) every 2 s and closes the connection if no answer comes within 2 s. This frees a lost headset's place sooner. Not tested on a phone yet |
 
 Real pictures must be JPEGs. The brain checks their dimensions from the JPEG header before decoding the pixels.
 A broken JPEG gets `UNSUPPORTED_MEDIA` and an oversized picture gets `FILE_TOO_LARGE`. A picture received
@@ -475,25 +476,28 @@ Screen design follows the "System" section of the [design](design.md#system). St
 - **The picture, like a Cardboard viewer** (Decision 15 (headset view like Cardboard)): both eyes show the same camera picture, each centred on its **lens**, not on its half of the screen. The lenses are about 60 mm apart, while the half-screen centres of a 147 mm-wide phone are about 74 mm apart, so centring on the halves gives a double image. The picture is shown at about true size inside a dark border: the camera sees about 68° × 42°, less than the box shows (about 80° per eye), and stretching it to fill would make the world move wrongly as the head turns.
 - **Eye spacing:** a setting (60 mm to start) saved on the phone; set once before the phone goes in the box. `?mono=1` shows one full-screen view for testing in the hand.
 - **Centre dot:** a small dot in the middle of each eye. "This is…" teaches the thing nearest it (`teach-start`).
-- **Cards** are drawn in the same place in both eyes. They glide between frames instead of jumping, and hide while the head turns quickly, coming back with the next answer (`screen-cards-steady`).
-- **Label card:** above the box, name only (scores are for the audience page). **Not sure:** a small grey card. **Unknown face:** no card.
-- **Reminder card:** bottom centre, bell icon, stays 6 s, read aloud. **Reply card:** same place, with a snapshot when there is one. **Cloud answer:** same place, with a cloud icon and "cloud model".
+- **Start:** one tap in the hand asks for the motion sensor and then the camera, and keeps the screen awake if the phone allows it. If motion is refused, the page says so and cards stay on. Hiding or closing the page stops the camera and the connection. Showing it again restarts them.
+- **Pictures:** one waits for its answer at a time, and they start at least 250 ms apart. An error also lets the next one go. Each is a JPEG, at most 640 px on its longer side. Stereo needs the rear camera. Mono can also use a laptop webcam.
+- **Cards** are drawn in the same place in both eyes. They glide between answers. A turn faster than 60° per second (a starting value, not tested yet) hides them at once. They come back only with the answer to a picture taken after the turn (`screen-cards-steady`). An error or a lost connection also hides them.
+- **Label card:** above the box, name only (scores are for the audience page). **Not sure:** a small grey card. Only the unsure item nearest the dot gets one. **People:** no box or card until task 307, and never for an unknown face.
+- **Reminder card (task 404):** until then, this page cannot show reminders, but the brain still marks them as sent. bottom centre, bell icon, stays 6 s, read aloud. **Reply card:** same place, with a snapshot when there is one. **Cloud answer:** same place, with a cloud icon and "cloud model".
 - **Top chips:** "● camera on" (always), connection state, frames per second, and "☁ sending" only while a picture goes to the cloud.
-- After 10 minutes: "Time for a break".
+- After 10 minutes: "10 minutes so far. Take a short break."
 - Inside the box the screen cannot be touched directly. **Push to talk** is a tap anywhere (most VR boxes have a button that taps the screen) or a Bluetooth clicker if the box has no button. Say "yes"/"no" to confirm; tapping a box is done on the memory or audience page.
 - **Lens correction** (pre-bending the picture against the lens, as the Cardboard SDK does) is added only if the phone streaming quick test shows discomfort without it.
 
 | State | What the wearer sees |
 |---|---|
 | Set up (before the box) | Eye-spacing slider with two crosses to line up; on iPhone, one tap to allow the motion sensor |
-| Connecting | "Connecting to Zen…" |
+| Connecting | Top chip "Connecting…" |
 | Models loading | "Getting ready…" |
 | Streaming | Camera + cards |
-| Reconnecting | Top chip "Reconnecting…"; cards fade |
+| Reconnecting | Top chip "Reconnecting…"; cards hide at once. The page tries again 1 s after each failed try. After 5 s it says "Lost the laptop. Check Wi-Fi." or "Another headset may be connected.", and keeps trying |
 | Listening / thinking | Pulsing mic ring / three-dot card |
 | Asking the cloud | "☁ sending" chip + three-dot card |
 | Cloud unavailable | "I can't reach the cloud right now." Everything else keeps working |
-| Error | Plain words: "Lost the laptop. Check Wi-Fi." |
+| Phone upright (stereo) | "Turn the phone sideways." |
+| Camera or brain error | Plain words, such as "Allow the camera in your browser, then press Start." |
 
 ### 5.2 Audience page
 
