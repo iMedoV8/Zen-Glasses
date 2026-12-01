@@ -355,7 +355,7 @@ def test_faces_learn_on_naming_app_saves_only_fingerprints_and_names_after_resta
         pytest.fail("Face enrolment tried to save an image or use a detector word")
 
     async def run(store):
-        old = _save_person(store, name) if mode != "new" else None
+        old = _save_person(store, name, OTHER) if mode != "new" else None
         old_rows = [tuple(row) for row in store._db.execute("SELECT * FROM face_example ORDER BY id")]
         worker_type = live._FrameWorker
         workers = []
@@ -382,6 +382,13 @@ def test_faces_learn_on_naming_app_saves_only_fingerprints_and_names_after_resta
             if mode == "not live":
                 session.pipeline.forget(old.id)
             assert bool(session.pipeline.faces.names) == (mode == "already live")
+            if old is not None:
+                from zen_glasses.perception.fingerprints import read_face_fingerprint
+                from zen_glasses.perception.gallery import Gallery
+
+                old_gallery = Gallery(128)
+                old_gallery.add(old.id, np.stack([read_face_fingerprint(row[3]) for row in old_rows]))
+                assert old_gallery.best_match(KNOWN)[1] < session.pipeline.faces.threshold
             response = await session.post(type="person", name=name, add_to_existing=old is not None)
             assert response.status_code == 202 and response.headers["cache-control"] == "no-store"
             status = response.json()
@@ -394,7 +401,15 @@ def test_faces_learn_on_naming_app_saves_only_fingerprints_and_names_after_resta
                 now[0] += 0.26
                 headset.frame(index, jpg)
                 detection = await until(headset, "detections")
-                assert detection["items"] == [] and "people" not in detection
+                (entry,) = detection["items"]
+                assert (
+                    entry["type"],
+                    entry["state"],
+                    entry["entity_id"],
+                    entry["label"],
+                    entry["confidence"],
+                ) == ("person", "unknown", None, None, 0)
+                assert "people" not in detection
                 await asyncio.wait_for(worker.job, 3)
             learned = await until(headset, "enrolment", status="learned")
             assert learned["message"] == "The person is learned." and name not in repr(learned)
@@ -439,3 +454,354 @@ def test_faces_learn_on_naming_app_saves_only_fingerprints_and_names_after_resta
         assert taught == [None, None, identifier]
         assert store.get_entity(identifier).name == name
     assert name not in caplog.text and jpg not in caplog.text
+
+
+class _PeopleLive:
+    def __init__(self, store, pipeline, monkeypatch):
+        import httpx
+
+        from zen_glasses.api import live
+        from zen_glasses.api.pairing import Pairing
+
+        self.now = 0.0
+        self.frame_id = 0
+        self.worker = live._FrameWorker(pipeline)
+        monkeypatch.setattr(live, "monotonic", lambda: self.now)
+        monkeypatch.setattr(live, "_FrameWorker", lambda _: self.worker)
+        codes = []
+        pairing = Pairing(announce=codes.append)
+        settings = load_settings().model_copy(update={"detections": "real"})
+        self.app = brain_app.create_app(
+            settings,
+            pairing,
+            pipeline=pipeline,
+            store=store,
+            enrolment_clock=lambda: self.now,
+        )
+        self.token = pairing.pair(codes[0])
+        transport = httpx.ASGITransport(app=self.app, client=("127.0.0.1", 12345))
+        self.client = httpx.AsyncClient(
+            transport=transport,
+            base_url="https://testserver",
+            headers={"Authorization": f"Bearer {self.token}"},
+        )
+        self.memory = self.app.state.reminders.memory
+
+    def socket(self, role="glasses"):
+        from test_recognition import Socket
+
+        return Socket(self.app, self.token, role)
+
+    def send_frame(self, headset, *args):
+        self.frame_id += 1
+        self.now += 0.26
+        headset.frame(self.frame_id, *args)
+
+    async def picture(self, headset, *args):
+        from test_enrolment import until
+
+        self.send_frame(headset, *args)
+        answer = await until(headset, "detections")
+        assert answer["frame_id"] == self.frame_id
+        await asyncio.wait_for(self.worker.job, 3)
+        return answer
+
+    async def drain_memory(self):
+        await asyncio.wait_for(asyncio.wrap_future(self.memory.submit(lambda: None)), 3)
+
+
+def _data_files(folder):
+    return {
+        path.relative_to(folder): None if path.is_dir() else path.read_bytes() for path in folder.rglob("*")
+    }
+
+
+@pytest.mark.parametrize("beside", ["nobody", "item", "person"])
+def test_faces_strangers_unknown_saves_nothing(tmp_path, monkeypatch, caplog, beside):
+    from test_enrolment import until
+
+    async def run(store):
+        pipeline = _pipeline()
+        entity = None
+        if beside == "item":
+            entity = store.add_entity("Synthetic bottle", "item", kind="bottle")
+            pipeline.add_item(entity.id, entity.name, entity.kind, [PICTURE])
+        elif beside == "person":
+            entity = _save_person(store, "Synthetic person")
+
+        example_rows = store._db.execute("SELECT * FROM face_example ORDER BY id").fetchall()
+        entity_rows = store._db.execute("SELECT * FROM entity ORDER BY id").fetchall()
+        before = _data_files(tmp_path)
+        brain = _PeopleLive(store, pipeline, monkeypatch)
+        async with (
+            brain.app.router.lifespan_context(brain.app),
+            brain.client,
+            brain.socket() as headset,
+            brain.socket("audience") as audience,
+        ):
+            names = pipeline.faces.names.copy()
+            vectors = pipeline.faces.gallery._vectors.copy()
+            for index in range(3):
+                answer = await brain.picture(headset)
+                assert await until(audience, "detections") == answer
+                assert "people" not in answer
+                faces = [entry for entry in answer["items"] if entry["type"] == "person"]
+                assert len(faces) == 2
+                assert faces[-1] == {
+                    "track_id": faces[-1]["track_id"],
+                    "entity_id": None,
+                    "label": None,
+                    "type": "person",
+                    "confidence": 0,
+                    "state": "unknown",
+                    "box": [0.5, 0.5, 1, 1],
+                }
+                expected = (
+                    (entity.id, entity.name, 1, "confirmed")
+                    if beside == "person" and index == 2
+                    else (None, None, 0, "unknown")
+                )
+                assert tuple(faces[0][k] for k in ("entity_id", "label", "confidence", "state")) == expected
+                await brain.drain_memory()
+                assert len(store.list_sightings()) == int(entity is not None and index == 2)
+            assert pipeline.faces.names == names
+            np.testing.assert_array_equal(pipeline.faces.gallery._vectors, vectors)
+            assert store._db.execute("SELECT * FROM face_example ORDER BY id").fetchall() == example_rows
+            assert store._db.execute("SELECT * FROM entity ORDER BY id").fetchall() == entity_rows
+            if entity is None:
+                assert store.list_sessions() == []
+                assert _data_files(tmp_path) == before
+            else:
+                (row,) = store.list_sightings()
+                assert row.entity_id == entity.id and row.other_entity_ids == ()
+                assert row.model == ("sface" if beside == "person" else "trained")
+                assert len(store.list_sessions()) == 1
+                assert [p.relative_to(tmp_path).as_posix() for p in tmp_path.glob("snapshots/*/*.jpg")] == [
+                    row.snapshot_path
+                ]
+
+    with _store(tmp_path) as store:
+        asyncio.run(run(store))
+    if beside == "nobody":
+        with _store(tmp_path) as reopened:
+            assert reopened.list_sessions() == [] and reopened.list_sightings() == []
+    assert "Synthetic person" not in caplog.text and "Synthetic bottle" not in caplog.text
+
+
+def test_faces_name_if_sure_a_lost_name_needs_three_new_matches_before_saving(tmp_path, monkeypatch):
+    from datetime import timedelta
+
+    when = [NOW]
+    pipeline = _pipeline()
+    models = pipeline.faces.models
+    models.find = lambda _: (KNOWN_FACE,)
+
+    async def run(store):
+        person = _save_person(store, "Made-up person")
+        brain = _PeopleLive(store, pipeline, monkeypatch)
+        async with brain.app.router.lifespan_context(brain.app), brain.client, brain.socket() as headset:
+            for expected in ("unknown", "unknown", "confirmed"):
+                (entry,) = (await brain.picture(headset))["items"]
+                assert entry["state"] == expected
+                await brain.drain_memory()
+            assert len(store.list_sightings()) == 1
+
+            when[0] += timedelta(seconds=10)
+            models.find = lambda _: (OTHER_FACE,)
+            (entry,) = (await brain.picture(headset))["items"]
+            assert entry["state"] == "unknown"
+            models.find = lambda _: (KNOWN_FACE,)
+            for count in range(3):
+                (entry,) = (await brain.picture(headset))["items"]
+                assert entry["entity_id"] == (person.id if count == 2 else None)
+                await brain.drain_memory()
+                assert len(store.list_sightings()) == 1 + (count == 2)
+            assert store.last_sighting(person.id).seen_at == when[0]
+
+    with MemoryStore(tmp_path, clock=lambda: when[0]) as store:
+        asyncio.run(run(store))
+
+
+@pytest.mark.parametrize("beside", ["item", "person"])
+def test_faces_name_if_sure_forget_deletes_every_picture_listing_the_person(tmp_path, monkeypatch, beside):
+    from datetime import timedelta
+
+    when = [NOW]
+    pipeline = _pipeline()
+    models = pipeline.faces.models
+    models.find = lambda _: ()
+
+    async def run(store):
+        person = _save_person(store, "Made-up person")
+        item = store.add_entity("Synthetic bottle", "item", kind="bottle")
+        pipeline.add_item(item.id, item.name, item.kind, [PICTURE])
+        other = _save_person(store, "Other person", OTHER) if beside == "person" else item
+        brain = _PeopleLive(store, pipeline, monkeypatch)
+        async with brain.app.router.lifespan_context(brain.app), brain.client, brain.socket() as headset:
+            for _ in range(3):
+                await brain.picture(headset)
+                await brain.drain_memory()
+            (unlisted,) = store.list_sightings()
+            untouched = (tmp_path / unlisted.snapshot_path).read_bytes()
+            models.find = lambda _: (KNOWN_FACE, OTHER_FACE)
+            if beside == "person":
+                monkeypatch.setattr(pipeline.detector, "detect", lambda _: [])
+            when[0] += timedelta(seconds=9.9)
+            for _ in range(2):
+                await brain.picture(headset)
+                await brain.drain_memory()
+            when[0] += timedelta(seconds=0.1)
+            await brain.picture(headset)
+            await brain.drain_memory()
+            at_same_time = {row.entity_id: row for row in store.list_sightings() if row.seen_at == when[0]}
+            assert set(at_same_time) == {person.id, other.id}
+            own, nearby = at_same_time[person.id], at_same_time[other.id]
+            assert own.other_entity_ids == (other.id,) and nearby.other_entity_ids == (person.id,)
+            for row in (own, nearby):
+                assert (tmp_path / row.snapshot_path).is_file()
+
+            response = await brain.client.delete(f"/api/entities/{person.id}", params={"confirm": "true"})
+            assert response.status_code == 200 and response.json()["status"] == "finished"
+            assert response.json()["files"]["deleted"] == 2
+            assert response.json()["counts"]["other_sightings_without_picture"] == 1
+            remaining = {row.id: row for row in store.list_sightings()}
+            assert set(remaining) == {unlisted.id, nearby.id}
+            assert remaining[nearby.id].snapshot_path == f"removed/{nearby.id}"
+            assert remaining[nearby.id].other_entity_ids == ()
+            assert remaining[unlisted.id] == unlisted
+            assert (tmp_path / unlisted.snapshot_path).read_bytes() == untouched
+            assert not any((tmp_path / row.snapshot_path).exists() for row in (own, nearby))
+
+    with MemoryStore(tmp_path, clock=lambda: when[0]) as store:
+        asyncio.run(run(store))
+
+
+@pytest.mark.parametrize("target", ["item", "person"])
+def test_faces_name_if_sure_picture_waiting_on_worker_cannot_save_after_forget(tmp_path, monkeypatch, target):
+    from threading import Event
+
+    reached, release = Event(), Event()
+    pipeline = _pipeline()
+    process = pipeline.process
+    results = []
+
+    def wait_before_result(frame, **kwargs):
+        result = process(frame, **kwargs)
+        results.append(result)
+        if len(results) == 3:
+            reached.set()
+            assert release.wait(5)
+        return result
+
+    monkeypatch.setattr(pipeline, "process", wait_before_result)
+
+    async def run(store):
+        person = _save_person(store, "Made-up person")
+        item = store.add_entity("Synthetic bottle", "item", kind="bottle")
+        pipeline.add_item(item.id, item.name, item.kind, [PICTURE])
+        brain = _PeopleLive(store, pipeline, monkeypatch)
+        async with brain.app.router.lifespan_context(brain.app), brain.client, brain.socket() as headset:
+            try:
+                for _ in range(2):
+                    answer = await brain.picture(headset)
+                    assert [entry["state"] for entry in answer["items"]] == ["unsure", "unknown", "unknown"]
+                brain.send_frame(headset)
+                assert await asyncio.to_thread(reached.wait, 3)
+                result = results[-1]
+                assert result.items[0].entity_id == item.id and result.people[0].entity_id == person.id
+                erased = item if target == "item" else person
+                response = await brain.client.delete(f"/api/entities/{erased.id}", params={"confirm": "true"})
+                assert response.status_code == 200 and response.json()["counts"]["sightings"] == 0
+                after_forget = _data_files(tmp_path)
+            finally:
+                release.set()
+            answer = await headset.receive()
+            assert answer["type"] == "detections" and answer["frame_id"] == 3 and answer["items"] == []
+            await asyncio.wait_for(brain.worker.job, 3)
+            await brain.drain_memory()
+            assert store.list_sightings() == [] and store.list_sessions() == []
+            assert _data_files(tmp_path) == after_forget
+
+    with _store(tmp_path) as store:
+        asyncio.run(run(store))
+
+
+def test_faces_learn_on_naming_already_recognised_person_only_saves_ordinary_live_pictures(
+    tmp_path, monkeypatch, caplog
+):
+    from datetime import timedelta
+
+    from test_enrolment import PATH, picture, until
+
+    jpg = picture()
+    face = Face((16, 16, 112, 112), ((32, 32),) * 5, 0.9)
+    when = [NOW]
+    pipeline = _pipeline(faces=False)
+    pipeline.enable_faces(
+        SimpleNamespace(model_key=FACE_KEY, find=lambda _: (face,), fingerprint=lambda *_: KNOWN),
+        0.363,
+    )
+
+    def forbid(*args, **kwargs):
+        pytest.fail("Person teaching used item close-up storage")
+
+    async def run(store):
+        person = _save_person(store, "Made-up person")
+        item = store.add_entity("Synthetic bottle", "item", kind="bottle")
+        pipeline.add_item(item.id, item.name, item.kind, [PICTURE])
+        old_rows = store._db.execute("SELECT * FROM face_example ORDER BY id").fetchall()
+        before_files = _data_files(tmp_path)
+        monkeypatch.setattr(store, "save_examples", forbid)
+        monkeypatch.setattr(store._closeups, "create_folder", forbid)
+        monkeypatch.setattr(store._closeups, "write", forbid)
+        brain = _PeopleLive(store, pipeline, monkeypatch)
+        async with brain.app.router.lifespan_context(brain.app), brain.client, brain.socket() as headset:
+            for _ in range(3):
+                answer = await brain.picture(headset, jpg)
+                await brain.drain_memory()
+            assert [entry["entity_id"] for entry in answer["items"]] == [item.id, person.id]
+            assert len(store.list_sightings()) == 2
+            response = await brain.client.post(
+                PATH,
+                json={"type": "person", "name": person.name, "add_to_existing": True},
+            )
+            assert response.status_code == 202
+            await until(headset, "enrolment", status="collecting")
+            when[0] = NOW + timedelta(seconds=9.9)
+            await brain.picture(headset, jpg)
+            await brain.drain_memory()
+            assert len(store.list_sightings()) == 2
+            when[0] = NOW + timedelta(seconds=10)
+            for _ in range(9):
+                await brain.picture(headset, jpg)
+                await brain.drain_memory()
+            assert (await until(headset, "enrolment", status="learned"))[
+                "message"
+            ] == "The person is learned."
+            saved = store._db.execute("SELECT * FROM face_example ORDER BY id").fetchall()
+            assert saved[:10] == old_rows and len(saved) == 20
+            assert all(
+                row["entity_id"] == person.id and row["fingerprint"] == fingerprint_bytes(KNOWN)
+                for row in saved[10:]
+            )
+            assert store._db.execute("SELECT * FROM example").fetchall() == []
+            rows = store.list_sightings()
+            assert len(rows) == 4
+            for moment in (NOW, when[0]):
+                found = {row.entity_id: row for row in rows if row.seen_at == moment}
+                assert set(found) == {item.id, person.id}
+                assert (found[person.id].model, found[person.id].other_entity_ids) == ("sface", (item.id,))
+                assert (found[item.id].model, found[item.id].other_entity_ids) == ("trained", (person.id,))
+                for row in found.values():
+                    with Image.open(tmp_path / row.snapshot_path) as saved_picture:
+                        assert saved_picture.size == (128, 128)
+            after_files = _data_files(tmp_path)
+            assert {
+                p.as_posix() for p, data in after_files.items() if p not in before_files and data is not None
+            } == {row.snapshot_path for row in rows}
+            assert all(data == after_files[p] for p, data in before_files.items() if p.name != "zen.db")
+            assert not (tmp_path / "examples").exists()
+
+    with MemoryStore(tmp_path, clock=lambda: when[0]) as store:
+        asyncio.run(run(store))
+    assert "Made-up person" not in caplog.text and jpg not in caplog.text

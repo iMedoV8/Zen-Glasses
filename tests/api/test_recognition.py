@@ -342,7 +342,7 @@ def test_reliable_demo_twice_health_reports_detection_mode(monkeypatch, mode):
     asyncio.run(run())
 
 
-def test_faces_strangers_unknown_live_messages_memory_and_reminders_stay_item_only(
+def test_faces_strangers_unknown_live_messages_and_memory_include_people_but_reminders_stay_item_only(
     pipeline, tmp_path, monkeypatch
 ):
     from datetime import UTC, datetime
@@ -402,8 +402,21 @@ def test_faces_strangers_unknown_live_messages_memory_and_reminders_stay_item_on
                         headset.frame(frame_id)
                         message = await headset.receive()
                         assert message["type"] == "detections"
-                        assert [entry["type"] for entry in message["items"]] == ["item"]
-                        assert "people" not in message and person.name not in repr(message)
+                        assert [entry["type"] for entry in message["items"]] == ["item", "person", "person"]
+                        expected = (
+                            ("confirmed", person.id, person.name, 1)
+                            if frame_id == 2
+                            else ("unknown", None, None, 0)
+                        )
+                        known_face, unknown_face = message["items"][1:]
+                        assert (
+                            tuple(known_face[key] for key in ("state", "entity_id", "label", "confidence"))
+                            == expected
+                        )
+                        assert tuple(
+                            unknown_face[key] for key in ("state", "entity_id", "label", "confidence")
+                        ) == ("unknown", None, None, 0)
+                        assert "people" not in message
                         await asyncio.wait_for(worker.job, 3)
                     reminder = await headset.receive()
                     assert reminder["type"] == "reminder" and reminder["reminder_id"] == item_reminder.id
@@ -411,9 +424,11 @@ def test_faces_strangers_unknown_live_messages_memory_and_reminders_stay_item_on
                 reminders = app.state.reminders
                 await asyncio.wait_for(asyncio.wrap_future(reminders.memory.submit(lambda: None)), 3)
                 assert set(reminders.engine._last_confirmed) == {item.id}
-                (sighting,) = store.list_sightings()
-                assert sighting.entity_id == item.id and sighting.other_entity_ids == ()
-                assert len(list((tmp_path / "snapshots").rglob("*.jpg"))) == 1
+                sightings = {sighting.entity_id: sighting for sighting in store.list_sightings()}
+                assert set(sightings) == {item.id, person.id}
+                assert sightings[item.id].other_entity_ids == (person.id,)
+                assert sightings[person.id].other_entity_ids == (item.id,)
+                assert len(list((tmp_path / "snapshots").rglob("*.jpg"))) == 2
                 assert [row.entity_id for row in store.list_reminders("pending")] == [person.id]
                 assert [face.entity_id for face in results[-1].people] == [person.id, None]
 

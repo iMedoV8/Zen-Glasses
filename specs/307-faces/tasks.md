@@ -51,7 +51,7 @@ Build the models, storage, recognition and teaching first. Then add sightings, r
 
 ## Memory and reminders
 
-- [ ] T008 [US2] [US3] Test in `tests/api/test_memory_live.py` and `tests/api/test_live_people.py`. Then change `api/live.py`, `api/live_memory.py` and `memory/store.py`.
+- [x] T008 [US2] [US3] Test in `tests/api/test_memory_live.py` and `tests/api/test_live_people.py`. Then change `api/live.py`, `api/live_memory.py` and `memory/store.py`.
   - Names and unknown faces have the right live message format.
   - Save people with the 10-second gap and `sface` as the model. Test a person and item in one picture, and two people. **Each saved picture's list includes everyone else recognised in it.**
   - Only unknown faces: compare the database and files before and after. Nothing is saved (`test_faces_strangers_unknown_saves_nothing`). If a stranger is in an item's picture, no row or fingerprint of their own is added.

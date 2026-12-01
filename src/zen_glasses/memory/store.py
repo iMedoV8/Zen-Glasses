@@ -742,7 +742,7 @@ class MemoryStore:
 
     def _can_save(self, entity_id: int, seen_at: datetime) -> bool:
         entity = self._db.execute("SELECT type FROM entity WHERE id = ?", (entity_id,)).fetchone()
-        if entity is None or entity["type"] != "item":
+        if entity is None or entity["type"] not in ("item", "person"):
             return False
         row = self._db.execute(
             "SELECT seen_at FROM sighting WHERE entity_id = ? AND video_offset IS NULL "
@@ -794,7 +794,7 @@ class MemoryStore:
             return self._add_sighting(item, stamp, path, session, model, others)
 
     def _add_sighting(self, item, stamp, path, session, model, others, video_offset=None) -> Sighting:
-        """Add one sighting and its nearby items. The caller holds the lock and the transaction."""
+        """Add one sighting and its nearby entities. The caller holds the lock and the transaction."""
         sighting_id = self._db.execute(
             """
             INSERT INTO sighting (entity_id, session_id, seen_at, confidence, x1, y1, x2, y2,

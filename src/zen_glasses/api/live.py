@@ -98,21 +98,35 @@ class _FrameWorker:
             raise ModelNotReady
         result = self.pipeline.process(frame, arrived_at=arrived_at)
         finished_at = monotonic()
+        items = [
+            DetectionItem(
+                track_id=item.track_id,
+                entity_id=item.entity_id,
+                label=item.label,
+                type="item",
+                confidence=item.confidence,
+                state="confirmed" if item.entity_id is not None else "unsure",
+                box=list(item.box),
+            )
+            for item in result.items
+        ]
+        for person in result.people:
+            named = person.entity_id is not None and person.confirmed_since is not None
+            items.append(
+                DetectionItem(
+                    track_id=person.track_id,
+                    entity_id=person.entity_id if named else None,
+                    label=person.label if named else None,
+                    type="person",
+                    confidence=person.confidence if named else 0,
+                    state="confirmed" if named else "unknown",
+                    box=list(person.box),
+                )
+            )
         detections = Detections(
             frame_id=message.frame_id,
             latency_ms=round((finished_at - arrived_at) * 1000),
-            items=[
-                DetectionItem(
-                    track_id=item.track_id,
-                    entity_id=item.entity_id,
-                    label=item.label,
-                    type="item",
-                    confidence=item.confidence,
-                    state="confirmed" if item.entity_id is not None else "unsure",
-                    box=list(item.box),
-                )
-                for item in result.items
-            ],
+            items=items,
         )
         model = ObjectModel(name=result.model_name, trained_by=result.trained_by)
         confirmed = [
@@ -360,7 +374,11 @@ async def _receive_frames(
             pass
 
     async def send_reminders(due: list[ReminderRecord], detections: Detections, version: int) -> None:
-        names = {item.entity_id: item.label for item in detections.items if item.label is not None}
+        names = {
+            item.entity_id: item.label
+            for item in detections.items
+            if item.type == "item" and item.label is not None
+        }
         for reminder in due:
             name = names.get(reminder.entity_id)
             if name is None:

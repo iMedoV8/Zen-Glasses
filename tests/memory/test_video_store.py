@@ -300,3 +300,31 @@ def test_forget_by_name_everything_keeps_video_jobs_if_the_save_fails(store, mon
         store.forget(None)
     monkeypatch.setattr(store, "_db", database)
     assert store.get_video_job("a" * 32).status == "queued"
+
+
+@pytest.mark.parametrize("mixed", [False, True])
+def test_video_last_seen_skips_person_results_even_when_live_sightings_can_save(store, tmp_path, mixed):
+    person = store.add_entity("Made-up person", "person")
+    item = store.add_entity("Made-up item", "item")
+    live = store.save_sighting(
+        found(person).item,
+        frame=FRAME,
+        seen_at=NOW,
+        session=NewSession("phone", "headset", NOW),
+        model="sface",
+    )
+    assert live is not None
+    earlier = set(files(tmp_path))
+    job = "f" * 32
+    store.create_video_job(job, job + ".mp4")
+    candidates = [found(person), found(item)] if mixed else [found(person)]
+    store.save_video_results(job, NOW, "objects", candidates)
+    assert store.list_sightings(entity_id=person.id) == [live]
+    assert store.video_last_seen(job, person.id).sighting is None
+    assert len(set(files(tmp_path)) - earlier) == int(mixed)
+    assert set(files(tmp_path)) >= earlier
+    assert [session.mode for session in store.list_sessions()] == ["headset"] + ["video"] * mixed
+    answer = store.video_last_seen(job, item.id)
+    assert (answer.sighting is not None) == mixed
+    if mixed:
+        assert answer.sighting.entity_id == item.id and answer.sighting.video_offset == 12.5

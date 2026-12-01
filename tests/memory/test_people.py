@@ -319,3 +319,32 @@ def test_forget_delete_all_commit_check_detects_leftover_faces(store, monkeypatc
         store.forget(None if all_people else person.id)
     assert store.get_entity(person.id) is None
     assert db.execute("SELECT COUNT(*) FROM face_example").fetchone()[0] == 10
+
+
+def test_faces_name_if_sure_people_share_the_live_ten_second_sighting_rule(store, tmp_path):
+    from zen_glasses.memory.store import NewSession, SeenItem
+
+    frame = np.zeros((12, 10, 3), dtype=np.uint8)
+    person = store.add_entity("Made-up person", "person")
+    item = store.add_entity("Made-up item", "item")
+
+    def save(entity, when, session):
+        return store.save_sighting(
+            SeenItem(entity.id, 0.9, (0, 0, 1, 1)),
+            frame=frame,
+            seen_at=when,
+            session=session,
+            model="sface" if entity.type == "person" else "objects",
+        )
+
+    for entity in (person, item):
+        original = save(entity, NOW, NewSession("phone", "headset", NOW))
+        assert original is not None and original.video_offset is None
+        before = state(tmp_path)
+        assert save(entity, NOW + timedelta(seconds=9.9), original.session_id) is None
+        assert state(tmp_path) == before
+        later = save(entity, NOW + timedelta(seconds=10), original.session_id)
+        assert later == store.last_sighting(entity.id)
+        assert later.model == original.model and later.seen_at == NOW + timedelta(seconds=10)
+    assert len(store.list_sightings()) == 4
+    assert len(list(tmp_path.glob("snapshots/*/*.jpg"))) == 4
