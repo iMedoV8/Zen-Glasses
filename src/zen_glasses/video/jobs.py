@@ -70,16 +70,23 @@ class VideoJobs:
         self,
         directory: Path,
         try_pipeline: Callable[[], PerceptionPipeline | None],
-        save_results: Callable[[str, datetime, str, dict[int, VideoPicture]], None],
+        save_results: Callable[[str, datetime, str, dict[int, VideoPicture]], None] | None = None,
         *,
+        save_results_checked: Callable[
+            [str, datetime, str, dict[int, VideoPicture], Callable[[], None]], None
+        ]
+        | None = None,
         create_job: Callable[[str, str], None] | None = None,
         finish_job: Callable[[str], Future[None]] | None = None,
         open_frames: Callable[..., AbstractContextManager[Frames]] = open_video,
         clock: Callable[[], float] = monotonic,
     ):
+        if save_results is None and save_results_checked is None:
+            raise TypeError("Video jobs need a callback to save results.")
         self._directory = directory
         self._try_pipeline = try_pipeline
         self._save_results = save_results
+        self._save_results_checked = save_results_checked
         self._create_job = create_job
         self._finish_job = finish_job
         self._open_frames = open_frames
@@ -87,6 +94,7 @@ class VideoJobs:
         self._changed = Condition()
         self._run: _Run | None = None
         self._paused = False
+        self._closing = False
         self._stop_failed = False
         self._cleanup_failed = False
         self._live_picture: object | None = None
@@ -97,6 +105,7 @@ class VideoJobs:
         with self._changed:
             if (
                 self._paused
+                or self._closing
                 or self._cleanup_failed
                 or (self._run is not None and not self._run.done.is_set())
             ):
@@ -200,10 +209,20 @@ class VideoJobs:
 
     def resume_uploads(self) -> bool:
         with self._changed:
-            if self._stop_failed or self._cleanup_failed:
+            if self._closing or self._stop_failed or self._cleanup_failed:
                 return False
             self._paused = False
             return True
+
+    def close_uploads(self) -> None:
+        """Keep uploads closed even if a forget finishes during shutdown."""
+        with self._changed:
+            self._closing = True
+
+    def block_uploads_after_failed_stop(self) -> None:
+        with self._changed:
+            self._paused = True
+            self._stop_failed = True
 
     def _check(self, run: _Run) -> float:
         if run.stopped.is_set():
@@ -264,7 +283,14 @@ class VideoJobs:
             finally:
                 self._remove_video(path)
             self._check(run)
-            self._save_results(run.job.id, seen_at, model, latest)
+            if self._save_results_checked is not None:
+
+                def check_running() -> None:
+                    self._check(run)
+
+                self._save_results_checked(run.job.id, seen_at, model, latest, check_running)
+            elif self._save_results is not None:
+                self._save_results(run.job.id, seen_at, model, latest)
         except Exception as error:
             self._finish(run, error)
         else:

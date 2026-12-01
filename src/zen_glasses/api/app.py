@@ -162,6 +162,7 @@ def create_app(
             try:
                 if video is not None:
                     try:
+                        video.close_uploads()
                         if not await asyncio.to_thread(video.stop, VIDEO_STOP_SECONDS):
                             logger.error("Video did not stop cleanly before shutdown.")
                     except Exception as exc:

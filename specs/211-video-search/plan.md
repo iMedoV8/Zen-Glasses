@@ -51,6 +51,8 @@ Stopping blocks new uploads, ends the current work and waits for a short time. I
 
 Forget stops video first. If that fails, it changes nothing and reports an error. Otherwise, it deletes the data, updates the live search words, and then allows uploads again, even if this fails. Run this in a worker thread. If 306 cannot do this, stop and report it.
 
+T013 changes these task 306 files: `src/zen_glasses/api/app.py`, `src/zen_glasses/api/forget.py` and `src/zen_glasses/api/live_forget.py`.
+
 ## Rules touched
 
 **Privacy (`RULES.md` section 2):**

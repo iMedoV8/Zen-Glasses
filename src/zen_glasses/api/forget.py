@@ -6,7 +6,7 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Path, Request
 from fastapi.responses import JSONResponse
 
-from zen_glasses.api.live_forget import LiveForget
+from zen_glasses.api.live_forget import LiveForget, VideoStopFailed
 from zen_glasses.memory.snapshots import MAX_ENTITY_ID
 
 PERSON_NOTICE = (
@@ -23,7 +23,14 @@ def create_forget_router(service: LiveForget | None) -> APIRouter:
         if service is None or not service.is_open:
             raise HTTPException(503, "The memory database is not ready.")
         if request.query_params.getlist("confirm") == ["true"]:
-            result = await service.forget(entity_id)
+            try:
+                result = await service.forget(entity_id, video=getattr(request.app.state, "video_jobs", None))
+            except VideoStopFailed:
+                raise HTTPException(
+                    503,
+                    "Video could not be stopped, so nothing was forgotten. "
+                    "Restart the brain, then try again.",
+                ) from None
             if result is not None:
                 files_left = result.file_cleanup_failed or result.files["left"] > 0
                 return {

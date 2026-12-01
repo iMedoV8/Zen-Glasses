@@ -32,7 +32,12 @@ def load_video_models(pipeline: PerceptionPipeline) -> VideoModels | None:
 
 
 def save_video_results(
-    memory: LiveMemory, job_id: str, seen_at: datetime, model: str, pictures: dict[int, VideoPicture]
+    memory: LiveMemory,
+    job_id: str,
+    seen_at: datetime,
+    model: str,
+    pictures: dict[int, VideoPicture],
+    check_running: Callable[[], None] | None = None,
 ) -> None:
     results = []
     for entity_id, picture in pictures.items():
@@ -40,8 +45,14 @@ def save_video_results(
         item = next(item for item in items if item.entity_id == entity_id)
         others = tuple(other for other in items if other.entity_id != entity_id)
         results.append(NewVideoSighting(item, picture.picture, picture.video_time, others))
+
+    def save() -> None:
+        if check_running is not None:
+            check_running()
+        memory.store.save_video_results(job_id, seen_at, model, results)
+
     # Forget's file sweep must not run between writing a snapshot and committing its row.
-    memory.submit(lambda: memory.store.save_video_results(job_id, seen_at, model, results)).result()
+    memory.submit(save).result()
 
 
 def start_video(
@@ -77,7 +88,7 @@ def start_video(
     return VideoJobs(
         directory,
         try_pipeline,
-        partial(save_video_results, memory),
+        save_results_checked=partial(save_video_results, memory),
         create_job=lambda job_id, name: memory.submit(lambda: store.create_video_job(job_id, name)).result(),
         finish_job=lambda job_id: memory.submit(lambda: store.finish_video_job(job_id)),
     )

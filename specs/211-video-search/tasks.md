@@ -46,7 +46,7 @@ There are 14 steps. **NOW** steps can start when the steps they need are done ([
 
 ## Phase 6: Forget
 
-- [ ] T013 [US5] **306.** First, list 306's exact files here and in the plan. In `tests/api/test_videos_forget.py`, forget an item during its search. Check that video stops first, all the item's data is gone, and a stopped search cannot add it again (`test_forget_delete_all_includes_video`). If video cannot stop, forget changes nothing and reports an error. "Forget everything" removes all video data (`test_forget_by_name_everything_includes_video`). Afterwards, uploads work and live search words are up to date. Then connect `src/zen_glasses/video/jobs.py` to 306's files. If they do not fit, stop and report it.
+- [x] T013 [US5] **306.** The task 306 files are `src/zen_glasses/api/app.py`, `src/zen_glasses/api/forget.py` and `src/zen_glasses/api/live_forget.py`. In `tests/api/test_videos_forget.py`, forget an item during its search. Check that video stops first, all the item's data is gone, and a stopped search cannot add it again (`test_forget_delete_all_includes_video`). If video cannot stop, forget changes nothing and reports an error. "Forget everything" removes all video data (`test_forget_by_name_everything_includes_video`). Afterwards, uploads work and live search words are up to date. Then connect `src/zen_glasses/video/jobs.py` to 306's files. If they do not fit, stop and report it.
 
 ## Phase 7: Measure and finish
 
