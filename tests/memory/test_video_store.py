@@ -40,7 +40,7 @@ def test_reliable_demo_twice_video_upgrade_keeps_version_four_rows(tmp_path):
 
     db = open_database(tmp_path)
     try:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 6
         assert db.execute("SELECT name FROM entity WHERE id = 7").fetchone()[0] == "Charger"
         assert db.execute("SELECT last_id FROM entity_counter").fetchone()[0] == 7
         assert db.execute("SELECT * FROM video_job").fetchall() == []

@@ -15,6 +15,7 @@ import numpy as np
 
 from zen_glasses.memory.database import MemoryStartError, lock_data_dir, open_database, write_transaction
 from zen_glasses.memory.snapshots import Closeups, Snapshots
+from zen_glasses.perception.fingerprints import FACE_EXAMPLES, read_face_fingerprint
 from zen_glasses.reminders.records import Delivery, ReminderRecord, ReminderStatus, RequestStatus
 
 logger = logging.getLogger(__name__)
@@ -354,6 +355,9 @@ class MemoryStore:
             "GROUP BY closeup_path ORDER BY closeup_path",
             target,
         ).fetchall()
+        face_count = self._db.execute(
+            "SELECT COUNT(*) FROM face_example WHERE ? IS NULL OR entity_id = ?", target
+        ).fetchone()[0]
         reminders = tuple(
             row[0]
             for row in self._db.execute(
@@ -375,7 +379,7 @@ class MemoryStore:
         paths = tuple(dict.fromkeys(path for path in candidates if not path.startswith("removed/")))
         counts = {
             "entities": entity_count,
-            "fingerprints": sum(count for _, count in examples),
+            "fingerprints": sum(count for _, count in examples) + face_count,
             "sightings": len(own),
             "reminders": len(reminders),
             "other_sightings_without_picture": len(others),
@@ -419,6 +423,7 @@ class MemoryStore:
                     )
                     self._db.execute("DELETE FROM entity WHERE ? IS NULL OR id = ?", target)
                     if entity_id is None:
+                        self._db.execute("DELETE FROM face_example")
                         self._db.execute("DELETE FROM video_job")
                     self._db.executemany(
                         "DELETE FROM capture_session WHERE id = ?", [(id_,) for id_ in sessions]
@@ -437,10 +442,14 @@ class MemoryStore:
                 if entity_id is None:
                     remaining = self._db.execute(
                         "SELECT 1 FROM entity UNION ALL SELECT 1 FROM capture_session "
-                        "UNION ALL SELECT 1 FROM video_job LIMIT 1"
+                        "UNION ALL SELECT 1 FROM video_job UNION ALL SELECT 1 FROM face_example LIMIT 1"
                     ).fetchone()
                 else:
-                    remaining = self._db.execute("SELECT 1 FROM entity WHERE id = ?", (entity_id,)).fetchone()
+                    remaining = self._db.execute(
+                        "SELECT 1 FROM entity WHERE id = ? "
+                        "UNION ALL SELECT 1 FROM face_example WHERE entity_id = ? LIMIT 1",
+                        (entity_id, entity_id),
+                    ).fetchone()
                 if remaining is not None:
                     raise
         return result
@@ -611,6 +620,93 @@ class MemoryStore:
                 "AND id IN (SELECT entity_id FROM example) ORDER BY id"
             )
             return [self._entity(row) for row in rows]
+
+    def save_person(
+        self,
+        name: str,
+        existing_id: int | None,
+        model_key: str,
+        fingerprints: list[bytes],
+        *,
+        bind_entity: Callable[[int], None] = lambda _: None,
+        may_commit: Callable[[], bool] = lambda: True,
+    ) -> Entity:
+        name = clean_name(name)
+        if not isinstance(model_key, str) or not model_key or len(fingerprints) != FACE_EXAMPLES:
+            raise ValueError(f"Teaching a person needs {FACE_EXAMPLES} fingerprints from a verified model.")
+        fingerprints = tuple(fingerprints)
+        for blob in fingerprints:
+            read_face_fingerprint(blob)
+
+        rows = []
+        committing = False
+        with self._lock:
+            if self._closing:
+                raise sqlite3.ProgrammingError("The memory store is closing or closed.")
+            try:
+                with write_transaction(self._db):
+                    person = self._get_by_name(name)
+                    if existing_id is None:
+                        if person is not None:
+                            raise NameTaken("That name is already in use.")
+                        person = self._insert_entity(name, "person", None, None, None)
+                    elif person is None or person.id != existing_id or person.type != "person":
+                        raise NameTaken("That person changed while teaching.")
+                    bind_entity(person.id)
+                    stamp = utc_text(self.clock())
+                    for blob in fingerprints:
+                        values = (person.id, model_key, blob, stamp)
+                        cursor = self._db.execute(
+                            "INSERT INTO face_example (entity_id, model_key, fingerprint, created_at) "
+                            "VALUES (?, ?, ?, ?)",
+                            values,
+                        )
+                        rows.append((cursor.lastrowid, *values))
+                    if not may_commit():
+                        raise ValueError("Teaching was cancelled.")
+                    committing = True
+            except BaseException:
+                if not committing or self._db.in_transaction:
+                    raise
+                # The store lock and the data folder lock prevent other writes before this check.
+                for expected in rows:
+                    saved = self._db.execute(
+                        "SELECT id, entity_id, model_key, fingerprint, created_at "
+                        "FROM face_example WHERE id = ?",
+                        (expected[0],),
+                    ).fetchone()
+                    if saved is None or tuple(saved) != expected:
+                        raise
+        return person
+
+    def people_with_fingerprints(
+        self, model_key: str
+    ) -> tuple[list[tuple[Entity, list[np.ndarray]]], int, int]:
+        """Return people with valid vectors, the unreadable count, and the other-model count."""
+        people = {}
+        unreadable = other_model = 0
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT entity.*, face_example.model_key, face_example.fingerprint "
+                "FROM entity JOIN face_example ON entity.id = face_example.entity_id "
+                "WHERE entity.type = 'person' ORDER BY entity.id, face_example.created_at, face_example.id"
+            )
+            for row in rows:
+                key = row["model_key"]
+                if key != model_key:
+                    if isinstance(key, str) and key:
+                        other_model += 1
+                    else:
+                        unreadable += 1
+                    continue
+                try:
+                    vector = read_face_fingerprint(row["fingerprint"])
+                except ValueError:
+                    unreadable += 1
+                    continue
+                person = self._entity(row)
+                people.setdefault(person, []).append(vector)
+        return list(people.items()), unreadable, other_model
 
     def read_closeup(self, entity_id: int, relative: str) -> bytes | None:
         if not isinstance(relative, str):

@@ -107,6 +107,18 @@ MIGRATIONS = (
         )
         """,
     ),
+    (
+        """
+        CREATE TABLE face_example (
+            id INTEGER PRIMARY KEY,
+            entity_id INTEGER NOT NULL REFERENCES entity (id) ON DELETE CASCADE,
+            model_key TEXT NOT NULL CHECK (length(model_key) > 0),
+            fingerprint BLOB NOT NULL CHECK (length(fingerprint) = 512),
+            created_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX face_example_by_entity ON face_example (entity_id)",
+    ),
 )
 VERSION_ONE_COLUMNS = {
     "entity": "id name name_key type kind detector_prompt lookalike_group",
@@ -124,6 +136,10 @@ VERSION_THREE_COLUMNS = {
 }
 VERSION_FOUR_COLUMNS = {**VERSION_THREE_COLUMNS, "entity_counter": "last_id"}
 VERSION_FIVE_COLUMNS = {**VERSION_FOUR_COLUMNS, "video_job": "id session_id file_name status created_at"}
+VERSION_SIX_COLUMNS = {
+    **VERSION_FIVE_COLUMNS,
+    "face_example": "id entity_id model_key fingerprint created_at",
+}
 COLUMNS_BY_VERSION = (
     {},
     VERSION_ONE_COLUMNS,
@@ -131,6 +147,7 @@ COLUMNS_BY_VERSION = (
     VERSION_THREE_COLUMNS,
     VERSION_FOUR_COLUMNS,
     VERSION_FIVE_COLUMNS,
+    VERSION_SIX_COLUMNS,
 )
 
 

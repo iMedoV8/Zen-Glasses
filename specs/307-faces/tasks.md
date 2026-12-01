@@ -16,12 +16,12 @@ Build the models, storage, recognition and teaching first. Then add sightings, r
 
 ## Models and storage
 
-- [ ] T002 In new `tests/perception/test_faces.py`, test the model loader with tiny stand-in files and fake OpenCV classes. Then add it to new `perception/faces.py`, and add `face_threshold` to `config.py` and `configs/app.yaml`.
+- [x] T002 In new `tests/perception/test_faces.py`, test the model loader with tiny stand-in files and fake OpenCV classes. Then add it to new `perception/faces.py`, and add `face_threshold` to `config.py` and `configs/app.yaml`.
   - Check the pinned SHA-256 values before OpenCV opens either file. Refuse missing or wrong files.
   - Resize, then scale boxes and landmarks back to the original picture. Test pictures that need no resizing, portrait pictures, and odd sizes.
   - Return 128 finite, nonzero numbers. Test no faces, a failed detection, and invalid boxes, landmarks and fingerprints.
   - Refuse cutoffs that are not finite numbers, are 0 or less, or are above 1.
-- [ ] T003 [US1] Test in `tests/memory/test_database.py` and new `tests/memory/test_people.py`. Then add version 6 to `memory/database.py`, and saving and loading people to `memory/store.py`.
+- [x] T003 [US1] Test in `tests/memory/test_database.py` and new `tests/memory/test_people.py`. Then add version 6 to `memory/database.py`, and saving and loading people to `memory/store.py`.
   - Upgrade every older version with linked rows, and keep every row. A failed upgrade changes nothing. Change only the version checks listed in the plan.
   - Save a new person, or add to an existing one: all 10 fingerprints and the date, or nothing. Test used names, wrong types, cancellation, a missing person and a COMMIT error before and after the save. Write no close-ups or other pictures.
   - Reading back skips wrong model keys, lengths and values, without stopping other people from loading.
@@ -33,9 +33,10 @@ Build the models, storage, recognition and teaching first. Then add sightings, r
   - Show a name only after 3 pictures in a row at or above the cutoff. Test just below it, exactly at it, a lost face, a tie, and two faces that match one person.
   - Make fingerprints for at most 5 faces, and for none when nobody is taught or being taught. A sixth face is "unknown".
   - Switching the item model clears item names but not people's names. Resetting tracks clears both.
-  - Unknown faces have no ID or name, and confidence 0 (`test_faces_strangers_unknown`).
-- [ ] T005 [US1] [US2] Test start-up and health in `tests/api/test_recognition.py` and new `tests/api/test_people.py`. Then change `api/startup.py`, `api/app.py` and, only if needed, `api/__main__.py`.
-  - Show each face model as `ready` or `not_loaded`. If either fails, faces stay off and items still work. Health replies show no local paths.
+  - Faces go in the separate `FrameResult.people` list, so live messages, reminders, sightings and video search cannot use them yet. Item results are the same with faces on or off.
+  - Unknown faces have no ID or name, and confidence 0 (`test_faces_strangers_unknown`). If finding faces or making one fingerprint fails, items still work.
+- [ ] T005 [US1] [US2] Test start-up and health in `tests/api/test_recognition.py` and new `tests/api/test_people.py`. Then change `api/startup.py`, `api/app.py` and `api/__main__.py`. Add faces in a separate start-up step, and keep `load_recognition()` without arguments.
+  - Show both face models as `ready` only when both load; otherwise, both show `not_loaded`. If either fails, faces stay off and items still work. Health replies show no local paths.
   - Restore people after a restart, including when no items are taught. A bad row affects only itself, and the output gives only counts.
 
 ## Teach a person

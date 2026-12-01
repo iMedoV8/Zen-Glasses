@@ -25,7 +25,9 @@ Source: the official [OpenCV Zoo at `48b10fa`](https://github.com/opencv/opencv_
 
 `FaceModels` has two jobs. `find(picture)` returns boxes, landmarks and YuNet scores, and `fingerprint(picture, face)` returns 128 numbers. For finding, shrink larger pictures so the longest side is at most 640 pixels, then scale the results back. Align faces and make fingerprints from the original picture. Start with OpenCV's default YuNet settings. **None of these settings have been measured here.**
 
-Only the live picture thread uses these models, under the pipeline lock. The pinned SFace SHA-256 is its model key. If either model fails to load, keep faces off and print the reason only in the laptop's terminal. `/api/health` reports each model separately as `ready` or `not_loaded`.
+`perception/fingerprints.py` checks saved fingerprints and turns them into bytes. It needs only NumPy, because `memory/store.py` uses it too. **Importing `memory/store.py` must not load PyTorch or OpenCV**, and a test checks this. `teaching.py` now imports `read_fingerprint` from this file, with no change in behaviour.
+
+Only the live picture thread uses these models, under the pipeline lock. The pinned SFace SHA-256 is its model key. If either model fails to load, keep faces off and print the reason only in the laptop's terminal. `/api/health` shows both models as `ready` only when both load. Otherwise, both show `not_loaded`.
 
 ### Finding, tracking and naming: `perception/pipeline.py`, `perception/tracker.py`
 
@@ -34,7 +36,8 @@ Only the live picture thread uses these models, under the pipeline lock. The pin
 - Run faces even when there are no item words. Today `_recognize` returns early in that case. Keep `ModelNotReady` when the item detector or model is missing.
 - Check that each face box is finite and cut it to the picture. Skip faces with no visible area or invalid landmarks.
 - Put faces in order of size, largest first. If anyone is taught, compare only the first 5 with a separate `Gallery(128)`. Reuse its tie rule and each person's one-face limit, then the tracker's 3-picture rule.
-- Add `type` and `state` to `ItemDetection`, with defaults that keep item code and tests unchanged. A face is `confirmed` with a name, or `unknown` with no ID or name and confidence 0.
+- Put faces in a **separate list**, `FrameResult.people`, which is empty by default. `FrameResult.items` and `ItemDetection` do not change. Live messages, reminders, sightings and video search read only `items`, so faces cannot reach them before their own step (T008 and T010). A face is `confirmed` with a name, or `unknown` with no ID or name and confidence 0.
+- If finding faces fails, that picture has no faces. If one fingerprint fails, only that face is unknown. Items always keep working.
 - `set_object_model` clears only object names. `reset_tracks` and `forget` handle both trackers.
 
 ### Teaching: `perception/faces.py`, `enrolment/items.py`, `api/enrolments.py`
@@ -71,9 +74,9 @@ Also add an index on `entity_id`. Do not rebuild any table. The first `created_a
 
 ### Live results: `api/live.py`, `api/live_memory.py`, `api/startup.py`, `api/app.py`
 
-- Copy each detection's type and state into the message. Reminders get confirmed people as well as items.
+- Add `people` to the live message as `type: "person"`, with their state. Reminders get confirmed people as well as items.
 - `save_after_send` saves confirmed items and people. Pass one shared list of them all as `others` with every sighting. Use the item model's name for items and `sface` for people. Keep the rule that live saves are never queued behind each other.
-- `load_recognition` creates the face part from the configured cutoff. Add `face_threshold` to `configs/app.yaml` and `config.py` as a number above 0 and at most 1. The same cutoff is used to name people and to check that teaching stays on one face.
+- `load_recognition()` still takes no arguments, because an existing test replaces it with a function that takes none. A separate start-up step adds faces with the configured cutoff, only when there is a pipeline. Add `face_threshold` to `configs/app.yaml` and `config.py` as a number above 0 and at most 1. The same cutoff is used to name people and to check that teaching stays on one face.
 - New `api/people.py` adds `GET /api/people/seen`. It needs pairing and returns `Cache-Control: no-store`. `since` must include a time zone (422 if not). It returns 503 if memory is closed:
 
 ```json
@@ -137,7 +140,7 @@ If any other existing test fails, **stop and report it**. Do not change it.
 
 ## Files
 
-- **New code:** `perception/faces.py`, `api/people.py`.
-- **Changed code:** `perception/{pipeline,tracker}.py`, `enrolment/items.py`, `memory/{database,store}.py`, `api/{app,enrolments,live,live_memory,startup}.py`, `config.py`, and `configs/app.yaml`. Change `api/__main__.py` only if needed to pass the cutoff to `load_recognition`. If `perception/teaching.py`, `api/{live_forget,forget,live_reminders}.py` or another file must change, stop and report it before editing it.
+- **New code:** `perception/faces.py`, `perception/fingerprints.py`, `api/people.py`.
+- **Changed code:** `perception/{pipeline,tracker}.py`, `enrolment/items.py`, `memory/{database,store}.py`, `api/{app,enrolments,live,live_memory,startup}.py`, `config.py`, and `configs/app.yaml`. `api/__main__.py` calls the separate face step. In `perception/teaching.py`, change only where `read_fingerprint` is imported from. If anything else in `perception/teaching.py`, `api/{live_forget,forget,live_reminders}.py` or another file must change, stop and report it before editing it.
 - **New tests:** `tests/perception/test_faces.py`, `tests/perception/test_face_teaching.py`, `tests/memory/test_people.py`, `tests/api/test_people.py`, `tests/api/test_people_forget.py`. New cases may be added to existing test files. Existing cases change only as listed above.
 - **Documents:** the spec's list, plus these three files.

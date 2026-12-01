@@ -26,6 +26,7 @@ class BrainSettings(BaseModel):
     max_audience: int = Field(ge=1, le=3)
     detections: Literal["real", "fake"] = "real"
     data_dir: str = Field(default="data", min_length=1)
+    face_threshold: float = Field(default=0.363, gt=0, le=1, allow_inf_nan=False)
 
     @field_validator("host")
     @classmethod
@@ -54,11 +55,17 @@ def load_settings(path: Path = APP_CONFIG) -> BrainSettings:
         field = name.removeprefix("ZEN_").lower()
         if name != f"ZEN_{field.upper()}" or field not in BrainSettings.model_fields:
             raise ValueError(f"{name}: unknown brain setting")
-        if BrainSettings.model_fields[field].annotation is int:
+        annotation = BrainSettings.model_fields[field].annotation
+        if annotation is int:
             try:
                 value = int(value)
             except ValueError:
                 raise ValueError(f"{name}: expected an integer") from None
+        elif annotation is float:
+            try:
+                value = float(value)
+            except ValueError:
+                raise ValueError(f"{name}: expected a number") from None
         overrides[field] = value
 
     try:

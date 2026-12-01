@@ -16,7 +16,7 @@ def test_reliable_demo_twice_memory_database_reopens_with_safety_settings(tmp_pa
     for _ in range(2):
         with closing(open_database(data)) as connection:
             assert connection.isolation_level is None
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
             assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
             assert connection.execute("PRAGMA secure_delete").fetchone()[0] == 1
         if os.name != "nt":
@@ -28,7 +28,7 @@ def test_reliable_demo_twice_failed_migration_rolls_back_schema_and_version(tmp_
     from zen_glasses.memory import database
 
     with closing(database.open_database(tmp_path)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
     path = tmp_path / "zen.db"
     original = path.read_bytes()
     monkeypatch.setattr(
@@ -38,7 +38,7 @@ def test_reliable_demo_twice_failed_migration_rolls_back_schema_and_version(tmp_
         database.open_database(tmp_path)
     assert path.read_bytes() == original
     with closing(sqlite3.connect(path)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
         assert connection.execute("SELECT name FROM sqlite_schema WHERE name = 'partial'").fetchone() is None
 
 
@@ -111,7 +111,7 @@ def test_reliable_demo_twice_failed_first_migration_leaves_a_retryable_folder(tm
         with pytest.raises(database.MemoryStartError, match="migration"):
             database.open_database(tmp_path)
     with closing(database.open_database(tmp_path)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
         assert connection.execute("SELECT name FROM sqlite_schema WHERE name = 'partial'").fetchone() is None
 
 
@@ -133,7 +133,7 @@ def test_reliable_demo_twice_examples_migrate_version_one_and_cascade(tmp_path):
 
     _version_one(tmp_path / "zen.db")
     with closing(open_database(tmp_path)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
         assert connection.execute("SELECT name FROM entity WHERE id = 1").fetchone()[0] == "Bottle"
         connection.execute("INSERT INTO example VALUES (1, 'crop.jpg', 'model', 'key', x'0102')")
         connection.execute("DELETE FROM entity WHERE id = 1")
@@ -186,7 +186,7 @@ def test_remind_on_item_migration_preserves_rows_and_cascades(tmp_path, legacy):
 
     legacy(tmp_path / "zen.db")
     with closing(open_database(tmp_path)) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 6
         assert db.execute("SELECT name FROM entity").fetchone()[0] == "Bottle"
         if legacy is _version_two:
             assert db.execute("SELECT fingerprint FROM example").fetchone()[0] == b"\x01\x02"
@@ -251,7 +251,7 @@ def test_forget_delete_all_migration_preserves_linked_rows(tmp_path, version):
 
     original = _linked_legacy_rows(tmp_path / "zen.db", version)
     with closing(open_database(tmp_path)) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 6
         for table, rows in original.items():
             assert [tuple(row) for row in db.execute(f"SELECT * FROM {table} ORDER BY 1")] == rows  # noqa: S608
         assert db.execute("SELECT last_id FROM entity_counter").fetchone()[0] == 31
@@ -299,3 +299,92 @@ def test_forget_delete_all_entity_ids_survive_deletes_and_restart(tmp_path):
         assert added.id == 101
         store._db.execute("DELETE FROM entity")
         assert store.save_examples("Wallet", "wallet", None, examples).id == 102
+
+
+def _face_legacy_rows(path, version):
+    from zen_glasses.memory.database import COLUMNS_BY_VERSION, MIGRATIONS
+
+    _linked_legacy_rows(path, min(version, 3))
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("PRAGMA foreign_keys = ON")
+        for statements in MIGRATIONS[3:version]:
+            for statement in statements:
+                db.execute(statement)
+        if version >= 4:
+            db.execute("UPDATE entity_counter SET last_id = 51")
+        if version == 5:
+            db.execute("INSERT INTO video_job VALUES (?, 3, 'made-up.mp4', 'done', 'created')", ("a" * 32,))
+        db.execute(f"PRAGMA user_version = {version}")
+        tables = list(COLUMNS_BY_VERSION[version])
+        if version >= 3:
+            tables.append("sqlite_sequence")
+        return {
+            table: db.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall()  # noqa: S608
+            for table in tables
+        }
+
+
+@pytest.mark.parametrize("version", [1, 2, 3, 4, 5])
+def test_faces_learn_on_naming_version_six_preserves_linked_rows(tmp_path, version):
+    from zen_glasses.memory.database import open_database
+
+    original = _face_legacy_rows(tmp_path / "zen.db", version)
+    with closing(open_database(tmp_path)) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 6
+        for table, rows in original.items():
+            assert [tuple(row) for row in db.execute(f"SELECT * FROM {table} ORDER BY 1")] == rows  # noqa: S608
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert db.execute("SELECT * FROM face_example").fetchall() == []
+
+
+@pytest.mark.parametrize("version", [1, 2, 3, 4, 5])
+def test_faces_learn_on_naming_failed_version_six_preserves_file(tmp_path, monkeypatch, version):
+    from zen_glasses.memory import database
+
+    path = tmp_path / "zen.db"
+    _face_legacy_rows(path, version)
+    original = path.read_bytes()
+    version_six = next(iter(database.MIGRATIONS[5:]), ())
+    monkeypatch.setattr(database, "MIGRATIONS", (*database.MIGRATIONS[:5], (*version_six, "bad SQL")))
+    with pytest.raises(database.MemoryStartError, match="migration"):
+        database.open_database(tmp_path)
+    assert path.read_bytes() == original
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == version
+
+
+def test_faces_learn_on_naming_version_six_checks_examples_and_cascades(tmp_path):
+    from zen_glasses.memory.database import open_database
+
+    _face_legacy_rows(tmp_path / "zen.db", 5)
+    with closing(open_database(tmp_path)) as db:
+        insert = (
+            "INSERT INTO face_example (entity_id, model_key, fingerprint, created_at) "
+            "VALUES (31, ?, ?, 'now')"
+        )
+        for key, blob in [("", bytes(512)), ("key", bytes(511)), ("key", bytes(513))]:
+            with pytest.raises(sqlite3.IntegrityError):
+                db.execute(insert, (key, blob))
+        db.execute(insert, ("key", bytes(512)))
+        indexes = db.execute("SELECT name FROM pragma_index_list('face_example')").fetchall()
+        assert any(
+            [row[0] for row in db.execute("SELECT name FROM pragma_index_info(?)", (index,))] == ["entity_id"]
+            for (index,) in indexes
+        )
+        db.execute("DELETE FROM entity WHERE id = 31")
+        assert db.execute("SELECT COUNT(*) FROM face_example").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize(
+    "damage", ["DROP TABLE face_example", "ALTER TABLE face_example RENAME COLUMN fingerprint TO wrong"]
+)
+def test_faces_learn_on_naming_refuses_damaged_version_six_schema(tmp_path, damage):
+    from zen_glasses.memory.database import MemoryStartError, open_database
+
+    with closing(open_database(tmp_path)) as db:
+        db.execute(damage)
+    path = tmp_path / "zen.db"
+    original = path.read_bytes()
+    with pytest.raises(MemoryStartError, match="damaged schema"):
+        open_database(tmp_path)
+    assert path.read_bytes() == original

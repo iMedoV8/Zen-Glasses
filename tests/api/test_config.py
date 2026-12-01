@@ -58,3 +58,38 @@ def test_reliable_demo_twice_detections_default_real_with_explicit_fake_override
     monkeypatch.setenv("ZEN_DETECTIONS", "typo")
     with pytest.raises(ValueError, match="ZEN_DETECTIONS"):
         load_settings()
+
+
+def test_faces_name_if_sure_default_cutoff(monkeypatch):
+    from zen_glasses.config import APP_CONFIG, BrainSettings
+
+    monkeypatch.delenv("ZEN_FACE_THRESHOLD", raising=False)
+    assert BrainSettings.model_fields["face_threshold"].default == 0.363
+    assert "face_threshold: 0.363" in APP_CONFIG.read_text(encoding="utf-8")
+    assert load_settings().face_threshold == 0.363
+
+
+@pytest.mark.parametrize("value", ["true", '"0.363"', ".nan", ".inf", "-.inf", "0", "-0.1", "1.01"])
+def test_faces_name_if_sure_validates_yaml_cutoff(tmp_path, monkeypatch, value):
+    from zen_glasses.config import APP_CONFIG
+
+    monkeypatch.delenv("ZEN_FACE_THRESHOLD", raising=False)
+    config = tmp_path / "app.yaml"
+    contents = APP_CONFIG.read_text(encoding="utf-8").splitlines()
+    contents = [line for line in contents if not line.startswith("face_threshold:")]
+    config.write_text("\n".join([*contents, f"face_threshold: {value}"]), encoding="utf-8")
+    with pytest.raises(ValueError, match="face_threshold"):
+        load_settings(config)
+
+
+@pytest.mark.parametrize(("value", "expected"), [("0.45", 0.45), ("1", 1.0)])
+def test_faces_name_if_sure_overrides_cutoff_from_environment(monkeypatch, value, expected):
+    monkeypatch.setenv("ZEN_FACE_THRESHOLD", value)
+    assert load_settings().face_threshold == expected
+
+
+@pytest.mark.parametrize("value", ["true", "nan", "inf", "0", "1.1"])
+def test_faces_name_if_sure_rejects_invalid_environment_cutoff(monkeypatch, value):
+    monkeypatch.setenv("ZEN_FACE_THRESHOLD", value)
+    with pytest.raises(ValueError, match="ZEN_FACE_THRESHOLD"):
+        load_settings()

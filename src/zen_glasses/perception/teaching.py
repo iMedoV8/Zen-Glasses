@@ -9,6 +9,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from zen_glasses.perception.fingerprints import read_fingerprint
 from zen_glasses.perception.matcher import ObjectMatcher
 from zen_glasses.perception.tracker import MAX_MISSED_FRAMES, MIN_OVERLAP, Box, iou
 
@@ -19,15 +20,6 @@ DUPLICATE_OVERLAP = 0.95  # Starting rule for almost identical boxes. It has not
 LOST = "I lost track of the item. Try again with just that item in view."
 TIMEOUT = "I did not get 10 clear pictures in time. Try again."
 MODEL_FAILURE = "I could not make examples for the item. Try again."
-
-
-def read_fingerprint(blob: bytes, dim: int) -> np.ndarray:
-    if not isinstance(blob, bytes) or len(blob) != dim * 4:
-        raise ValueError("Wrong fingerprint length.")
-    vector = np.frombuffer(blob, dtype="<f4")
-    if not np.isfinite(vector).all() or not vector.any():
-        raise ValueError("Invalid fingerprint.")
-    return vector
 
 
 def make_fingerprint(model: ObjectMatcher, rgb: np.ndarray) -> bytes:
