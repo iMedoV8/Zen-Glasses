@@ -1,6 +1,6 @@
 # Feature Specification: Faces
 
-**Feature Branch**: `task/307-faces` · **Feature folder**: `specs/307-faces` · **Created**: 2026-12-02 · **Status**: Draft; the score cutoff is waiting for the team lead
+**Feature Branch**: `task/307-faces` · **Feature folder**: `specs/307-faces` · **Created**: 2026-12-02 · **Status**: Draft; choices settled
 
 **Input**: [Phase 3.6](../../docs/implementation-plan.md#phase-36-faces-code-task-307-second-review), task 307.
 
@@ -12,11 +12,10 @@ The wearer says or types "this is Sara", and the brain learns that face. Later i
 
 ## Choices
 
-**Needs the team lead's answer before code:**
+**Approved by the team lead (2026-12-02):**
 
-- **Cutoff.** Recommended: start at **0.363**, the value in OpenCV's [SFace example](https://github.com/opencv/opencv_zoo/blob/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_recognition_sface/sface.py). It has **not been measured** with our camera or team. Keep it in `configs/app.yaml`. Before the demo, test it live with teammates who agree, both taught and not taught. If a person gets someone else's name, raise it and test again.
-
-**Approved by the team lead (2026-12-02):** download YuNet `2026may` and SFace `2021dec`. Both match OpenCV's official checksums and are kept outside git.
+- **Cutoff.** Start at **0.363**, the value in OpenCV's [SFace example](https://github.com/opencv/opencv_zoo/blob/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_recognition_sface/sface.py). It has **not been measured** with our camera or team. Keep it in `configs/app.yaml`. Before the demo, test it live with teammates who agree, both taught and not taught. If anyone gets the wrong name, stop and show the team lead the results. The cutoff can then be raised and tested again.
+- **Models.** Download YuNet `2026may` and SFace `2021dec`. Both match OpenCV's official checksums and are kept outside git.
 
 **Simple answers chosen by the coordinator (Claude), after the team lead asked for fewer policies:**
 
