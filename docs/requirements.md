@@ -32,8 +32,8 @@ Tell the wearer's own item apart from near-identical lookalikes, with **our trai
 
 | Tag | What it must do | Priority | Checked by |
 |---|---|---|---|
-| `where-log-sightings` | Every confidently recognised item or enrolled person is logged as a sighting, at most once every 10 seconds per thing. A sighting stores the time, the confidence, the box, a small snapshot of the whole picture (640 px at most, [Decision 19](design.md#decisions)), the other things in the frame, and the session (live or uploaded video). | Must | Test |
-| `where-last-seen` | Given a name, the glasses answer with the most recent sighting: "Last seen at 08:12 near the laptop", with the snapshot, or "I haven't seen it". They never claim the thing is there now. | Must | Test; demo check "Where and who" |
+| `where-log-sightings` | Every confidently recognised item or enrolled person is logged as a sighting, at most once every 10 seconds per thing. A sighting stores the time, the confidence, the box, a small snapshot of the whole picture (640 px at most, [Decision 19](design.md#decisions)), the other things in the frame, and the session (live or uploaded video). If a person in its picture is forgotten, another item's sighting stays without that picture. | Must | Test |
+| `where-last-seen` | Given a name, the glasses answer with the most recent sighting: "Last seen at 08:12 near the laptop", with the snapshot (unless forget removed it), or "I haven't seen it". They never claim the thing is there now. | Must | Test; demo check "Where and who" |
 
 ## 3. Teach a new item
 
@@ -95,8 +95,8 @@ The wearer asks a question about the view. A ready-made cloud vision model answe
 
 | Tag | What it must do | Priority | Checked by |
 |---|---|---|---|
-| `forget-by-name` | The wearer can forget a person or item by name (voice, typing or the memory page) after confirming. A "forget everything" reset needs two confirmations. | Must | Test |
-| `forget-delete-all` | Forgetting deletes, in one step that either fully happens or not at all: the person or item, their pictures and fingerprints, sightings, up-close events, reminders and their files. It disappears from the live view from the next frame, and the glasses report how many records and files were deleted. A test proves nothing about it remains. | Must | Test scanning the database and files; demo check "Forget" |
+| `forget-by-name` | The wearer can forget a person or item by name (voice, typing or the memory page) after confirming. For "forget everything", the page asks twice, then sends one confirmed request. | Must | Test |
+| `forget-delete-all` | Forgetting a person deletes their fingerprints, sightings, reminders and up-close events, plus every saved picture where the app recognised them and any other file it saved about them. They may still be visible in pictures where the app did not recognise them. Snapshots are deleted at the first brain start after 7 days. Teaching close-ups are kept until their item is forgotten. The app says this before deleting and in its report. A test proves that nothing else about them remains. Forgetting an item deletes its record, fingerprints, close-ups, sightings and their snapshots, reminders and up-close events. Other pictures may still show it. The name may stay inside other names and reminder text ([Decision 22](design.md#decisions)). The database changes are saved together or not at all, then the files are deleted. Files that cannot be deleted are reported, never shown, and tried again at each brain start. It disappears from the live view from the next detection result. The report gives the number of records and files deleted, and files left. | Must | Test scanning the database and files; demo check "Forget" |
 
 ## 10. Video search
 
@@ -171,4 +171,4 @@ These are covered by the requirements above; they are listed so tests check them
 | Send the live video, or a stream of pictures, to the cloud | `ask-one-picture`, `privacy-stays-on-laptop` |
 | Let the cloud vision model act on anything | `ask-question` |
 | Let a stranger on the Wi-Fi connect to the brain | `security-pairing-code` |
-| Keep anything after "forget" | `forget-delete-all` |
+| Keep data that "forget" should delete, or hide what may remain | `forget-delete-all` |

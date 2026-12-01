@@ -48,7 +48,7 @@ The instructor cares most about **training and training techniques**, so the tra
 | **Voice assistant** | "Remind me to ask Omar about the deadline" | A cloud service turns speech into text (the laptop does it when offline); a cloud AI picks the command; simple rules are the backup. Typing always works |
 | **Ask about what I see** | "What is this?", "Read this sign", "Translate this menu" | A cloud AI that understands pictures. One picture per question |
 | **Did I do it today?** | "Did I take my medicine?" → "Seen held up close at 08:14" | Rule: the item was held close to the camera for 2 seconds or more |
-| **Forget** | "Forget Omar" → every trace deleted | The memory database |
+| **Forget** | "Forget Omar" → his saved data and the pictures where he was recognised are deleted | The memory database |
 | **Video search** | Upload a walk-through video and ask where something was | Our model on the video |
 
 **Cut:** hand tracking (too fragile, and not about training).
@@ -450,7 +450,7 @@ Shares have a Wilson 95% interval, which treats the tries as independent. With t
 
 ## 8. Rules everyone follows
 
-- **Privacy:** only people you named are recognised; strangers stay "unknown" (they may appear in the background of a saved snapshot, [Decision 19](design.md#decisions), or of an item's teaching close-up, [Decision 20](design.md#decisions)); "forget" deletes everything; the cloud gets command audio and text, one picture per ask and matching memory records, only when you speak or ask; the live stream never leaves the laptop; the API key (the password for the cloud service) lives in a `.env` file, never in git; no face, voice, recording or dataset is ever put in git.
+- **Privacy:** only people you named are recognised; strangers stay "unknown" (they may appear in the background of a saved snapshot, [Decision 19](design.md#decisions), or of an item's teaching close-up, [Decision 20](design.md#decisions)); "forget" deletes what [Decision 22](design.md#decisions) lists and says what may remain; the cloud gets command audio and text, one picture per ask and matching memory records, only when you speak or ask; the live stream never leaves the laptop; the API key (the password for the cloud service) lives in a `.env` file, never in git; no face, voice, recording or dataset is ever put in git.
 - **Honest experiments:** fixed data splits; test data used once; every number can be reproduced (config file, seed, code version); always say what is pretrained and what we trained; report failures too.
 - **A wrong name is worse than no name:** when unsure, the glasses say "not sure".
 - **Write plain:** short sentences, names instead of codes, every new term explained.

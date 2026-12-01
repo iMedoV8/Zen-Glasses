@@ -52,7 +52,7 @@ Build the store, live memory, then requests. In each code step, write tests, see
 
 ## Documents and checks
 
-- [ ] T013 Update only lines listed in `specs/306-forget/spec.md`, with short additions beside them; show the coordinator the wording before merging.
+- [x] T013 Update only lines listed in `specs/306-forget/spec.md`, with short additions beside them; show the coordinator the wording before merging.
   - Use the exact approved wording for people and the spec's item choice. In `docs/design.md`, record that **the team lead chose B** and **the coordinator made the other choices**. Close Decision 19's 306 question; keep its 308 question open.
   - In `docs/system.md`, add request formats, null pictures, version 4 and file retries. In `docs/requirements.md:99`, describe one database transaction, then file deletion with retries.
   - Replace `docs/training-and-data.md:212` with: "I can ask for my data to be deleted at any time. The team deletes its recordings of me within 24 hours. In the app, 'forget' deletes what it saved about me and pictures where it recognised me. I may remain in pictures where it did not: snapshots until the first brain start after 7 days, and teaching close-ups until their item is forgotten;" Keep the other promises. This wording is proposed, not approved.

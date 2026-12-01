@@ -48,7 +48,7 @@ The demo is **ready** when all 15 checks pass in two rehearsals in a row.
 | Teach a new item | The name appears on the third matching picture in a row after "Learned" | `teach-no-retraining` |
 | Did I | Right answer for an item held up close, and for a quick glance (which must not count) | `did-i-answer`, `did-i-log-up-close` |
 | Where and who | Right last-seen place and snapshot; right list of people | `where-last-seen`, `faces-who-today` |
-| Forget | The label is gone from the next frame; the database and files hold nothing about the person | `forget-delete-all` |
+| Forget | The label is gone from the next detection result. Everything that [Decision 22](design.md#decisions) lists is deleted, and the app says which pictures may still show the person | `forget-delete-all` |
 | Voice works without the cloud | Every demo phrase works by voice; with the cloud off, they still work through the simple rules | `voice-fallback-parser` |
 | Runs twice | The whole script runs twice without restarting the brain | `reliable-demo-twice` |
 | Stranger stays unknown | A stranger walks through the view: no name, and no fingerprint, sighting or snapshot of their own (they may be in the background of an item's snapshot or teaching close-up) | `faces-strangers-unknown` |
