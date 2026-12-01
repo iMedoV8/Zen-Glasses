@@ -999,7 +999,7 @@ def test_forget_delete_all(tmp_path, monkeypatch):
     from zen_glasses.api.pairing import Pairing
     from zen_glasses.config import load_settings
     from zen_glasses.enrolment.items import FORGOTTEN
-    from zen_glasses.memory.database import VERSION_FOUR_COLUMNS
+    from zen_glasses.memory.database import VERSION_FIVE_COLUMNS
     from zen_glasses.memory.store import MemoryStore, utc_text
 
     now = datetime(2026, 12, 1, 12, tzinfo=UTC)
@@ -1065,7 +1065,7 @@ def test_forget_delete_all(tmp_path, monkeypatch):
                 "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
             )
         }
-        assert tables == set(VERSION_FOUR_COLUMNS)
+        assert tables == set(VERSION_FIVE_COLUMNS)
         for table in sorted(tables - {"entity_counter"}):
             assert store._db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0  # noqa: S608
         assert [row[0] for row in store._db.execute("SELECT last_id FROM entity_counter")] == [counter]
@@ -1208,6 +1208,12 @@ def test_forget_delete_all(tmp_path, monkeypatch):
                     "other_sightings_without_picture": 0,
                 }
                 assert files() == survivor_paths
+                unfinished, done = "a" * 32, "b" * 32
+                for job in (unfinished, done):
+                    store.create_video_job(job, job + ".mp4")
+                store.save_video_results(done, now, "synthetic", [])
+                assert store.get_video_job(unfinished).status == "queued"
+                assert store.get_video_job(done).status == "done"
                 report = await client.post(RESET + "?confirm=true")
                 assert report.status_code == 200 and report.json()["files"]["deleted"] == len(survivor_paths)
                 verify_empty_store(store, person.id)

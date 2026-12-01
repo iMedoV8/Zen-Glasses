@@ -75,6 +75,6 @@ src/zen_glasses/api/videos.py                         # needs 306
 tests/video/, tests/api/test_videos*.py, tests/memory/test_video_store.py
 ```
 
-**Shared files need 306, and one owner changes them in order:** `memory/{database,store}.py`, `api/{app,live}.py`, `enrolment/items.py`, 306's forget code, `tests/memory/test_database.py` (only expected version numbers) and shared documents. They also connect `video/jobs.py` to forget.
+**Shared files need 306, and one owner changes them in order:** `memory/{database,store}.py`, `api/{app,live}.py`, `enrolment/items.py`, 306's forget code, `tests/memory/test_database.py` (only expected version numbers), `tests/api/test_live_forget.py` (its full test also checks the new `video_job` table) and shared documents. They also connect `video/jobs.py` to forget.
 
 Do not change `perception/`, training files, `pyproject.toml` or `uv.lock`. Do not use `perception/video_memory.py` or the starter code (`docs/implementation-plan.md:1908-1955`), because it uses the live pipeline.
