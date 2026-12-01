@@ -56,6 +56,9 @@ def main() -> None:
                 access_log=False,
                 log_level="info",
                 proxy_headers=False,
+                # Notice a lost headset soon, so its one place is free when it reconnects.
+                ws_ping_interval=2.0,
+                ws_ping_timeout=2.0,
             )
         finally:
             server_log.removeFilter(log_filter)

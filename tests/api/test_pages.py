@@ -20,6 +20,15 @@ PAGE_ADDRESSES = {
     "/pair/pair.js": "text/javascript",
     "/css/glass.css": "text/css",
     "/js/api.js": "text/javascript",
+    "/headset": "text/html",
+    "/headset/": "text/html",
+    "/headset/headset.css": "text/css",
+    "/headset/headset.js": "text/javascript",
+    "/headset/manifest.webmanifest": "application/manifest+json",
+    "/headset/maths.js": "text/javascript",
+    "/headset/camera.js": "text/javascript",
+    "/headset/cards.js": "text/javascript",
+    "/js/live.js": "text/javascript",
 }
 
 
@@ -274,3 +283,50 @@ def test_security_pairing_code_pair_page_has_accessible_form_and_status(page_cli
         if tag == "svg" and attrs.get("aria-hidden") == "true"
     }
     assert icons == {"warning", "lock"}
+
+
+def test_screen_stereo_view_headset_addresses_show_the_same_page(page_client):
+    page = page_client.get("/headset")
+    slash = page_client.get("/headset/")
+    assert page.status_code == slash.status_code == 200
+    assert page.content == slash.content
+
+
+def test_screen_stereo_view_home_screen_manifest(page_client):
+    response = page_client.get("/headset/manifest.webmanifest")
+    assert response.status_code == 200
+    manifest = response.json()
+    assert manifest["name"] == "Zen Glasses"
+    assert manifest["start_url"] == "/headset/"
+    assert manifest["scope"] == "/"
+    assert manifest["display"] == "standalone"
+    assert manifest["background_color"] == "#000000"
+
+
+def test_screen_stereo_view_headset_has_accessible_start_and_status(page_client):
+    elements = []
+
+    class Page(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            elements.append((tag, dict(attrs)))
+
+    response = page_client.get("/headset/")
+    assert response.status_code == 200
+    Page().feed(response.text)
+    meta = {attrs.get("name"): attrs.get("content", "") for tag, attrs in elements if tag == "meta"}
+    assert "viewport-fit=cover" in meta["viewport"]
+    assert meta["apple-mobile-web-app-capable"] == "yes"
+    assert meta["apple-mobile-web-app-status-bar-style"] == "black-translucent"
+    assert any(
+        tag == "link"
+        and attrs.get("rel") == "manifest"
+        and attrs.get("href") == "/headset/manifest.webmanifest"
+        for tag, attrs in elements
+    )
+    assert any(
+        tag == "button" and attrs.get("type") == "button" and "disabled" in attrs for tag, attrs in elements
+    )
+    assert re.search(r">\s*Start\s*</button>", response.text)
+    assert any(attrs.get("id") == "camera-sign" and "hidden" in attrs for _, attrs in elements)
+    assert re.search(r'id="camera-sign"[^>]*>\s*camera on\s*<', response.text)
+    assert any(attrs.get("role") == "status" and attrs.get("aria-atomic") == "true" for _, attrs in elements)

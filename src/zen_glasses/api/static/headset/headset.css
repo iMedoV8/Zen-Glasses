@@ -1,0 +1,220 @@
+.headset-page {
+  background: #080b0d;
+}
+
+.headset-page main {
+  min-block-size: 100vh;
+  min-block-size: 100dvh;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+}
+
+.headset-setup {
+  inline-size: min(100%, 520px);
+  padding: clamp(20px, 5vw, 32px);
+  text-align: center;
+  font-size: 1.125rem;
+  line-height: 1.35;
+}
+
+.headset-setup h1 {
+  margin: 0;
+  font-size: 1.5rem;
+  line-height: 1.2;
+}
+
+.headset-setup p {
+  margin: 14px 0 20px;
+}
+
+.headset-message {
+  margin: 0;
+  padding: 10px 16px;
+  text-align: center;
+  font-weight: 600;
+}
+
+.headset-message:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  clip-path: inset(50%);
+  overflow: hidden;
+}
+
+#headset-view {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: #080b0d;
+}
+
+.headset-eye {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.headset-eye video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 10px;
+  background: #11181a;
+}
+
+.headset-mono video {
+  border-radius: 0;
+}
+
+.headset-chips {
+  position: absolute;
+  inset-inline: 0;
+  bottom: calc(100% + 8px);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  z-index: 2;
+}
+
+.headset-eye[data-tight] .headset-chips {
+  top: max(8px, env(safe-area-inset-top));
+  bottom: auto;
+}
+
+.headset-mono .headset-chips {
+  position: fixed;
+}
+
+.headset-chip {
+  margin: 0;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 1rem;
+  font-weight: 650;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.camera-sign::before {
+  content: "";
+  display: inline-block;
+  inline-size: 0.6em;
+  block-size: 0.6em;
+  margin-inline-end: 0.45em;
+  border-radius: 50%;
+  background: var(--confirmed);
+}
+
+.headset-eye-message {
+  position: absolute;
+  inset-inline: 8px;
+  top: calc(100% - 40px);
+  z-index: 2;
+  margin: 0 auto;
+  inline-size: fit-content;
+  max-inline-size: calc(100% - 16px);
+  padding: 10px 14px;
+  font-size: 1.125rem;
+  font-weight: 650;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.headset-eye[data-tight] .headset-eye-message {
+  top: auto;
+  bottom: max(8px, env(safe-area-inset-bottom));
+}
+
+.headset-dot {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 1;
+  width: 7px;
+  height: 7px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 0 0 2px rgb(0 0 0 / 80%);
+  pointer-events: none;
+}
+
+.headset-cards {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.headset-box {
+  position: absolute;
+  top: 0;
+  left: 0;
+  outline: 2px solid var(--confirmed);
+  border-radius: 4px;
+  box-shadow: 0 0 0 4px rgb(12 23 25 / 75%);
+  transition: transform 150ms ease-out, width 150ms ease-out, height 150ms ease-out;
+}
+
+.headset-unsure {
+  outline: 2px dashed var(--unsure);
+}
+
+.headset-label {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 7px);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+  max-width: min(18ch, calc(var(--room-left) + var(--room-right)));
+  transform: translateX(clamp(calc(0px - var(--room-left)), -50%, calc(var(--room-right) - 100%)));
+  border-radius: 999px;
+  padding: 5px 10px 5px 5px;
+  font-size: 1.125rem;
+  font-weight: 650;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+[data-label-inside] .headset-label {
+  top: 6px;
+  bottom: auto;
+}
+
+.headset-label-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 1.4em;
+  block-size: 1.4em;
+  border-radius: 50%;
+  background: var(--confirmed);
+  color: var(--dark-text);
+}
+
+.headset-label-icon:empty::before {
+  content: "";
+  width: 0.65em;
+  height: 0.35em;
+  border: solid currentColor;
+  border-width: 0 0 2px 2px;
+  transform: translateY(-1px) rotate(-45deg);
+}
+
+.headset-unsure .headset-label-icon {
+  background: var(--unsure);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .headset-box {
+    transition: none;
+  }
+}

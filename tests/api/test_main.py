@@ -36,6 +36,21 @@ def test_security_pairing_code_missing_tls_files_stop_startup(cert_paths, missin
     assert capsys.readouterr().out == ""
 
 
+def test_screen_reconnect_finds_dead_connections_quickly(cert_paths, monkeypatch):
+    from zen_glasses.api import __main__ as brain
+
+    monkeypatch.setenv("ZEN_HOST", "127.0.0.1")
+    monkeypatch.setenv("ZEN_DETECTIONS", "fake")
+    for path in cert_paths:
+        path.touch()
+    started = []
+    monkeypatch.setattr(uvicorn, "run", lambda app, **options: started.append(options))
+    brain.main()
+    (options,) = started
+    assert options.get("ws_ping_interval") == 2.0
+    assert options.get("ws_ping_timeout") == 2.0
+
+
 def test_privacy_stays_on_laptop_logs_exclude_pairing_and_picture_data(
     cert_paths, monkeypatch, capsys, caplog
 ):
@@ -69,6 +84,8 @@ def test_privacy_stays_on_laptop_logs_exclude_pairing_and_picture_data(
             "access_log": False,
             "log_level": "info",
             "proxy_headers": False,
+            "ws_ping_interval": 2.0,
+            "ws_ping_timeout": 2.0,
         }
         code = capsys.readouterr().out.split()[-1]
         tried = f"{(int(code) + 1) % 1_000_000:06d}"

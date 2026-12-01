@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Zen Glasses</title>
+  <link rel="manifest" href="/headset/manifest.webmanifest">
+  <link rel="stylesheet" href="/css/glass.css">
+  <link rel="stylesheet" href="/headset/headset.css">
+  <script type="module" src="/headset/headset.js"></script>
+</head>
+<body class="headset-page">
+  <main>
+    <section id="headset-setup" class="glass-card headset-setup" aria-labelledby="setup-title">
+      <h1 id="setup-title">Allow the motion sensor</h1>
+      <p>Cards hide during fast head turns so they can return in the right place.</p>
+      <button id="headset-start" class="glass-button" type="button" disabled>Start</button>
+    </section>
+    <p id="camera-sign" class="glass-card headset-chip camera-sign" hidden>camera on</p>
+    <p id="headset-message" class="glass-card headset-message" role="status" aria-atomic="true">Checking pairing…</p>
+    <div id="headset-view" hidden></div>
+    <template id="headset-eye">
+      <div class="headset-eye">
+        <div class="headset-chips">
+          <span class="glass-card headset-chip camera-sign" data-camera-sign hidden>camera on</span>
+          <span class="glass-card headset-chip" data-connection></span>
+        </div>
+        <video muted playsinline autoplay></video>
+        <div class="headset-cards"></div>
+        <span class="headset-dot" aria-hidden="true"></span>
+        <p class="glass-card headset-eye-message" data-message hidden></p>
+      </div>
+    </template>
+  </main>
+</body>
+</html>

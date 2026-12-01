@@ -1,0 +1,170 @@
+import { BrainError, goToPair, liveUrl, request } from "/js/api.js";
+
+const OPEN_LIMIT = 3000;
+const ANSWER_LIMIT = 4000;
+const RETRY_DELAY = 1000;
+const EXPLAIN_AFTER = 5000;
+
+/** Keep one live connection open, and ignore everything from older ones.
+ *
+ * handlers.opened() and handlers.closed() follow the connection.
+ * handlers.message(message) gets each message.
+ * handlers.changed(state, reason) gets "connecting", "reconnecting" or "open".
+ * The reason is empty until the connection has been missing for 5 seconds.
+ */
+export class LiveConnection {
+  constructor(path, handlers) {
+    this.path = path;
+    this.handlers = handlers;
+    this.socket = null;
+    this.isOpen = false;
+    this.wasOpen = false;
+    this.stopped = true;
+    this.outage = 0;
+    this.explain = false;
+    this.brainAnswered = false;
+    this.checking = false;
+  }
+
+  start() {
+    this.stop();
+    this.stopped = false;
+    this.wasOpen = false;
+    this.beginOutage();
+    this.connect();
+  }
+
+  stop() {
+    this.stopped = true;
+    window.clearTimeout(this.retryTimer);
+    this.endOutage();
+    this.dropSocket();
+  }
+
+  /** Send one message, or return false if the connection is not open. */
+  send(message) {
+    if (!this.isOpen) return false;
+    if (this.socket.readyState !== WebSocket.OPEN) {
+      this.lost(this.socket); // Its close event can come much later.
+      return false;
+    }
+    this.socket.send(JSON.stringify(message));
+    return true;
+  }
+
+  /** Reconnect if answered() is not called in time. */
+  expectAnswer() {
+    const { socket } = this;
+    window.clearTimeout(this.answerTimer);
+    this.answerTimer = window.setTimeout(() => this.lost(socket), ANSWER_LIMIT);
+  }
+
+  answered() {
+    window.clearTimeout(this.answerTimer);
+  }
+
+  connect() {
+    let socket;
+    try {
+      socket = new WebSocket(liveUrl(this.path));
+    } catch (error) {
+      if (error instanceof BrainError && error.status === 401) {
+        goToPair();
+        return;
+      }
+      throw error;
+    }
+    this.socket = socket;
+    this.openTimer = window.setTimeout(() => this.lost(socket), OPEN_LIMIT);
+
+    socket.addEventListener("open", () => {
+      if (socket !== this.socket) return;
+      window.clearTimeout(this.openTimer);
+      this.isOpen = true;
+      this.wasOpen = true;
+      this.endOutage();
+      this.showState();
+      this.handlers.opened();
+    });
+    socket.addEventListener("message", (event) => {
+      if (socket !== this.socket) return;
+      let message;
+      try {
+        message = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      this.handlers.message(message);
+    });
+    socket.addEventListener("close", () => this.lost(socket));
+  }
+
+  lost(socket) {
+    if (socket !== this.socket) return;
+    const { isOpen } = this;
+    this.dropSocket();
+    if (isOpen) {
+      this.beginOutage();
+      this.handlers.closed();
+    } else {
+      this.checkBrain();
+    }
+    if (!this.stopped) this.retryTimer = window.setTimeout(() => this.connect(), RETRY_DELAY);
+  }
+
+  dropSocket() {
+    const { socket } = this;
+    this.socket = null; // Later events from the old connection are ignored.
+    this.isOpen = false;
+    window.clearTimeout(this.openTimer);
+    window.clearTimeout(this.answerTimer);
+    if (socket) socket.close();
+  }
+
+  beginOutage() {
+    this.endOutage();
+    this.explainTimer = window.setTimeout(() => {
+      this.explain = true;
+      this.showState();
+    }, EXPLAIN_AFTER);
+    this.showState();
+  }
+
+  endOutage() {
+    window.clearTimeout(this.explainTimer);
+    this.outage += 1; // A late answer from checkBrain() cannot change the next outage.
+    this.explain = false;
+    this.brainAnswered = false;
+  }
+
+  /** Browsers hide why a connection was refused, so ask the brain. A 401 opens /pair. */
+  async checkBrain() {
+    if (this.checking || this.stopped) return;
+    this.checking = true;
+    const { outage } = this;
+    let answered = false;
+    try {
+      await request("/api/models");
+      answered = true;
+    } catch (error) {
+      answered = error instanceof BrainError && error.status !== 0;
+    } finally {
+      this.checking = false;
+    }
+    if (outage !== this.outage || answered === this.brainAnswered) return;
+    this.brainAnswered = answered;
+    this.showState();
+  }
+
+  showState() {
+    if (this.isOpen) {
+      this.handlers.changed("open", "");
+      return;
+    }
+    let reason = "";
+    if (this.explain) {
+      reason = this.brainAnswered ? "Another headset may be connected." : "Lost the laptop. Check Wi-Fi.";
+    }
+    this.handlers.changed(this.wasOpen ? "reconnecting" : "connecting", reason);
+  }
+}

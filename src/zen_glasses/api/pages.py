@@ -13,6 +13,15 @@ PAGE_FILES = {
     "/pair/pair.js": (STATIC / "pair/pair.js", "text/javascript"),
     "/css/glass.css": (STATIC / "css/glass.css", "text/css"),
     "/js/api.js": (STATIC / "js/api.js", "text/javascript"),
+    "/headset": (STATIC / "headset/index.html", "text/html"),
+    "/headset/": (STATIC / "headset/index.html", "text/html"),
+    "/headset/headset.css": (STATIC / "headset/headset.css", "text/css"),
+    "/headset/headset.js": (STATIC / "headset/headset.js", "text/javascript"),
+    "/headset/manifest.webmanifest": (STATIC / "headset/manifest.webmanifest", "application/manifest+json"),
+    "/headset/maths.js": (STATIC / "headset/maths.js", "text/javascript"),
+    "/headset/camera.js": (STATIC / "headset/camera.js", "text/javascript"),
+    "/headset/cards.js": (STATIC / "headset/cards.js", "text/javascript"),
+    "/js/live.js": (STATIC / "js/live.js", "text/javascript"),
 }
 
 router = APIRouter()

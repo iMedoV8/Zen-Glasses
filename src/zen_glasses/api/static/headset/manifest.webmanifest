@@ -1,0 +1,7 @@
+{
+  "name": "Zen Glasses",
+  "start_url": "/headset/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#000000"
+}
