@@ -55,7 +55,7 @@ src/zen_glasses/api/
 
 - If a connection takes over 3 seconds to open, or an answer takes over 4, close it. Try again after 1 second, unless the page is stopped. Ignore messages from old connections.
 - Browsers hide why a live connection was refused. After a refusal, call `request("/api/models")`, one check at a time and without delaying the next try. A 401 opens `/pair`. After 5 seconds, show "Another headset may be connected." if the brain answered, or "Lost the laptop. Check Wi-Fi." if not.
-- **Brain change:** set uvicorn's `ws_ping_interval=2.0` and `ws_ping_timeout=2.0`. With the 20-second defaults, a silent Wi-Fi drop can hold the only headset place for about 40 seconds. These values are **untested**; T012 checks for unwanted disconnections.
+- **Brain change:** set uvicorn's `ws_ping_interval=2.0` and `ws_ping_timeout=2.0`. With the 20-second defaults, a silent Wi-Fi drop can hold the only headset place for about 40 seconds. `BrainWebSocket` in `api/__main__.py` also closes the connection at once after a missed answer. Without it, Python waits 30 more seconds for a TLS goodbye that a lost phone cannot send. These values are **not tested on a phone**; T012 checks for unwanted disconnections.
 
 ### Eyes and cards
 
@@ -83,7 +83,7 @@ Without Node, `maths.js` has no automatic tests. Run T003's worked examples in t
 - **Privacy:** local HTTPS, pairing, the live stream stays on the laptop, strangers stay unknown, and nothing personal goes in Git. Nothing is sent to the cloud. With real recognition, the **brain** can save snapshots (Decision 19) and teaching close-ups (Decision 20). Point the camera only at objects.
 - **Experiments:** none.
 - **Speed:** `speed-4-fps` (4 or more pictures a second; round trip under 400 ms). There is no earlier page to compare with.
-- **Review:** a different AI model reviews the code. The PR says that no teammate reviewed it. **No merging during the rung 5 freeze.**
+- **Review:** Codex wrote T001–T005, and Claude reviewed them. Claude wrote T006–T009 and, on 2026-12-01, the team lead let Claude review that work itself, so **no different AI model has reviewed it**. The PR says that no teammate reviewed it. **No merging during the rung 5 freeze.**
 
 ## Complexity Tracking
 

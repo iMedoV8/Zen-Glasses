@@ -363,7 +363,7 @@ The cloud language model may only pick one of these; its choice is checked on th
 | Cloud language model | Timeout 5 s, then the simple rules |
 | Cloud speech-to-text | Timeout 5 s, then faster-whisper on the laptop |
 | Headset connections | 1 (a second one is refused); audience pages ≤ 3 |
-| Live connection check | The brain sends a ping (a small "are you there?" message) every 2 s and closes the connection if no answer comes within 2 s. This frees a lost headset's place sooner. Not tested on a phone yet |
+| Live connection check | The brain sends a ping (a small "are you there?" message) every 2 s and closes the connection if no answer comes within 2 s. It closes it at once, without waiting for a secure goodbye that a lost phone cannot send. In a test on one laptop, this freed a frozen headset's place in 4 s instead of 34 s. Not tested on a phone yet |
 
 Real pictures must be JPEGs. The brain checks their dimensions from the JPEG header before decoding the pixels.
 A broken JPEG gets `UNSUPPORTED_MEDIA` and an oversized picture gets `FILE_TOO_LARGE`. A picture received
@@ -480,7 +480,7 @@ Screen design follows the "System" section of the [design](design.md#system). St
 - **Pictures:** one waits for its answer at a time, and they start at least 250 ms apart. An error also lets the next one go. Each is a JPEG, at most 640 px on its longer side. Stereo needs the rear camera. Mono can also use a laptop webcam.
 - **Cards** are drawn in the same place in both eyes. They glide between answers. A turn faster than 60° per second (a starting value, not tested yet) hides them at once. They come back only with the answer to a picture taken after the turn (`screen-cards-steady`). An error or a lost connection also hides them.
 - **Label card:** above the box, name only (scores are for the audience page). **Not sure:** a small grey card. Only the unsure item nearest the dot gets one. **People:** no box or card until task 307, and never for an unknown face.
-- **Reminder card (task 404):** until then, this page cannot show reminders, but the brain still marks them as sent. bottom centre, bell icon, stays 6 s, read aloud. **Reply card:** same place, with a snapshot when there is one. **Cloud answer:** same place, with a cloud icon and "cloud model".
+- **Reminder card (task 404):** until then, this page cannot show reminders, but the brain still marks them as sent. When built: bottom centre, bell icon, stays 6 s, read aloud. **Reply card:** same place, with a snapshot when there is one. **Cloud answer:** same place, with a cloud icon and "cloud model".
 - **Top chips:** "● camera on" (always), connection state, frames per second, and "☁ sending" only while a picture goes to the cloud.
 - After 10 minutes: "10 minutes so far. Take a short break."
 - Inside the box the screen cannot be touched directly. **Push to talk** is a tap anywhere (most VR boxes have a button that taps the screen) or a Bluetooth clicker if the box has no button. Say "yes"/"no" to confirm; tapping a box is done on the memory or audience page.
