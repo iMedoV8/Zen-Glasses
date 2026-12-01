@@ -129,7 +129,7 @@ Still open: **which cloud company** (quick test "Cloud provider": Gemini or Groq
    ```
 
 4. Run `make brain` and open `https://<laptop-ip>:8000/api/health`.
-5. To pair, send the six-digit code printed in the terminal to `POST /api/pair` as JSON, for example `{"code":"123456"}`.
+5. To pair, open `https://<laptop-ip>:8000/pair` in a browser on the same network. Type the six-digit code from the terminal and press **Pair**. The page says "Paired." After 5 wrong codes in a row, wait 60 seconds and use the new code from the terminal. After restarting the brain, pair again. Without a browser, send `{"code":"123456"}` (with your code) to `POST /api/pair`.
 
 Real detections use local files. The brain checks their checksums and never downloads them. `/api/health` shows
 which models are ready, and the terminal says why one is not.
