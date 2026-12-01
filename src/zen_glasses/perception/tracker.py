@@ -45,6 +45,14 @@ class Tracker:
         for track in self._tracks.values():
             track.clear_name()
 
+    def forget(self, entity_id: int | None) -> None:
+        if entity_id is None:
+            self.reset()
+            return
+        for track in self._tracks.values():
+            if track.candidate == entity_id:
+                track.clear_name()
+
     def confirmed_since(self, track_id: int) -> float | None:
         track = self._tracks.get(track_id)
         if track is not None and track.streak >= STEADY_FRAMES:

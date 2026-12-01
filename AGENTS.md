@@ -91,7 +91,7 @@ A spec links to the requirement tags it covers; it never restates them. A change
 - **Pretrained vs trained by us is always labelled**, in code, in the app and in the report.
 - **No data, weights, recordings or secrets in git.** Small result tables (`results/*.csv`) and report figures are allowed. A test checks this.
 - **No face or voice of a person in the repository, ever.**
-- **Strangers stay "unknown"** (only faces the wearer names are learned), and "forget" removes every trace.
+- **Strangers stay "unknown"** (only faces the wearer names are learned), and "forget" deletes what [Decision 22](docs/design.md#decisions) lists and says what may remain.
 - **Cloud on request** ([Decision 13](docs/design.md#decisions)). The live stream, face fingerprints and the memory database never leave the laptop. Only command audio and text, one picture per explicit "ask" (not blurred), and the records that match a memory question go to the cloud, and one setting turns cloud use off.
 - **A wrong label is worse than no label.** Below the threshold, say "not sure".
 - **"Last seen" is never "it is there now".**

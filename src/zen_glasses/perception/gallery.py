@@ -17,7 +17,10 @@ def _unit_vectors(vectors: np.ndarray) -> np.ndarray:
 class Gallery:
     def __init__(self, dim: int):
         self.dim = dim
-        self._vectors = np.empty((0, dim), dtype=np.float32)
+        self.clear()
+
+    def clear(self) -> None:
+        self._vectors = np.empty((0, self.dim), dtype=np.float32)
         self._entities = np.empty(0, dtype=np.int64)
 
     def prepare_examples(self, vectors: np.ndarray) -> np.ndarray:

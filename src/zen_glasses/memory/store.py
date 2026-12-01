@@ -53,6 +53,31 @@ class Entity:
 
 
 @dataclass(frozen=True)
+class ForgetPreview:
+    name: str | None
+    type: str | None
+    counts: dict[str, int]
+
+
+@dataclass(frozen=True)
+class ForgetResult:
+    type: str | None
+    counts: dict[str, int]
+    paths: tuple[str, ...]
+    reminder_ids: tuple[int, ...]
+    session_ids: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class _ForgetSelection:
+    entity: Entity | None
+    counts: dict[str, int]
+    paths: tuple[str, ...]
+    reminder_ids: tuple[int, ...]
+    pictureless_ids: tuple[int, ...]
+
+
+@dataclass(frozen=True)
 class SeenItem:
     entity_id: int
     confidence: float
@@ -186,10 +211,44 @@ class MemoryStore:
             self._db.execute("DELETE FROM sighting WHERE seen_at < ?", (cutoff,))
             # A session says when the glasses were used, so it goes with its last sighting.
             self._db.execute("DELETE FROM capture_session WHERE id NOT IN (SELECT session_id FROM sighting)")
-        kept = {path for (path,) in self._db.execute("SELECT snapshot_path FROM sighting")}
-        self._snapshots.remove_unreferenced(kept)
-        kept = {path for (path,) in self._db.execute("SELECT DISTINCT closeup_path FROM example")}
-        self._closeups.remove_unreferenced(kept)
+        self._clean_up_files()
+
+    def _clean_up_files(self, paths: tuple[str, ...] = ()) -> dict[str, int]:
+        """Sweep unused files after saving. The memory worker serializes this with picture writes."""
+        with self._lock:
+            snapshots = {
+                path
+                for (path,) in self._db.execute("SELECT snapshot_path FROM sighting")
+                if not path.startswith("removed/")
+            }
+            closeups = {path for (path,) in self._db.execute("SELECT DISTINCT closeup_path FROM example")}
+            folders = {str(id_) for (id_,) in self._db.execute("SELECT id FROM entity")}
+        for path in closeups:
+            parts = path.split("/")
+            if len(parts) == 3 and parts[0] == self._closeups.directory:
+                folders.add(parts[1])
+
+        def file_state(path):
+            root = path.partition("/")[0]
+            if root == self._snapshots.directory:
+                return self._snapshots.file_state(path)
+            if root == self._closeups.directory:
+                return self._closeups.file_state(path)
+            return "left"
+
+        before = {path: file_state(path) for path in paths if not path.startswith("removed/")}
+        self._snapshots.remove_unreferenced(snapshots)
+        self._closeups.remove_unreferenced(closeups, kept_folders=folders)
+
+        counts = {"deleted": 0, "missing": 0, "left": 0}
+        for path, state in before.items():
+            if state == "missing":
+                counts["missing"] += 1
+            elif state == "file" and file_state(path) == "missing":
+                counts["deleted"] += 1
+            else:
+                counts["left"] += 1
+        return counts
 
     def __enter__(self):
         return self
@@ -226,12 +285,15 @@ class MemoryStore:
             return self._insert_entity(name, type, kind, detector_prompt, lookalike_group)
 
     def _insert_entity(self, name, type, kind, detector_prompt, lookalike_group) -> Entity:
-        result = self._db.execute(
-            "INSERT INTO entity (name, name_key, type, kind, detector_prompt, lookalike_group) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (name, _name_key(name), type, kind, detector_prompt, lookalike_group),
+        entity_id = self._db.execute(
+            "SELECT MAX(last_id, COALESCE((SELECT MAX(id) FROM entity), 0)) + 1 FROM entity_counter"
+        ).fetchone()[0]
+        self._db.execute(
+            "INSERT INTO entity (id, name, name_key, type, kind, detector_prompt, lookalike_group) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (entity_id, name, _name_key(name), type, kind, detector_prompt, lookalike_group),
         )
-        return Entity(result.lastrowid, name, type, kind, detector_prompt, lookalike_group)
+        return Entity(entity_id, name, type, kind, detector_prompt, lookalike_group)
 
     def get_entity(self, entity_id: int) -> Entity | None:
         with self._lock:
@@ -255,6 +317,112 @@ class MemoryStore:
         return Entity(
             row["id"], row["name"], row["type"], row["kind"], row["detector_prompt"], row["lookalike_group"]
         )
+
+    def _select_forget(self, entity_id: int | None) -> _ForgetSelection | None:
+        entity = None
+        if entity_id is not None:
+            row = self._db.execute("SELECT * FROM entity WHERE id = ?", (entity_id,)).fetchone()
+            entity = self._entity(row)
+            if entity is None:
+                return None
+
+        target = (entity_id, entity_id)
+        entity_count = self._db.execute("SELECT COUNT(*) FROM entity").fetchone()[0] if entity is None else 1
+        own = self._db.execute(
+            "SELECT snapshot_path FROM sighting WHERE ? IS NULL OR entity_id = ? ORDER BY id", target
+        ).fetchall()
+        examples = self._db.execute(
+            "SELECT closeup_path, COUNT(*) FROM example WHERE ? IS NULL OR entity_id = ? "
+            "GROUP BY closeup_path ORDER BY closeup_path",
+            target,
+        ).fetchall()
+        reminders = tuple(
+            row[0]
+            for row in self._db.execute(
+                "SELECT id FROM reminder WHERE ? IS NULL OR entity_id = ? ORDER BY id", target
+            )
+        )
+        others = []
+        if entity is not None and entity.type == "person":
+            others = self._db.execute(
+                "SELECT sighting.id, sighting.snapshot_path FROM sighting "
+                "JOIN sighting_other ON sighting.id = sighting_other.sighting_id "
+                "WHERE sighting_other.entity_id = ? AND sighting.entity_id != ? "
+                "AND sighting.snapshot_path NOT LIKE 'removed/%' ORDER BY sighting.id",
+                target,
+            ).fetchall()
+        candidates = [path for (path,) in own]
+        candidates.extend(path for _, path in others)
+        candidates.extend(path for path, _ in examples)
+        paths = tuple(dict.fromkeys(path for path in candidates if not path.startswith("removed/")))
+        counts = {
+            "entities": entity_count,
+            "fingerprints": sum(count for _, count in examples),
+            "sightings": len(own),
+            "reminders": len(reminders),
+            "other_sightings_without_picture": len(others),
+        }
+        return _ForgetSelection(entity, counts, paths, reminders, tuple(row[0] for row in others))
+
+    def forget_preview(self, entity_id: int | None) -> ForgetPreview | None:
+        with self._lock:
+            selected = self._select_forget(entity_id)
+        if selected is None:
+            return None
+        entity = selected.entity
+        return ForgetPreview(
+            entity.name if entity is not None else None,
+            entity.type if entity is not None else None,
+            {**selected.counts, "files": len(selected.paths)},
+        )
+
+    def forget(self, entity_id: int | None) -> ForgetResult | None:
+        """Save the database changes and return the paths for the file clean-up."""
+        result = None
+        with self._lock:
+            try:
+                with write_transaction(self._db):
+                    selected = self._select_forget(entity_id)
+                    if selected is None:
+                        return None
+                    target = (entity_id, entity_id)
+                    sessions = tuple(
+                        row[0]
+                        for row in self._db.execute(
+                            "SELECT id FROM capture_session WHERE id NOT IN ("
+                            "SELECT session_id FROM sighting WHERE ? IS NOT NULL AND entity_id != ?"
+                            ") ORDER BY id",
+                            target,
+                        )
+                    )
+                    self._db.executemany(
+                        "UPDATE sighting SET snapshot_path = ? WHERE id = ?",
+                        [(f"removed/{sighting_id}", sighting_id) for sighting_id in selected.pictureless_ids],
+                    )
+                    self._db.execute("DELETE FROM entity WHERE ? IS NULL OR id = ?", target)
+                    self._db.executemany(
+                        "DELETE FROM capture_session WHERE id = ?", [(id_,) for id_ in sessions]
+                    )
+                    result = ForgetResult(
+                        selected.entity.type if selected.entity is not None else None,
+                        {**selected.counts, "sessions": len(sessions)},
+                        selected.paths,
+                        selected.reminder_ids,
+                        sessions,
+                    )
+            except BaseException:
+                if result is None or self._db.in_transaction:
+                    raise
+                # A COMMIT error can arrive after the transaction was saved.
+                if entity_id is None:
+                    remaining = self._db.execute(
+                        "SELECT 1 FROM entity UNION ALL SELECT 1 FROM capture_session LIMIT 1"
+                    ).fetchone()
+                else:
+                    remaining = self._db.execute("SELECT 1 FROM entity WHERE id = ?", (entity_id,)).fetchone()
+                if remaining is not None:
+                    raise
+        return result
 
     def create_reminder(self, entity_id: int, text: str, repeat: bool = False) -> ReminderRecord | None:
         text = clean_reminder_text(text)

@@ -26,6 +26,13 @@ class ReminderPipeline:
     def reset_tracks(self):
         pass
 
+    def forget(self, entity_id):
+        if entity_id is None or self.entity_id == entity_id:
+            self.entity_id = None
+
+    def refresh_prompts(self):
+        pass
+
     def process(self, frame, *, arrived_at):
         items = []
         if self.entity_id is not None:

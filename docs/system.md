@@ -99,7 +99,8 @@ class MemoryStore:  # memory/store.py
     def people_seen_since(self, t: datetime) -> list[PersonSeen]: ...
 
 
-def forget(store: MemoryStore, entity_id: int) -> DeletionReport: ...  # memory/forget.py
+class LiveForget:  # api/live_forget.py: no ID means everything; no report means it was not found
+    async def forget(self, entity_id: int | None) -> ForgetReport | None: ...
 
 
 class Assistant:  # assistant/service.py
@@ -127,7 +128,7 @@ class AskService:  # assistant/ask.py
 | `GET /api/health` | Which models are ready; database state | `reliable-demo-twice` |
 | `GET /api/entities?type=person\|item` · `GET /api/entities/{id}` | List items and people; one in detail | `screen-memory-page` |
 | `PATCH /api/entities/{id}` | Rename, change kind or lookalike group | `screen-memory-page` |
-| `DELETE /api/entities/{id}?confirm=true` | Forget; returns the deletion report | `forget-by-name`, `forget-delete-all` |
+| `DELETE /api/entities/{id}?confirm=true` | Forget an item or person; returns the deletion report ([format](#forget)) | `forget-by-name`, `forget-delete-all` |
 | `POST /api/enrolments` · `GET /api/enrolments/{id}` | Start teaching an item or person; check progress | `teach-start`, `teach-no-retraining`, `faces-learn-on-naming` |
 | `GET /api/entities/{id}/last-seen` | Last sighting with snapshot | `where-last-seen` |
 | `GET /api/sightings?entity_id&type&since&until&limit` | Sightings list | `screen-memory-page` |
@@ -142,7 +143,7 @@ class AskService:  # assistant/ask.py
 | `PUT /api/settings/cloud` | Turn cloud use on or off | `ask-cloud-switch` |
 | `GET /api/models` | Each model's name, who trained it, where it runs, threshold | `screen-audience-mirror` |
 | `GET /api/training/summary` | Ladder results for the audience chart | `screen-audience-mirror` |
-| `POST /api/admin/forget-everything` | Delete all memory (two confirmations) | `forget-by-name` |
+| `POST /api/admin/forget-everything?confirm=true` | Delete all memory. The page asks twice first ([format](#forget)) | `forget-by-name` |
 
 **Object model settings**
 
@@ -201,6 +202,7 @@ A sighting in either JSON response has this shape:
 - `GET /api/entities/{id}/last-seen` returns `entity_id`, `answer` (text in the laptop's local time)
   and `sighting` (the most recent sighting, or `null` if there is none). For example, the answer
   can be "Last seen at 08:12 near the laptop."
+- `snapshot_url` is `null` if forgetting a person removed that picture. The old address returns 404.
 - `GET /api/sightings` returns `{"sightings": [...]}`, newest first. All filters are optional.
   `type` accepts `item` or `person`. `since` and `until` are inclusive ISO dates and times with a
   time zone, for example `2026-11-29T08:00:00Z`. `limit` defaults to 100 and accepts 1 to 500.
@@ -270,6 +272,35 @@ All routes need the pairing token and return `Cache-Control: no-store`. A missin
 reminder gives 404 (`ENTITY_NOT_FOUND`). Invalid fields, `null` values in requests and
 person triggers give 422 (`VALIDATION_ERROR`). IDs are positive integers up to 2⁶³ − 1.
 A missing database gives 503 (`MODEL_NOT_READY`).
+
+#### Forget
+
+Both requests need pairing and exactly one `confirm=true` in the address. A model's `confirmed` value is ignored.
+Without it, nothing changes and the brain answers 409 with what it would delete:
+
+```json
+{"error": {"code": "CONFIRMATION_REQUIRED", "message": "Confirm before forgetting.",
+  "details": {"name": "Omar", "type": "person",
+    "counts": {"entities": 1, "fingerprints": 0, "sightings": 2, "reminders": 1, "files": 3,
+      "other_sightings_without_picture": 1},
+    "notice": "They may still be visible in pictures where the app did not recognise them. Snapshots are deleted at the first brain start after 7 days. Teaching close-ups are kept until their item is forgotten."}}}
+```
+
+With it, the brain answers 200 with what it really deleted:
+
+```json
+{"status": "finished",
+  "counts": {"entities": 1, "fingerprints": 0, "sightings": 2, "reminders": 1,
+    "other_sightings_without_picture": 1, "sessions": 0},
+  "files": {"deleted": 3, "missing": 0, "left": 0},
+  "notice": "They may still be visible in pictures where the app did not recognise them. Snapshots are deleted at the first brain start after 7 days. Teaching close-ups are kept until their item is forgotten."}
+```
+
+- `status` is `files_left` if files remain or the file clean-up failed. If the clean-up failed, every selected file counts as left.
+- For an item, `notice` is `null`. For "forget everything", the question's `name`, `type` and `notice` and the report's `notice` are `null`.
+- Other errors: 404 `ENTITY_NOT_FOUND`, 422 `VALIDATION_ERROR` (invalid ID), and 503 `MODEL_NOT_READY` (memory is not ready, or the database save failed).
+- A picture received before or during a successful forget gets one empty `detections` answer. It causes no reminder, audience picture or sighting.
+- If forget stops teaching that is collecting or saving pictures, the brain sends one `failed` update without a name. Asking for that enrolment then returns 404.
 
 ### 3.2 Live messages (WebSocket)
 
@@ -385,9 +416,10 @@ setting in `configs/app.yaml` changes its folder. Times are stored as UTC text w
 |---|---|---|
 | `entity` | An item or person known to the brain | name (1–60 characters), Unicode name key (unique across capitals), type (person/item), kind, detector prompt, lookalike group |
 | `capture_session` | One connection that successfully saved a sighting; deleted at start when none of its sightings are left | device (up to 100 characters from hello), mode, start, end |
-| `sighting` | One sighting | entity, session, time received by the brain, confidence, box, snapshot file, model, optional video offset |
+| `sighting` | One sighting | entity, session, time received by the brain, confidence, box, snapshot file (or a `removed/<id>` marker if forget deleted the picture), model, optional video offset |
 | `sighting_other` | Other known entities seen in the same picture | sighting, entity, position (nearest box centre first) |
 | `example` | An item's close-up and a fingerprint made by one model | entity, close-up file, model name, model key, fingerprint |
+| `entity_counter` | The highest entity ID used, so IDs are never reused (database version 4). It is kept after "forget everything" | last ID |
 | `reminder` | A note triggered by recognising an item | entity, text (1–280 characters), status, repeat, created at, delivered at, revision |
 
 Live saving records confirmed items that already exist in `entity`. Teaching items adds their
@@ -395,8 +427,9 @@ examples. Recognition of people comes later. Each sighting gets its own whole-pi
 even when two items are found in the same picture. The first successful sighting creates the
 session row. The end time is written after any in-progress save once the headset disconnects.
 
-Deleting an entity cascades to its examples, reminders, sightings and entries in `sighting_other`. The later
-forget task will remove files for forgotten entities. The database never stores the cloud API key.
+Deleting an entity cascades to its examples, reminders, sightings and entries in `sighting_other`. Forget saves all its
+database changes in one transaction, then deletes the files. Any files left are never shown, and are tried again at each start.
+It also removes the empty close-up folders of forgotten entities. The database never stores the cloud API key.
 
 At startup the brain takes an exclusive lock on the data folder, checks and migrates SQLite, then
 deletes sightings older than seven days and their snapshots. It removes generated snapshots and
@@ -419,7 +452,7 @@ Later tasks add these tables:
 
 | Planned table | Holds |
 |---|---|
-| `upclose_event` | "Held up close" evidence, with entity, start, time logged (after 2 s), area share and snapshot file |
+| `upclose_event` | "Held up close" evidence, with entity, start, time logged (after 2 s), area share and snapshot file. Task 310 must add these to forget |
 | `video_job` | Session, stored file (generated name), status and frames done |
 | `model_artifact` | Model name, kind, who trained it, threshold and checksum |
 | `command_log`, `app_setting` | Handled commands (no transcript) and settings such as `object_model`, `retention_days = 7`, `upclose_area_share = 0.15` and `cloud_enabled` |
@@ -519,7 +552,7 @@ Screen design follows the "System" section of the [design](design.md#system). St
 
 ### 5.3 Memory page
 
-A list of items, people and reminders on the left. On the right: the selected thing's last sighting and snapshot, a timeline (filter by day and type), its reminders (edit, delete), video upload, and an ask box with a microphone. Forget opens: "Delete everything about Omar? This can't be undone.", with the counts, and a red **Delete** button.
+A list of items, people and reminders on the left. On the right: the selected thing's last sighting and snapshot, a timeline (filter by day and type), its reminders (edit, delete), video upload, and an ask box with a microphone. Forget opens: "Delete everything about Omar? This can't be undone.", with the counts and, for a person, what may remain. It has a red **Delete** button, and then shows the report.
 
 ### 5.4 Look and wording
 
@@ -537,7 +570,7 @@ A list of items, people and reminders on the left. On the right: the selected th
 | Did I, found / not | "I saw your medicine held up close at 08:14." / "I didn't see your medicine held up close today." |
 | Who | "Today you saw Omar at 10:05 and Sara at 13:40." |
 | Learned | "Got it: this is Omar." |
-| Forget | "Delete everything about Omar? This can't be undone." |
+| Forget | "Delete everything about Omar? This can't be undone." For a person, also: "They may still be visible in pictures where the app did not recognise them. Snapshots are deleted at the first brain start after 7 days. Teaching close-ups are kept until their item is forgotten." |
 | Not understood | "Sorry, I can: learn something, remind you, find something, tell you who you saw, check if you did something, list reminders, forget, or answer a question about what you see." |
 | Cloud off / unreachable / blocked | "Cloud answers are off." / "I can't reach the cloud right now." / "I can't send this view right now." |
 
@@ -566,7 +599,7 @@ What leaves the laptop, and what never does:
 | API key only from `.env`, never logged; secret scan | `privacy-nothing-in-git` | Secret scan in CI |
 | A face is learned only when the wearer names it | `faces-learn-on-naming` | Test |
 | Strangers never named, and nothing stored about them (they may appear in the background of a snapshot, [Decision 19](design.md#decisions), or of a teaching close-up, [Decision 20](design.md#decisions)) | `faces-strangers-unknown` | Test |
-| Forget deletes everything | `forget-delete-all` | Test scanning the database and files |
+| Forget deletes what Decision 22 lists, and says what may remain | `forget-delete-all` | One full test: database, files, live results, model switch and restart |
 | 7-day keep | `privacy-no-video-stored` | Test with a fake clock |
 | Audio deleted on the laptop, even on failure; faster-whisper when cloud is off | `voice-speech-to-text` | Test |
 | Fixed command list; text is data | `voice-fixed-commands` | Test with 20 hostile phrases |

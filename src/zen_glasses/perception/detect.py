@@ -67,13 +67,14 @@ class Detector:
                 downloads.attempt_download_asset = download_asset
 
         self.prompts: list[str] = []
+        self._classes: list[str] | None = None
         self.set_prompts(prompts)
 
     def set_prompts(self, prompts: list[str]) -> None:
         prompts = sorted(set(prompts))
-        if prompts == self.prompts:
-            return
-        if prompts:
+        # The model needs a class even when no words are enabled for detection.
+        classes = prompts or ["object"]
+        if classes != self._classes:
             with _LOAD_LOCK:
                 _verify(self._clip_path, CLIP_SHA256, CLIP_URL)
 
@@ -86,9 +87,11 @@ class Detector:
                 download_clip = self._clip_library._download
                 self._clip_library._download = local_clip
                 try:
-                    self.model.set_classes(prompts)
+                    self._classes = None
+                    self.model.set_classes(classes)
                 finally:
                     self._clip_library._download = download_clip
+            self._classes = classes
         self.prompts = prompts
 
     def detect(self, frame_bgr: np.ndarray, conf: float = 0.1) -> list[dict]:

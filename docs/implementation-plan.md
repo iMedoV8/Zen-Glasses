@@ -2100,7 +2100,7 @@ You build **the brain**: the program on the laptop that receives the phone's pic
 **Your three golden rules:**
 1. **Never block the live view.** Slow work (files, models, the internet) never stops pictures from flowing; if the brain is busy, it skips a frame.
 2. **A wrong name is worse than no name.** Below the threshold, say "not sure".
-3. **Strangers stay "unknown"** (only faces the wearer names are learned), and "forget" removes every trace.
+3. **Strangers stay "unknown"** (only faces the wearer names are learned), and "forget" deletes what [Decision 22](design.md#decisions) lists.
 
 ### Phase 3.1: Quick tests "Cloud provider", "Voice fallback" and "Live speed" (no code)
 
@@ -2540,11 +2540,11 @@ def collect_examples(crops, embedder, min_side: int = 64, min_sharpness: float =
 
 ### Phase 3.5: Reminders and forget (code, tasks 305 and 306, second review)
 
-**Goal:** a reminder attached to an item pops up when that exact item is seen; "forget" deletes every trace of something, and a test proves it.
+**Goal:** a reminder attached to an item pops up when that exact item is seen; "forget" deletes what [Decision 22](design.md#decisions) lists, and a test proves it.
 
 **New ideas:**
 - **Trigger:** what makes a reminder fire: seeing a certain item (now) or person (Phase 3.6).
-- **Deletion report:** after "forget", a count of what was deleted (fingerprints, sightings, snapshots, reminders), shown to the user.
+- **Deletion report:** after "forget", how many records and files were deleted, and any files left. For a person, it also says what may remain.
 
 **You need first:** Phase 3.4.
 
@@ -2554,7 +2554,7 @@ def collect_examples(crops, embedder, min_side: int = 64, min_sharpness: float =
 
 **Ask Claude Code** (task 306, short name `forget`, **second review**):
 
-> Forget (`forget-by-name`, `forget-delete-all`): in one transaction, delete the entity, its examples, its fingerprints in the gallery, its sightings, its snapshot files and its reminders, then return a deletion report; the label disappears from the next frame; `DELETE /api/entities/{id}?confirm=true` and `POST /api/admin/forget-everything` with its two confirmations. A test proves nothing about the forgotten entity remains anywhere: database, gallery and files.
+> Forget (`forget-by-name`, `forget-delete-all`), following Decision 22: save all the database changes in one transaction, delete the files, then return a report. Older pictures, teaching and reminders must not bring the entity back. The label disappears from the next detection result. Use `DELETE /api/entities/{id}?confirm=true` and `POST /api/admin/forget-everything?confirm=true` (the page asks twice). One full test checks the database, files, live results, a model switch and a restart.
 
 **Code to start from.** A reminder fires once, after the trigger is seen for 1 second. This is only a starting point: it leaves out the rules in `remind-fire` for when the second starts and for repeating reminders (5 minutes out of view):
 
@@ -2573,45 +2573,11 @@ def fire_reminders(reminders: list, entity_id: int, seen_for_seconds: float) -> 
     return fired
 ```
 
-Forget, in one transaction, then the files:
+**Forget is built (task 306).** The real code replaces the first sketch, which missed close-ups, reminders already in memory and late work. Read it in this order:
 
-```python
-from pathlib import Path
-
-
-def forget(conn, entity_id: int, snapshot_dir: Path, gallery) -> dict:
-    files = [
-        r["snapshot_path"]
-        for r in conn.execute("SELECT snapshot_path FROM sighting WHERE entity_id = ?", (entity_id,))
-    ]
-    with conn:  # one transaction: everything is deleted, or nothing is
-        counts = {
-            "sightings": conn.execute("DELETE FROM sighting WHERE entity_id = ?", (entity_id,)).rowcount,
-            "reminders": conn.execute(
-                "DELETE FROM reminder WHERE trigger_entity_id = ?", (entity_id,)
-            ).rowcount,
-            "entity": conn.execute("DELETE FROM entity WHERE id = ?", (entity_id,)).rowcount,
-        }
-    gallery.remove(entity_id)  # gone from the very next frame
-    for name in files:
-        (snapshot_dir / name).unlink(missing_ok=True)
-    counts["files"] = len(files)
-    return counts
-```
-
-The test that proves nothing is left:
-
-```python
-def test_forget_delete_all(tmp_path):
-    conn = connect(str(tmp_path / "zen.db"))
-    entity_id = make_entity_with_everything(conn, tmp_path)  # sightings, reminders, examples, snapshot files
-    forget(conn, entity_id, tmp_path, Gallery(dim=128))
-    for table, column in [("sighting", "entity_id"), ("reminder", "trigger_entity_id"), ("entity", "id")]:
-        assert (
-            conn.execute(f"SELECT COUNT(*) FROM {table} WHERE {column} = ?", (entity_id,)).fetchone()[0] == 0
-        )
-    assert list(tmp_path.glob("*.jpg")) == []
-```
+1. `MemoryStore.forget` in `memory/store.py` saves all the database changes in one transaction. For a person, it also removes the picture from every other item's or person's sighting that lists them.
+2. `LiveForget` in `api/live_forget.py` stops older pictures, teaching and reminders from bringing the entity back. It deletes the files after the database save, without blocking the live view.
+3. `test_forget_delete_all` in `tests/api/test_live_forget.py` forgets an item, a made-up person and everything. It checks the database, files, live results, a model switch and a restart.
 
 **If you know Spring Boot:** `with conn:` is `@Transactional`: it commits at the end and rolls back if anything fails. `unlink(missing_ok=True)` is `Files.deleteIfExists`.
 
@@ -2620,7 +2586,7 @@ def test_forget_delete_all(tmp_path):
 - [ ] "Refill me" on one bottle fires only for that bottle, 5 times out of 5
 - [ ] The forget test passes
 
-**Rules it touches:** "forget means forget"; speed target `speed-reminder`.
+**Rules it touches:** forget (Decision 22); speed target `speed-reminder`.
 
 ### Phase 3.6: Faces (code, task 307, second review)
 
@@ -2635,7 +2601,7 @@ def test_forget_delete_all(tmp_path):
 
 **Ask Claude Code** (task 307, short name `faces`, **second review**):
 
-> Faces (`faces-name-if-sure`, `faces-learn-on-naming`, `faces-strangers-unknown`, `faces-who-today`, `remind-on-person`): YuNet and SFace from the OpenCV model zoo (official source, checksums recorded); person enrolment when the wearer names a face (`name_this` with `type: person`, no consent step), following `docs/system.md`; names only above the face threshold; strangers stay "unknown" and nothing about them is stored; person reminders; `GET /api/people/seen`; forget works for people too. Tests use synthetic images, never real faces.
+> Faces (`faces-name-if-sure`, `faces-learn-on-naming`, `faces-strangers-unknown`, `faces-who-today`, `remind-on-person`): YuNet and SFace from the OpenCV model zoo (official source, checksums recorded); person enrolment when the wearer names a face (`name_this` with `type: person`, no consent step), following `docs/system.md`; names only above the face threshold; strangers stay "unknown" and nothing about them is stored; person reminders; `GET /api/people/seen`; forget works for people too (Decision 22: list everyone recognised in each snapshot). Tests use synthetic images, never real faces.
 
 **Steps:**
 1. Test with teammates.
@@ -2673,9 +2639,9 @@ else:
 
 **Done when:**
 - [ ] Task merged after the second review
-- [ ] A named teammate is recognised; a stranger is not; forget removes the teammate completely
+- [ ] A named teammate is recognised; a stranger is not; forget deletes the teammate's data and the pictures where they were recognised, and says what may remain
 
-**Rules it touches:** strangers never named; forget means forget; face fingerprints never leave the laptop.
+**Rules it touches:** strangers never named; forget (Decision 22); face fingerprints never leave the laptop.
 
 ### Phase 3.7: The voice assistant and "ask about what I see" (code, tasks 308 and 309, second review)
 
@@ -3541,7 +3507,7 @@ The pages come from the brain itself, so every request uses a path like `/api/..
 
 **Ask Claude Code** (task 406, short name `memory-page`):
 
-> The memory page `/memory` following the approved stills and `docs/system.md` §5.3 (`screen-memory-page`, `video-last-seen`, `forget-by-name`, `remind-on-item`): the list of items and people with their last sightings and snapshots; reminders with edit and delete; video upload and its results; forget with a clear confirmation step and the deletion report afterwards.
+> The memory page `/memory` following the approved stills and `docs/system.md` §5.3 (`screen-memory-page`, `video-last-seen`, `forget-by-name`, `remind-on-item`): the list of items and people with their last sightings and snapshots; reminders with edit and delete; video upload and its results; forget with a clear question first (the counts and, for a person, what may remain; asked twice for everything) and the report afterwards.
 
 **Steps, final headset:**
 1. If the cover cannot stay open, cut the camera opening as in [the headset build appendix](#a1-building-the-headset) (mark the spot with the phone's flashlight first; line the edge with black tape).
@@ -3587,10 +3553,20 @@ export function forgetButton(el, id, name, token) {
     Object.assign(document.createElement("button"), { textContent: text, onclick: onClick, style });
   const say = (text) => Object.assign(document.createElement("p"), { textContent: text }); // never innerHTML
 
-  const ask = () => {
+  const ask = async () => {
+    // Without confirm=true, the brain deletes nothing. It answers 409 with the counts and notice.
+    const preview = await fetch(`/api/entities/${id}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } });
+    const { error } = await preview.json();
+    if (preview.status !== 409) {
+      el.replaceChildren(say(error.message)); // for example, it was already forgotten
+      return;
+    }
+    const { counts, notice } = error.details;
     const dialog = Object.assign(document.createElement("div"), { role: "dialog" });
     dialog.append(
       say(`Delete everything about ${name}? This can't be undone.`),
+      say(`${counts.sightings} sightings, ${counts.reminders} reminders and ${counts.files} files.`),
+      say(notice ?? ""),
       button("Delete", forget, "background: crimson; color: white"),
       button("Cancel", () => el.replaceChildren(button("Forget", ask))),
     );
@@ -3602,8 +3578,16 @@ export function forgetButton(el, id, name, token) {
       method: "DELETE",
       headers: { Authorization: `Bearer ${token}` },
     });
-    const counts = await response.json();
-    el.replaceChildren(say(`Deleted ${counts.sightings} sightings, ${counts.reminders} reminders and ${counts.files} files.`));
+    const result = await response.json();
+    if (!response.ok) {
+      el.replaceChildren(say(`Forget did not finish: ${result.error.message}`));
+      return;
+    }
+    const { counts, files, notice } = result;
+    el.replaceChildren(
+      say(`Deleted ${counts.sightings} sightings, ${counts.reminders} reminders and ${files.deleted} files. Files left: ${files.left}.`),
+      say(notice ?? ""),
+    );
   }
 
   el.replaceChildren(button("Forget", ask));

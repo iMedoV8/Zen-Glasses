@@ -21,6 +21,7 @@ WANTED = 10
 HISTORY = 20
 DISCONNECTED = "The headset disconnected. Try again."
 SAVE_FAILED = "I could not save the item. Try again."
+FORGOTTEN = "Teaching stopped. Try again."
 
 
 class TeachingBusy(ValueError):
@@ -39,6 +40,14 @@ class Status:
     collected: int = 0
     wanted: int = WANTED
     entity_id: int | None = None
+
+
+@dataclass
+class _Starting:
+    capture: Capture
+    existing_id: int | None = None
+    forgotten_ids: set[int] = field(default_factory=set)
+    stop_message: str = DISCONNECTED
 
 
 @dataclass
@@ -79,14 +88,15 @@ class ItemEnrolments:
         self.clock = clock
         self.notify: Callable[[Status], None] = lambda _: None
         self._connection: Event | None = None
-        self._starting: Capture | None = None
+        self._starting: _Starting | None = None
         self._early: list[CaptureUpdate] = []
         self._active: _Teaching | None = None
         self._results: dict[str, Status] = {}
         self._timer: asyncio.TimerHandle | None = None
-        self._save_task: asyncio.Task | None = None
+        self._saves: set[asyncio.Task] = set()
         self._cleanups: set[asyncio.Task] = set()
         self._closing = False
+        self.resetting = False
 
     def connected(self) -> Event:
         self._connection = Event()
@@ -97,16 +107,36 @@ class ItemEnrolments:
         if self._connection is connection:
             self._connection = None
             if self._starting is not None:
-                self._starting.cancelled.set()
+                self._starting.capture.cancelled.set()
             teaching = self._active
             if teaching is not None:
                 teaching.capture.cancelled.set()
                 if teaching.status.status == "collecting":
                     self._finish(teaching, DISCONNECTED)
 
+    def forget(self, entity_id: int | None) -> None:
+        starting = self._starting
+        if starting is not None:
+            if entity_id is None or starting.existing_id == entity_id:
+                starting.stop_message = FORGOTTEN
+                starting.capture.cancelled.set()
+            elif starting.existing_id is None:
+                # The name lookup can already have read this item without returning to the loop.
+                starting.forgotten_ids.add(entity_id)
+        teaching = self._active
+        if teaching is not None and (entity_id is None or teaching.existing_id == entity_id):
+            self._finish(teaching, FORGOTTEN, remember=False)
+        if entity_id is None:
+            self._results.clear()
+        else:
+            self._results = {
+                key: status for key, status in self._results.items() if status.entity_id != entity_id
+            }
+
     def start_allowed(self) -> bool:
         return (
             not self._closing
+            and not self.resetting
             and self.store.is_open
             and self.pipeline.detector is not None
             and bool(self.pipeline.models)
@@ -135,30 +165,36 @@ class ItemEnrolments:
                 kind = clean_name(kind).casefold()
             except ValueError:
                 raise ValueError("An item kind must be 1–60 characters with no control characters.") from None
-        capture = self._starting = Capture(self.clock)
+        capture = Capture(self.clock)
+        starting = self._starting = _Starting(capture)
         try:
-            name, existing_id = await asyncio.to_thread(
-                self._register, capture, self._connection, name, kind, track_id, add_to_existing
-            )
+            name = await self._register(starting, self._connection, name, kind, track_id, add_to_existing)
             if capture.cancelled.is_set():
-                raise ValueError(DISCONNECTED)
+                raise ValueError(starting.stop_message)
             status = Status(f"en_{uuid4().hex}")
-            self._active = _Teaching(capture, name, existing_id, status)
+            self._active = _Teaching(capture, name, starting.existing_id, status)
             self._schedule_timeout(capture.seconds_left())
             self.notify(status)
             for update in self._early:
                 self.picture(update)
             return status
-        except BaseException:
+        except BaseException as exc:
             capture.cancelled.set()
-            self._clear_capture(capture)
+            self._clear_capture(capture, refresh=starting.stop_message != FORGOTTEN)
+            if isinstance(exc, ValueError) and starting.stop_message == FORGOTTEN:
+                raise ValueError(FORGOTTEN) from None
             raise
         finally:
             self._starting = None
             self._early.clear()
 
-    def _register(self, capture, connection, name, kind, track_id, add_to_existing) -> tuple[str, int | None]:
-        existing = self.store.get_entity_by_name(name)
+    async def _register(self, starting, connection, name, kind, track_id, add_to_existing) -> str:
+        existing = await asyncio.to_thread(self.store.get_entity_by_name, name)
+        starting.existing_id = existing.id if existing is not None else None
+        if starting.existing_id in starting.forgotten_ids:
+            starting.stop_message = FORGOTTEN
+        if starting.stop_message == FORGOTTEN or starting.capture.cancelled.is_set():
+            raise ValueError(starting.stop_message)
         if existing is not None:
             if not add_to_existing or existing.type != "item":
                 raise NameTaken("That name is already in use.")
@@ -171,8 +207,8 @@ class ItemEnrolments:
             raise MissingItem("No item has that name.")
         if kind is None and track_id is None:
             kind = _kind_from_name(name)
-        self.pipeline.start_capture(capture, connection, kind, track_id)
-        return name, existing.id if existing is not None else None
+        await asyncio.to_thread(self.pipeline.start_capture, starting.capture, connection, kind, track_id)
+        return name
 
     def get(self, enrolment_id: str) -> Status | None:
         self._expire()
@@ -204,7 +240,7 @@ class ItemEnrolments:
         if update is None:
             return
         teaching = self._active
-        if teaching is None and update.capture is self._starting:
+        if teaching is None and self._starting is not None and update.capture is self._starting.capture:
             self._early.append(update)
         if (
             teaching is None
@@ -223,7 +259,9 @@ class ItemEnrolments:
                     self._timer.cancel()
                 teaching.status = replace(teaching.status, status="saving", message="Saving the item.")
                 self.notify(teaching.status)
-                self._save_task = asyncio.create_task(self._save(teaching))
+                save = asyncio.create_task(self._save(teaching))
+                self._saves.add(save)
+                save.add_done_callback(self._saves.discard)
 
     def recognition_failed(self, connection: Event) -> None:
         if self._connection is connection:
@@ -231,9 +269,11 @@ class ItemEnrolments:
             if teaching is not None and teaching.status.status == "collecting":
                 self._finish(teaching, MODEL_FAILURE)
             elif self._starting is not None:
-                self._early.append(CaptureUpdate(self._starting, error=MODEL_FAILURE))
+                self._early.append(CaptureUpdate(self._starting.capture, error=MODEL_FAILURE))
 
     async def _save(self, teaching: _Teaching) -> None:
+        if self._active is not teaching:
+            return
         try:
             entity_id = await asyncio.wrap_future(self.submit(lambda: self._write(teaching)))
         except NameTaken:
@@ -271,43 +311,49 @@ class ItemEnrolments:
         self.pipeline.publish_item(prepared)
         return entity.id
 
-    def _finish(self, teaching: _Teaching, message: str, entity_id: int | None = None) -> None:
+    def _finish(
+        self, teaching: _Teaching, message: str, entity_id: int | None = None, *, remember: bool = True
+    ) -> None:
+        if self._active is not teaching:
+            return
         if self._timer is not None:
             self._timer.cancel()
             self._timer = None
         teaching.capture.cancelled.set()
-        self._clear_capture(teaching.capture)
+        # Forget refreshes the words after its file job.
+        self._clear_capture(teaching.capture, refresh=remember)
+        self._active = None
         status = replace(
             teaching.status,
             status="learned" if entity_id is not None else "failed",
             message=message,
             entity_id=entity_id,
         )
-        self._active = None
-        self._results[status.id] = status
-        if len(self._results) > HISTORY:
-            del self._results[next(iter(self._results))]
+        if remember:
+            self._results[status.id] = status
+            if len(self._results) > HISTORY:
+                del self._results[next(iter(self._results))]
         self.notify(status)
 
-    def _clear_capture(self, capture: Capture) -> None:
-        task = asyncio.create_task(asyncio.to_thread(self._clear_prompts, capture))
+    def _clear_capture(self, capture: Capture, *, refresh: bool = True) -> None:
+        task = asyncio.create_task(asyncio.to_thread(self._clear_prompts, capture, refresh))
         self._cleanups.add(task)
         task.add_done_callback(self._cleanups.discard)
 
-    def _clear_prompts(self, capture: Capture) -> None:
+    def _clear_prompts(self, capture: Capture, refresh: bool) -> None:
         try:
-            self.pipeline.clear_capture(capture)
+            self.pipeline.clear_capture(capture, refresh=refresh)
         except Exception:
             logger.error("Could not reset the detector words.")
 
     async def close(self) -> None:
         self._closing = True
         if self._starting is not None:
-            self._starting.cancelled.set()
+            self._starting.capture.cancelled.set()
         teaching = self._active
         if teaching is not None and teaching.status.status == "collecting":
             self._finish(teaching, "Teaching stopped when the brain closed.")
-        if self._save_task is not None:
-            await asyncio.shield(self._save_task)
+        if self._saves:
+            await asyncio.shield(asyncio.gather(*self._saves))
         if self._cleanups:
             await asyncio.gather(*self._cleanups)

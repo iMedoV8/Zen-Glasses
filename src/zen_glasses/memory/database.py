@@ -85,6 +85,17 @@ MIGRATIONS = (
         """,
         "CREATE INDEX reminder_by_entity ON reminder (entity_id)",
     ),
+    (
+        "CREATE TABLE entity_counter (last_id INTEGER NOT NULL)",
+        "INSERT INTO entity_counter SELECT COALESCE(MAX(id), 0) FROM entity",
+        # Record direct inserts too, even if that row is deleted before the store adds an entity.
+        """
+        CREATE TRIGGER remember_entity_id AFTER INSERT ON entity
+        BEGIN
+            UPDATE entity_counter SET last_id = MAX(last_id, NEW.id);
+        END
+        """,
+    ),
 )
 VERSION_ONE_COLUMNS = {
     "entity": "id name name_key type kind detector_prompt lookalike_group",
@@ -100,7 +111,14 @@ VERSION_THREE_COLUMNS = {
     **VERSION_TWO_COLUMNS,
     "reminder": "id entity_id text status repeat created_at delivered_at revision",
 }
-COLUMNS_BY_VERSION = ({}, VERSION_ONE_COLUMNS, VERSION_TWO_COLUMNS, VERSION_THREE_COLUMNS)
+VERSION_FOUR_COLUMNS = {**VERSION_THREE_COLUMNS, "entity_counter": "last_id"}
+COLUMNS_BY_VERSION = (
+    {},
+    VERSION_ONE_COLUMNS,
+    VERSION_TWO_COLUMNS,
+    VERSION_THREE_COLUMNS,
+    VERSION_FOUR_COLUMNS,
+)
 
 
 class MemoryStartError(RuntimeError):
