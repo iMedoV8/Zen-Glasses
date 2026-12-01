@@ -410,7 +410,7 @@ uv run --no-sync python -m zen_glasses.sagemaker.launch download JOB --out RESUL
 
 **If the launcher says "check this one"**, AWS did not confirm whether the job started. Run `status --start`, and look at the training jobs in the SageMaker website. If the job is there, stop it or let it finish. If it is not there after several minutes, the launcher still refuses new jobs, to be safe. The team lead can then change `"pending"` to `"failed"` in that job's file in `~/.zen-glasses/sagemaker/jobs/`. Its cost still counts toward the total.
 
-**8. Finish.** Check AWS's bill before each new batch, and report the real cost. The launcher never deletes anything, and **S3 keeps charging for stored files**. The team lead deletes them in the AWS website, but only after the downloads are checked and backed up. Then sign out:
+**8. Finish.** Check AWS's bill before each new batch, and report the real cost. For rung 5, the team lead checks it before each of the three approval groups instead ([task 125](../specs/125-rung5-tuned-configs/spec.md)). The launcher never deletes anything, and **S3 keeps charging for stored files**. The team lead deletes them in the AWS website, but only after the downloads are checked and backed up. Then sign out:
 
 ```bash
 aws logout --profile zen-glasses
