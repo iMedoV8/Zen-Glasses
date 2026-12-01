@@ -29,24 +29,24 @@ Build the store, live memory, then requests. In each code step, write tests, see
 
 - [x] T005 [US1] Test in `tests/perception/test_gallery.py`, `tests/perception/test_tracker.py` and `tests/perception/test_pipeline.py`, then add `forget` to `perception/tracker.py` and `perception/pipeline.py`. Remove X from both galleries, items, tracks and latest boxes, including after a model switch. Keep other names and start times. `None` clears all.
 - [x] T006 [US1] Test in `tests/perception/test_detect.py` and `tests/perception/test_pipeline.py`, then change `perception/detect.py` and `perception/pipeline.py`: add `refresh_prompts`. Keep words other items or active teaching use. With none, the model gets `"object"` but detects nothing; a real `"object"` item still works. Failures log only their type and retry on the next picture.
-- [ ] T007 [US1] Test in `tests/reminders/test_engine.py` and new `tests/api/test_forget.py`, then change `reminders/engine.py` and `api/live_reminders.py`. Clear X's reminders, last-seen time, unsaved deliveries and queued copies; keep others. Pause a create and an edit after saving but before the engine update. Neither they nor a late delivery can restore X.
-- [ ] T008 [US1] Test in `tests/perception/test_enrolments_service.py`, then add `forget` to `enrolment/items.py`. Stop X's teaching and clear old results with its ID. Keep other teaching. `None` stops all teaching, including starting or saving. Earlier add-to-X requests cannot save later.
-- [ ] T009 [US1] Test in `tests/api/test_forget.py`, then change `api/live_memory.py` and add `api/live_forget.py`: run the plan's jobs in order. Also test with no pipeline or teaching.
+- [x] T007 [US1] Test in `tests/reminders/test_engine.py` and new `tests/api/test_live_forget.py`, then change `reminders/engine.py` and `api/live_reminders.py`. Clear X's reminders, last-seen time, unsaved deliveries and queued copies; keep others. Pause a create and an edit after saving but before the engine update. Neither they nor a late delivery can restore X.
+- [x] T008 [US1] Test in `tests/perception/test_enrolments_service.py`, then add `forget` to `enrolment/items.py`. Stop X's teaching and clear old results with its ID. Keep other teaching. `None` stops all teaching, including starting or saving. Earlier add-to-X requests cannot save later.
+- [x] T009 [US1] Test in `tests/api/test_live_forget.py`, then change `api/live_memory.py` and add `api/live_forget.py`: run the plan's jobs in order. Also test with no pipeline or teaching.
   - Hold `_change_lock` through job 1 and event-loop clean-up, but not file deletion. Run forget requests one at a time.
   - **Teaching race:** pause before and after its database save. X must not return to storage, galleries or results. Repeat for everything with a new item.
   - **Headset:** remove its session, save another item in a new one, then disconnect. Only the new row gets an end time.
   - After a failed save, X still works, but stopped teaching stays stopped. Forget finishes if the client disconnects. Shutdown waits for it; later requests return 503.
-- [ ] T010 [US1] Test in `tests/api/test_forget.py`, then change `api/live.py`: block older pictures.
+- [x] T010 [US1] Test in `tests/api/test_live_forget.py`, then change `api/live.py`: block older pictures.
   - **Picture race:** pause during recognition and while waiting for `send_lock`. The headset gets one empty answer. There is no reminder, audience picture or snapshot, even for another item. The next picture works.
   - **Save race:** a sighting save submitted earlier finishes before job 1; forget includes it. No new sighting save starts while `busy`.
   - A slow audience page gets no later messages from an old batch. Another item's teaching still gets its example. After a failed forget, pictures work. While file deletion is paused, pictures still get answers.
 
 ## Requests and full test
 
-- [ ] T011 [US2] Test in `tests/api/test_forget.py` and `tests/api/test_memory.py`, then add `api/forget.py` and change `api/app.py` and `api/memory.py`. Add the plan's fake methods in `tests/api/conftest.py`.
+- [x] T011 [US2] Test in `tests/api/test_live_forget.py` and `tests/api/test_memory.py`, then add `api/forget.py` and change `api/app.py` and `api/memory.py`. Add the plan's fake methods in `tests/api/conftest.py`.
   - Test pairing, missing memory, invalid/unknown IDs and repeats. Missing, `false`, `1`, `TRUE` and `confirmed=true` change nothing. Check the 409's name, type, counts and person notice.
   - Check both 200 statuses, actual counts and the person notice. Reports and logs contain no names, reminder text or file names. Removed pictures show `snapshot_url: null` and return 404.
-- [ ] T012 [US1] [US4] Finish `test_forget_delete_all` in `tests/api/test_forget.py` with the real store and API, plus fake models. Fix any failures.
+- [x] T012 [US1] [US4] Finish `test_forget_delete_all` in `tests/api/test_live_forget.py` with the real store and API, plus fake models. Fix any failures.
   - For an item, a fake person and everything, find all data first. Then check the database, all file subfolders, memory, live results, a model switch and a restart. Only `entity_counter` may stay after forgetting everything.
   - All three person copies go; allowed pictures stay. Snapshots go at the first start after 7 days, and close-ups with their item. Other items still work. After forgetting everything, pairing, settings and models stay, and teaching works.
 

@@ -15,7 +15,9 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import HTTPConnection
 
 from zen_glasses.api.enrolments import ENROLMENT_PATH, create_enrolment_router
+from zen_glasses.api.forget import create_forget_router
 from zen_glasses.api.live import create_live_router
+from zen_glasses.api.live_forget import LiveForget
 from zen_glasses.api.live_memory import LiveMemory
 from zen_glasses.api.live_reminders import LiveReminders
 from zen_glasses.api.memory import is_memory_path, is_snapshot_path
@@ -130,6 +132,7 @@ def create_app(
     teaching = None
     if memory is not None and pipeline is not None and pipeline.detector is not None and pipeline.models:
         teaching = ItemEnrolments(pipeline, store, memory.save_enrolment, clock=enrolment_clock)
+    forget = LiveForget(reminders.memory, reminders, pipeline, teaching) if reminders is not None else None
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -144,12 +147,12 @@ def create_app(
             yield
         finally:
             try:
-                if teaching is not None:
-                    await teaching.close()
+                if reminders is not None:
+                    await reminders.close()
             finally:
                 try:
-                    if reminders is not None:
-                        await reminders.close()
+                    if teaching is not None:
+                        await teaching.close()
                 finally:
                     if memory is not None:
                         await asyncio.to_thread(memory.close)
@@ -251,8 +254,9 @@ def create_app(
     app.include_router(memory_router)
     app.include_router(reminder_router)
     app.include_router(create_enrolment_router(teaching))
+    app.include_router(create_forget_router(forget))
     app.include_router(
-        create_live_router(settings, pipeline, memory, teaching, reminders),
+        create_live_router(settings, pipeline, memory, teaching, reminders, forget),
         dependencies=[Depends(check_connection), Depends(require_token)],
     )
     return app

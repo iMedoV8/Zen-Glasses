@@ -195,11 +195,12 @@ class PerceptionPipeline:
             capture.registered()
             self._capture = capture
 
-    def clear_capture(self, capture: Capture) -> None:
+    def clear_capture(self, capture: Capture, *, refresh: bool = True) -> None:
         with self._lock:
             if self._capture is capture:
                 self._capture = None
-                self._set_prompts(sorted({item.kind for item in self._items.values()}))
+                if refresh:
+                    self._set_prompts(sorted({item.kind for item in self._items.values()}))
 
     def _active_capture(self) -> Capture | None:
         capture = self._capture
