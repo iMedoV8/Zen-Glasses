@@ -89,7 +89,7 @@ The upload is checked by its type, by size (≤ 2 MB, counted while reading) and
 
 **Name lookup:** try the name as said, then without a leading "my " or "the ". If no match: "I don't know anything called '…' yet."
 
-**Memory answers** (`where_last_seen`, `who_did_i_see`) with the cloud on: send the question and a small list of the matching records' **text** (name, local time, the local answer sentence). If it fails or is slow, use the local sentence. **No snapshots** (spec Choices). The `evidence` field carries snapshot URLs for the page only; they are never sent to the cloud.
+**Memory answers** (`where_last_seen`, `who_did_i_see`) with the cloud on: send the question and a small list of the matching records' **text**: only the asked-about person's or item's name and the local date and time. The local sentence is **not** sent, because it can name other things or people nearby. If it fails or is slow, use the local sentence. **No snapshots** (spec Choices). The `evidence` field carries snapshot URLs for the page only; they are never sent to the cloud.
 
 ### Requests: `api/assistant.py`
 
@@ -101,8 +101,8 @@ The upload is checked by its type, by size (≤ 2 MB, counted while reading) and
 ### Live messages: `api/live.py`
 
 - Send `Assistant` (each reply) and `Cloud` (`sending` before a cloud call, then `idle`, or `unavailable` when off, without a key, or on failure).
-- Send them to the headset and audience pages, using the same queue pattern as enrolment status (`notify`, `live.py:193`).
-- No new message types.
+- `Cloud` states go to the headset and audience pages. `Assistant` replies go to audience pages only, because the headset already gets the HTTP reply. Both use the same queue pattern as enrolment status (`notify`, `live.py:193`).
+- No new message types. `Assistant.source` accepts `cloud_language` as well as `cloud_vision`, so a memory answer written by the cloud language model is labelled too.
 
 ### Settings and database version 7: `memory/database.py`, `memory/store.py`, `config.py`
 
