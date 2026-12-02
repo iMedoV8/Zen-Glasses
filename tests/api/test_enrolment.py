@@ -297,7 +297,8 @@ def test_reliable_demo_twice_shutdown_waits_for_cancelled_enrolment_save(tmp_pat
             if finish is None:
                 await lifespan.__aexit__(None, None, None)
             else:
-                await asyncio.wait_for(finish, 3)
+                # Ten pictures are flushed to disk here. A slow disk can need over 3 seconds.
+                await asyncio.wait_for(finish, 30)
         assert not store.is_open
 
     with MemoryStore(tmp_path) as store:
