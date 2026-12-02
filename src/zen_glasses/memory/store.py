@@ -6,7 +6,7 @@ import sqlite3
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta, tzinfo
+from datetime import UTC, datetime, time, timedelta, tzinfo
 from pathlib import Path
 from threading import Condition, Lock
 from unicodedata import category, normalize
@@ -132,6 +132,14 @@ class LastSeen:
     entity: Entity
     sighting: Sighting | None
     answer: str
+
+
+@dataclass(frozen=True)
+class PersonSeen:
+    entity_id: int
+    name: str
+    first_seen: datetime
+    last_seen: datetime
 
 
 def _named(entity: Entity) -> str:
@@ -741,8 +749,8 @@ class MemoryStore:
             )
 
     def _can_save(self, entity_id: int, seen_at: datetime) -> bool:
-        entity = self._db.execute("SELECT type FROM entity WHERE id = ?", (entity_id,)).fetchone()
-        if entity is None or entity["type"] not in ("item", "person"):
+        entity = self._db.execute("SELECT 1 FROM entity WHERE id = ?", (entity_id,)).fetchone()
+        if entity is None:
             return False
         row = self._db.execute(
             "SELECT seen_at FROM sighting WHERE entity_id = ? AND video_offset IS NULL "
@@ -1001,6 +1009,49 @@ class MemoryStore:
         today = self.clock().astimezone(self._local_tz).date()
         day = "" if seen.date() == today else f" on {seen.day} {MONTHS[seen.month - 1]}"
         return LastSeen(entity, sighting, f"Last seen{day} at {seen:%H:%M}{self._near(sighting)}.")
+
+    def start_of_today(self) -> datetime:
+        zone = self._local_tz
+        today = self.clock().astimezone(zone).date()
+        midnight = datetime.combine(today, time.min, tzinfo=zone)
+
+        def to_utc(value: datetime) -> datetime:
+            if zone is None:
+                # A naive timestamp uses the system's rules and preserves both sides of a gap.
+                return datetime.fromtimestamp(value.timestamp(), UTC)
+            return value.astimezone(UTC)
+
+        start = to_utc(midnight)
+        if start.astimezone(zone).time() == time.min:
+            return start
+
+        # If a clock change skips midnight, find the first instant on today's side of the gap.
+        before = to_utc(midnight.replace(fold=1))
+        while start - before > timedelta(microseconds=1):
+            middle = before + (start - before) // 2
+            if middle.astimezone(zone).date() < today:
+                before = middle
+            else:
+                start = middle
+        return start
+
+    def people_seen_since(self, since: datetime) -> list[PersonSeen]:
+        start = utc_text(since)
+        with self._lock:
+            rows = self._db.execute(
+                """
+                SELECT entity.id, entity.name, MIN(sighting.seen_at), MAX(sighting.seen_at) AS last_seen
+                FROM sighting JOIN entity ON entity.id = sighting.entity_id
+                WHERE entity.type = 'person' AND sighting.video_offset IS NULL AND sighting.seen_at >= ?
+                GROUP BY entity.id
+                ORDER BY last_seen DESC, entity.id
+                """,
+                (start,),
+            ).fetchall()
+        return [
+            PersonSeen(entity_id, name, datetime.fromisoformat(first), datetime.fromisoformat(last))
+            for entity_id, name, first, last in rows
+        ]
 
     def _near(self, sighting: Sighting) -> str:
         nearby = [self.get_entity(other_id) for other_id in sighting.other_entity_ids[:2]]

@@ -24,6 +24,7 @@ from zen_glasses.api.live_video import VIDEO_STOP_SECONDS, load_video_models, st
 from zen_glasses.api.memory import is_memory_path, is_snapshot_path
 from zen_glasses.api.memory import router as memory_router
 from zen_glasses.api.pairing import WAIT_SECONDS, Pairing
+from zen_glasses.api.people import router as people_router
 from zen_glasses.api.reminders import REMINDER_PATH
 from zen_glasses.api.reminders import router as reminder_router
 from zen_glasses.api.startup import restore_items, restore_people
@@ -282,6 +283,7 @@ def create_app(
         return {"token": token}
 
     app.include_router(memory_router)
+    app.include_router(people_router)
     app.include_router(reminder_router)
     app.include_router(create_enrolment_router(teaching))
     app.include_router(create_forget_router(forget))

@@ -805,3 +805,103 @@ def test_faces_learn_on_naming_already_recognised_person_only_saves_ordinary_liv
     with MemoryStore(tmp_path, clock=lambda: when[0]) as store:
         asyncio.run(run(store))
     assert "Made-up person" not in caplog.text and jpg not in caplog.text
+
+
+PEOPLE_SEEN = "/api/people/seen"
+
+
+def test_faces_who_today_api_defaults_to_midnight_and_accepts_inclusive_since(tmp_path):
+    from datetime import timedelta
+    from zoneinfo import ZoneInfo
+
+    from test_memory import make_client
+
+    from zen_glasses.memory.store import NewSession, SeenItem
+
+    midnight = datetime(2026, 12, 1, 22, tzinfo=UTC)
+    before = midnight - timedelta(microseconds=1)
+    with MemoryStore(tmp_path, clock=lambda: NOW, local_tz=ZoneInfo("Africa/Cairo")) as store:
+        person = store.add_entity("Made-up person", "person")
+        yesterday = store.add_entity("Made-up visitor", "person")
+        for entity, when in ((yesterday, before), (person, midnight), (person, NOW)):
+            assert (
+                store.save_sighting(
+                    SeenItem(entity.id, 0.9, (0, 0, 1, 1)),
+                    frame=PICTURE,
+                    seen_at=when,
+                    session=NewSession("phone", "headset", before),
+                    model="sface",
+                )
+                is not None
+            )
+        client, auth = make_client(store)
+        unpaired = client.get(PEOPLE_SEEN)
+        assert unpaired.status_code == 401
+        assert unpaired.headers["cache-control"] == "no-store"
+        for params in ({}, {"since": "2026-12-02T00:00:00+02:00"}):
+            response = client.get(PEOPLE_SEEN, params=params, headers=auth)
+            assert response.status_code == 200
+            assert response.headers["cache-control"] == "no-store"
+            assert response.json() == {
+                "since": utc_text(midnight),
+                "people": [
+                    {
+                        "entity_id": person.id,
+                        "name": person.name,
+                        "first_seen": utc_text(midnight),
+                        "last_seen": utc_text(NOW),
+                    }
+                ],
+            }
+        response = client.get(
+            PEOPLE_SEEN, params={"since": utc_text(midnight + timedelta(microseconds=1))}, headers=auth
+        )
+        assert response.json()["people"] == [
+            {
+                "entity_id": person.id,
+                "name": person.name,
+                "first_seen": utc_text(NOW),
+                "last_seen": utc_text(NOW),
+            }
+        ]
+        future = utc_text(NOW + timedelta(microseconds=1))
+        response = client.get(PEOPLE_SEEN, params={"since": future}, headers=auth)
+        assert response.json() == {"since": future, "people": []}
+
+
+@pytest.mark.parametrize(
+    "since", ["", "Private invalid date", "2026-12-02T00:00:00", "0001-01-01T00:00:00+01:00"]
+)
+def test_faces_who_today_api_rejects_bad_times(tmp_path, since):
+    from test_memory import make_client
+
+    with _store(tmp_path) as store:
+        client, auth = make_client(store)
+        response = client.get(PEOPLE_SEEN, params={"since": since}, headers=auth)
+        assert response.status_code == 422 and response.json()["error"]["code"] == "VALIDATION_ERROR"
+        assert response.headers["cache-control"] == "no-store"
+        assert "Private invalid date" not in response.text
+
+
+def test_faces_who_today_api_handles_closed_store_and_private_query_error(tmp_path, monkeypatch, caplog):
+    from test_memory import make_client
+
+    with _store(tmp_path) as store:
+        client, auth = make_client(store)
+
+        def fail(since):
+            with pytest.raises(RuntimeError, match="no running event loop"):
+                asyncio.get_running_loop()
+            assert since == NOW
+            raise OSError("Private person at /private/picture.jpg")
+
+        monkeypatch.setattr(store, "people_seen_since", fail, raising=False)
+        response = client.get(PEOPLE_SEEN, params={"since": utc_text(NOW)}, headers=auth)
+        assert response.status_code == 503 and response.json()["error"]["code"] == "MODEL_NOT_READY"
+        assert response.headers["cache-control"] == "no-store"
+        assert "OSError" in caplog.text
+        assert "Private person" not in response.text + caplog.text
+        assert "/private/picture.jpg" not in response.text + caplog.text
+    response = client.get(PEOPLE_SEEN, headers=auth)
+    assert response.status_code == 503 and response.json()["error"]["code"] == "MODEL_NOT_READY"
+    assert response.headers["cache-control"] == "no-store"

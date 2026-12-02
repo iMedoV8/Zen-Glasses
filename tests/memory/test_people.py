@@ -348,3 +348,108 @@ def test_faces_name_if_sure_people_share_the_live_ten_second_sighting_rule(store
         assert later.model == original.model and later.seen_at == NOW + timedelta(seconds=10)
     assert len(store.list_sightings()) == 4
     assert len(list(tmp_path.glob("snapshots/*/*.jpg"))) == 4
+
+
+def test_faces_who_today_queries_only_live_people_once_and_keeps_removed_picture(tmp_path):
+    from zen_glasses.memory.store import NewSession, SeenItem
+
+    midnight = datetime(2026, 12, 2, tzinfo=UTC)
+    earlier = midnight - timedelta(microseconds=1)
+    later = midnight + timedelta(minutes=1)
+    newest = midnight + timedelta(minutes=2)
+
+    with MemoryStore(tmp_path, clock=lambda: NOW) as store:
+        first = store.add_entity("Fern", "person")
+        second = store.add_entity("Lake", "person")
+        third = store.add_entity("Vale", "person")
+        video = store.add_entity("Pond", "person")
+        unobserved = store.add_entity("Grove", "person")
+        item = store.add_entity("Torch", "item")
+
+        def save(entity, when, others=()):
+            return store.save_sighting(
+                SeenItem(entity.id, 0.8, (0, 0, 1, 1)),
+                frame=np.zeros((8, 8, 3), dtype=np.uint8),
+                seen_at=when,
+                session=NewSession("phone", "headset", earlier),
+                model="test",
+                others=others,
+            )
+
+        save(unobserved, earlier)
+        save(item, newest)
+        video_row = save(video, newest)
+        store._db.execute("UPDATE sighting SET video_offset = 0 WHERE id = ?", (video_row.id,))
+        save(first, midnight)
+        save(first, newest)
+        save(second, newest)
+        kept = save(third, later, others=(SeenItem(first.id, 0.8, (0, 0, 1, 1)),))
+
+        queries = []
+        store._db.set_trace_callback(queries.append)
+        try:
+            since = midnight.astimezone(timezone(timedelta(hours=5)))
+            rows = store.people_seen_since(since)
+        finally:
+            store._db.set_trace_callback(None)
+        assert len(queries) == 1
+        assert [(row.entity_id, row.name, row.first_seen, row.last_seen) for row in rows] == [
+            (first.id, "Fern", midnight, newest),
+            (second.id, "Lake", newest, newest),
+            (third.id, "Vale", later, later),
+        ]
+        assert all(row.first_seen.tzinfo is UTC and row.last_seen.tzinfo is UTC for row in rows)
+        assert store.people_seen_since(newest + timedelta(microseconds=1)) == []
+        with pytest.raises(ValueError, match="time zone"):
+            store.people_seen_since(midnight.replace(tzinfo=None))
+        store.forget(first.id)
+        assert store.last_sighting(third.id).snapshot_path == f"removed/{kept.id}"
+        assert store.people_seen_since(midnight) == rows[1:]
+
+    with MemoryStore(tmp_path, clock=lambda: NOW) as reopened:
+        assert reopened.people_seen_since(midnight) == rows[1:]
+
+
+@pytest.mark.parametrize(
+    ("zone", "now", "expected"),
+    [
+        ("Asia/Tokyo", "2026-12-01T16:15:00+00:00", "2026-12-01T15:00:00+00:00"),
+        ("America/Los_Angeles", "2026-12-02T01:15:00+00:00", "2026-12-01T08:00:00+00:00"),
+        ("America/New_York", "2026-03-09T03:59:59+00:00", "2026-03-08T05:00:00+00:00"),
+        ("America/New_York", "2026-03-09T04:00:00+00:00", "2026-03-09T04:00:00+00:00"),
+        ("America/New_York", "2026-11-02T04:59:59+00:00", "2026-11-01T04:00:00+00:00"),
+        ("America/New_York", "2026-11-02T05:00:00+00:00", "2026-11-02T05:00:00+00:00"),
+        ("America/Sao_Paulo", "2018-11-04T14:00:00+00:00", "2018-11-04T03:00:00+00:00"),
+    ],
+)
+def test_faces_who_today_starts_at_local_midnight(tmp_path, zone, now, expected):
+    from zoneinfo import ZoneInfo
+
+    with MemoryStore(tmp_path, clock=lambda: datetime.fromisoformat(now), local_tz=ZoneInfo(zone)) as store:
+        start = store.start_of_today()
+        assert start.tzinfo is UTC and start == datetime.fromisoformat(expected)
+
+
+def test_faces_who_today_uses_system_time_zone_rules_for_that_date(tmp_path):
+    program = textwrap.dedent("""
+        import os
+        import time
+        from datetime import datetime
+        from pathlib import Path
+
+        from zen_glasses.memory.store import MemoryStore
+
+        for zone, now, expected in (
+            ("America/New_York", "2026-03-08T15:00:00+00:00", "2026-03-08T05:00:00+00:00"),
+            ("America/New_York", "2026-11-01T15:00:00+00:00", "2026-11-01T04:00:00+00:00"),
+            ("America/Sao_Paulo", "2018-11-04T14:00:00+00:00", "2018-11-04T03:00:00+00:00"),
+        ):
+            os.environ["TZ"] = zone
+            time.tzset()
+            with MemoryStore(Path.cwd(), clock=lambda: datetime.fromisoformat(now)) as store:
+                assert store.start_of_today().isoformat() == expected
+        """)
+    result = subprocess.run(
+        [sys.executable, "-c", program], cwd=tmp_path, capture_output=True, text=True, timeout=20
+    )
+    assert result.returncode == 0, result.stderr
