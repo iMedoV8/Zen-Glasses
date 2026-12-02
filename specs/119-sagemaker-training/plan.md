@@ -20,7 +20,7 @@ back home: check hashes → reproduce validation → report every run, including
 | 1. Code | Launcher and job script, tested with a fake AWS client. The pull request is reviewed and merged. No AWS calls | Normal pull request rules |
 | 2. Account | The user already has an account with free credits. It is on the **Paid** plan (checked on 2026-11-30). **First, the user checks the credits' expiry date and covered services.** The user then sets up private storage and limited permissions (done by Claude on 2026-11-30, when the team lead asked), checks AWS's terms, asks for quotas and adds billing alerts. **Storage may cost money** | The user approves any cost first |
 | 3. Paid test | One short job on each computer type being compared. No results are used to choose a model | Team lead approves each plan and its highest cost |
-| 4. Rung 4 check and rung 5 | Approve the rung 4 check and rung 5 searches together, and any full runs. Then choose the winner using validation. Approve its folds or seeds separately | Team lead, before each batch of jobs |
+| 4. Rung 4 check and rung 5 | The rung 4 check was approved and run first. Then approve rung 5 in three groups ([task 125](../125-rung5-tuned-configs/spec.md)): the 5 searches, the code upload and 5 full runs, then the winner's folds and seeds. Each job keeps its own exact plan and one-time approval. Choose the winner using validation | Team lead, before each batch of jobs |
 | 5. Rung 6 | Set the rung 5 winner's loss in the rung 6 configs and choose the computer. Approve the searches, full runs, and the winner's folds or seeds in separate batches | Team lead, before each batch of jobs |
 
 Rung 4 on the Legion can continue while steps 0 to 3 happen. **No step is approved just because an earlier one was.**
@@ -45,7 +45,7 @@ The price comes from AWS's current calculator for the exact Region and computer.
 
 `highest planned job cost = jobs × hours allowed for each job × price per hour`
 
-The user then adds the other costs: pictures and results in S3, requests, data downloaded, logs, and taxes. The team lead approves a highest amount for **each batch** and one **total** amount. The launcher refuses above either amount, counts completed and running jobs, and shows how it worked out the total. It cannot see charges that were not entered or have not reached the bill, so the user must check the actual bill before each batch. Billing alerts are extra warnings, not a hard stop.
+The user then adds the other costs: pictures and results in S3, requests, data downloaded, logs, and taxes. The team lead approves a highest amount for **each batch** and one **total** amount. The launcher refuses above either amount, counts completed and running jobs, and shows how it worked out the total. It cannot see charges that were not entered or have not reached the bill, so the user must check the actual bill before each batch. For rung 5, the team lead chose to check it before each of its three groups instead ([task 125](../125-rung5-tuned-configs/spec.md)). Billing alerts are extra warnings, not a hard stop.
 
 **Not yet known:** when the credits expire, whether they cover SageMaker, how long validation takes on the GPU, the real cost, or whether versions that were not tested fit. [research.md](research.md) has the paid tests' results. The training times estimated from them do not include validation.
 

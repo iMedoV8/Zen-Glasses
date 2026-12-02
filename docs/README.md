@@ -116,7 +116,7 @@ Laptop browser (/memory page) ◀── items, people, timeline, reminders, forg
 | Pages | Plain HTML, CSS and JavaScript served by the brain; Streamlit for experiments | The pages need no build step; the iPhone opens the headset page as a Home Screen web app; Streamlit is a quick app for trying experiments |
 | Quality | ruff, pytest, gitleaks, GitHub Actions | Style checks, tests, a secret scanner, automatic checks on every pull request |
 
-Still open: **which cloud company** (quick test "Cloud provider": Gemini or Groq). The backbone is DINOv3-small ([Decision 2](design.md#decisions)); quick test "Backbone" still compares it with DINOv2-small. Training runs in Kaggle or Colab notebooks or on the Legion laptop. Amazon SageMaker is approved for rungs 5 and 6, but no paid job has run ([Decision 11](design.md#decisions); [plan](../specs/119-sagemaker-training/plan.md)).
+Still open: **which cloud company** (quick test "Cloud provider": Gemini or Groq). The backbone is DINOv3-small ([Decision 2](design.md#decisions)); quick test "Backbone" still compares it with DINOv2-small. Training runs in Kaggle or Colab notebooks or on the Legion laptop. Amazon SageMaker (paid) runs the rung 4 check and rungs 5 and 6; the rung 4 check and rung 5's five searches have run there ([Decision 11](design.md#decisions); [plan](../specs/119-sagemaker-training/plan.md)).
 
 ## Starting the brain
 
@@ -410,7 +410,7 @@ uv run --no-sync python -m zen_glasses.sagemaker.launch download JOB --out RESUL
 
 **If the launcher says "check this one"**, AWS did not confirm whether the job started. Run `status --start`, and look at the training jobs in the SageMaker website. If the job is there, stop it or let it finish. If it is not there after several minutes, the launcher still refuses new jobs, to be safe. The team lead can then change `"pending"` to `"failed"` in that job's file in `~/.zen-glasses/sagemaker/jobs/`. Its cost still counts toward the total.
 
-**8. Finish.** Check AWS's bill before each new batch, and report the real cost. The launcher never deletes anything, and **S3 keeps charging for stored files**. The team lead deletes them in the AWS website, but only after the downloads are checked and backed up. Then sign out:
+**8. Finish.** Check AWS's bill before each new batch, and report the real cost. For rung 5, the team lead checks it before each of the three approval groups instead ([task 125](../specs/125-rung5-tuned-configs/spec.md)). The launcher never deletes anything, and **S3 keeps charging for stored files**. The team lead deletes them in the AWS website, but only after the downloads are checked and backed up. Then sign out:
 
 ```bash
 aws logout --profile zen-glasses

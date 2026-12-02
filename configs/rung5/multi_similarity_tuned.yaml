@@ -1,0 +1,42 @@
+# rung5/multi_similarity.yaml with the settings of search trial 17 (see specs/125-rung5-tuned-configs).
+data_dir: datasets/sop
+run_name: rung5_multi_similarity_tuned
+rung: 5
+method: fine_tune
+splits:
+  train: splits/sop_v1/train.txt
+  val: splits/sop_v1/val.txt
+  test: splits/sop_v1/test.txt
+label_rule: sop_product
+eval_protocol: leave_one_out
+image_size: 224
+backbone: {name: dinov3_small, pretrained: true}
+model: {unfreeze_blocks: 2, embed_dim: 128}
+training:
+  loss: multi_similarity
+  loss_params: {alpha: 3.153637002096385, beta: 42.86914059017915, base: 0.32294995528952886, epsilon: 0.1}
+  margin: 0.2
+  miner: none
+  augment: standard
+  batch: {p: 16, k: 4}
+  batches_per_epoch: null
+  epochs: 20
+  patience: 3
+  lr: {head: 1.0e-3, backbone: 9.913112451751016e-05}
+  weight_decay: 0.08668882340806203
+  schedule: {kind: cosine, warmup_epochs: 1}
+  mixed_precision: bf16
+  seed: 0
+search:
+  trials: 20
+  subset: 0.3
+  epochs: 3
+  seed: 0
+  split: val
+  space:
+    lr.backbone: {type: log_float, low: 1.0e-6, high: 1.0e-4}
+    training.weight_decay: {type: float, low: 0.01, high: 0.1}
+    training.batch.p: {type: choice, values: [16, 32, 64]}
+    loss_params.alpha: {type: float, low: 1, high: 5}
+    loss_params.beta: {type: float, low: 20, high: 60}
+    loss_params.base: {type: float, low: 0.3, high: 0.7}
