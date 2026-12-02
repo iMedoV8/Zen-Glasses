@@ -1,0 +1,40 @@
+# rung5/supcon.yaml with the settings of search trial 16 (see specs/125-rung5-tuned-configs).
+data_dir: datasets/sop
+run_name: rung5_supcon_tuned
+rung: 5
+method: fine_tune
+splits:
+  train: splits/sop_v1/train.txt
+  val: splits/sop_v1/val.txt
+  test: splits/sop_v1/test.txt
+label_rule: sop_product
+eval_protocol: leave_one_out
+image_size: 224
+backbone: {name: dinov3_small, pretrained: true}
+model: {unfreeze_blocks: 2, embed_dim: 128}
+training:
+  loss: supcon
+  loss_params: {temperature: 0.20259167847675252}
+  margin: 0.2
+  miner: none
+  augment: standard
+  batch: {p: 32, k: 4}
+  batches_per_epoch: null
+  epochs: 20
+  patience: 3
+  lr: {head: 1.0e-3, backbone: 9.071181703664767e-05}
+  weight_decay: 0.08675068814283467
+  schedule: {kind: cosine, warmup_epochs: 1}
+  mixed_precision: bf16
+  seed: 0
+search:
+  trials: 20
+  subset: 0.3
+  epochs: 3
+  seed: 0
+  split: val
+  space:
+    lr.backbone: {type: log_float, low: 1.0e-6, high: 1.0e-4}
+    training.weight_decay: {type: float, low: 0.01, high: 0.1}
+    training.batch.p: {type: choice, values: [16, 32, 64]}
+    loss_params.temperature: {type: float, low: 0.03, high: 0.3}
