@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import timedelta
+from pathlib import Path
 from time import monotonic
 from typing import Literal
 
@@ -28,6 +29,7 @@ from zen_glasses.assistant.commands import (
     WhoDidISee,
     parse_command,
 )
+from zen_glasses.assistant.speech import LocalSpeech, SpeechToText, SpeechUnavailable
 from zen_glasses.enrolment.items import ItemEnrolments, MissingItem, TeachingBusy
 from zen_glasses.memory.store import Entity, MemoryStore, NameTaken, _named
 from zen_glasses.perception.pipeline import ModelNotReady
@@ -51,6 +53,7 @@ class Reply:
     evidence: list[dict] | None = None
     source: Literal["cloud_language", "cloud_vision"] | None = None
     trained_by: Literal["pretrained"] | None = None
+    heard: str | None = None
 
 
 @dataclass(frozen=True)
@@ -74,6 +77,7 @@ class Assistant:
         cloud_enabled: bool = True,
         cloud_timeout: float = 5.0,
         push: Callable[[dict], None] = lambda _: None,
+        local_speech: LocalSpeech | None = None,
     ):
         self.store = store
         self.reminders = reminders
@@ -88,6 +92,9 @@ class Assistant:
         self._cloud_state: CloudState | None = None
         self._waiting: _WaitingForget | None = None
         self._turn = asyncio.Lock()
+        self.speech = SpeechToText(
+            self.cloud, local_speech, self._cloud_is_usable, cloud_timeout, call_cloud=self._call_cloud
+        )
 
     async def set_cloud_enabled(self, enabled: bool) -> None:
         await asyncio.to_thread(self.store.set_setting, "cloud_enabled", "true" if enabled else "false")
@@ -137,32 +144,45 @@ class Assistant:
 
     async def handle_text(self, text: str) -> Reply:
         async with self._turn:
-            waiting = self._waiting
-            self._waiting = None
-            name, path, ok = None, None, False
+            return await self._handle_text(text)
+
+    async def handle_audio(self, audio: Path) -> Reply:
+        async with self._turn:
             try:
-                answer = rules.yes_or_no(text) if waiting and self.clock() < waiting.deadline else None
-                if waiting is not None and answer is not None:
-                    name, path = "forget", "rules"
-                    reply, ok = await self._confirm_forget(waiting, answer)
+                text, _ = await self.speech.transcribe(audio)
+            except SpeechUnavailable:
+                return Reply("I can't understand speech right now. You can type instead.")
+            if not text:
+                return Reply("Sorry, I didn't catch that.")
+            return replace(await self._handle_text(text), heard=text)
+
+    async def _handle_text(self, text: str) -> Reply:
+        waiting = self._waiting
+        self._waiting = None
+        name, path, ok = None, None, False
+        try:
+            answer = rules.yes_or_no(text) if waiting and self.clock() < waiting.deadline else None
+            if waiting is not None and answer is not None:
+                name, path = "forget", "rules"
+                reply, ok = await self._confirm_forget(waiting, answer)
+            else:
+                command, path = await self._understand(text)
+                if command is None:
+                    reply = Reply(NOT_UNDERSTOOD)
                 else:
-                    command, path = await self._understand(text)
-                    if command is None:
-                        reply = Reply(NOT_UNDERSTOOD)
-                    else:
-                        name = command.tool
-                        reply, ok = await self._run(command, text)
-            finally:
-                await asyncio.to_thread(self.store.log_command, name, path, ok)
-            message = AssistantMessage(
-                reply=reply.reply,
-                speak=reply.speak,
-                evidence=reply.evidence,
-                source=reply.source,
-                trained_by=reply.trained_by,
-            )
-            self.push(message.model_dump(exclude_none=True))
-            return replace(reply, command=name, path=path)
+                    name = command.tool
+                    reply, ok = await self._run(command, text)
+        finally:
+            await asyncio.to_thread(self.store.log_command, name, path, ok)
+        message = AssistantMessage(
+            reply=reply.reply,
+            speak=reply.speak,
+            evidence=reply.evidence,
+            source=reply.source,
+            trained_by=reply.trained_by,
+        )
+        self.push(message.model_dump(exclude_none=True))
+        return replace(reply, command=name, path=path)
 
     def _lookup(self, name: str) -> Entity | None:
         entity = self.store.get_entity_by_name(name)

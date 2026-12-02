@@ -8,6 +8,7 @@ import uvicorn
 from zen_glasses.api.app import create_app
 from zen_glasses.api.pairing import Pairing
 from zen_glasses.assistant.cloud import load_api_key, make_cloud
+from zen_glasses.assistant.speech import WhisperSpeech
 from zen_glasses.config import load_settings
 from zen_glasses.memory.database import MemoryStartError
 from zen_glasses.memory.store import MemoryStore
@@ -20,6 +21,20 @@ class _WebSocketLogFilter(logging.Filter):
             client, path, *rest = record.args
             record.args = (client, path.partition("?")[0], *rest)
         return True
+
+
+def _load_laptop_speech() -> WhisperSpeech | None:
+    model_dir = Path("artifacts/whisper-small")
+    if not model_dir.is_dir():
+        print("laptop speech: not loaded (FileNotFoundError)", flush=True)
+        return None
+    try:
+        speech = WhisperSpeech(model_dir)
+    except Exception as exc:
+        print(f"laptop speech: not loaded ({type(exc).__name__})", flush=True)
+        return None
+    print("laptop speech: ready", flush=True)
+    return speech
 
 
 def main() -> None:
@@ -40,6 +55,7 @@ def main() -> None:
         api_key = load_api_key()
         print("cloud key: set" if api_key else "cloud key: not set", flush=True)
         cloud = make_cloud(api_key)
+        local_speech = _load_laptop_speech() if settings.detections == "real" else None
         pairing = Pairing(announce=lambda code: print(f"Pairing code: {code}", flush=True))
         pipeline = None
         if settings.detections == "real":
@@ -48,7 +64,9 @@ def main() -> None:
             pipeline = load_recognition()
             if pipeline is not None:
                 load_faces(pipeline, settings.face_threshold)
-        app = create_app(settings, pairing, pipeline=pipeline, store=store, cloud=cloud)
+        app = create_app(
+            settings, pairing, pipeline=pipeline, store=store, cloud=cloud, local_speech=local_speech
+        )
         server_log = logging.getLogger("uvicorn.error")
         log_filter = _WebSocketLogFilter()
         server_log.addFilter(log_filter)

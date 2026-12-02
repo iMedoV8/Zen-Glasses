@@ -32,6 +32,7 @@ from zen_glasses.api.startup import restore_items, restore_people
 from zen_glasses.api.videos import create_video_router, is_video_path
 from zen_glasses.assistant.cloud import CloudClient
 from zen_glasses.assistant.service import Assistant
+from zen_glasses.assistant.speech import LocalSpeech, VoiceUploads
 from zen_glasses.config import BrainSettings
 from zen_glasses.enrolment.items import ItemEnrolments
 from zen_glasses.memory.store import MemoryStore
@@ -130,6 +131,7 @@ def create_app(
     pipeline: PerceptionPipeline | None = None,
     store: MemoryStore | None = None,
     cloud: CloudClient | None = None,
+    local_speech: LocalSpeech | None = None,
     enrolment_clock: Callable[[], float] = monotonic,
     reminder_clock: Callable[[], float] = monotonic,
     video_model_loader: Callable[[PerceptionPipeline], VideoModels | None] = load_video_models,
@@ -143,10 +145,13 @@ def create_app(
     if memory is not None and pipeline is not None and pipeline.detector is not None and pipeline.models:
         teaching = ItemEnrolments(pipeline, store, memory.save_enrolment, clock=enrolment_clock)
     forget = LiveForget(reminders.memory, reminders, pipeline, teaching) if reminders is not None else None
+    uploads = VoiceUploads(store.data_dir) if store is not None else None
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         try:
+            if uploads is not None and store.is_open:
+                await asyncio.to_thread(uploads.clean_leftovers)
             if reminders is not None and store.is_open:
                 await reminders.load()
             if pipeline is not None and store is not None and store.is_open:
@@ -206,6 +211,7 @@ def create_app(
             lambda: app.state.video_jobs,
             cloud=cloud,
             cloud_enabled=settings.cloud_enabled,
+            local_speech=local_speech,
         )
         if store is not None and reminders is not None and forget is not None
         else None
@@ -258,6 +264,7 @@ def create_app(
             },
             "database": "ready" if database is not None and database.is_open else "not_loaded",
             "detections": settings.detections,
+            "speech": "ready" if local_speech is not None else "not_loaded",
         }
 
     @app.get("/api/models")
@@ -304,7 +311,7 @@ def create_app(
     app.include_router(reminder_router)
     app.include_router(create_enrolment_router(teaching))
     app.include_router(create_forget_router(forget))
-    app.include_router(create_assistant_router(assistant))
+    app.include_router(create_assistant_router(assistant, uploads))
     app.include_router(create_video_router(pipeline))
     app.include_router(
         create_live_router(settings, pipeline, memory, teaching, reminders, forget, assistant),

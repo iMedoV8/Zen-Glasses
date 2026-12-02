@@ -207,6 +207,7 @@ class MemoryStore:
         local_tz: tzinfo | None = None,
     ):
         data_dir = Path(data_dir).absolute()
+        self._data_dir = data_dir
         self.clock = clock
         self._local_tz = local_tz
         self._lock = Lock()
@@ -282,6 +283,10 @@ class MemoryStore:
 
     def __exit__(self, *exc):
         self.close()
+
+    @property
+    def data_dir(self) -> Path:
+        return self._data_dir
 
     @property
     def is_open(self) -> bool:

@@ -30,6 +30,10 @@ snapshots/
 *.mp3
 *.m4a
 *.flac
+*.webm
+*.ogg
+*.opus
+*.aac
 *.db
 *.sqlite
 *.sqlite3

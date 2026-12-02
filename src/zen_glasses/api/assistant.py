@@ -1,13 +1,20 @@
-"""The paired requests for typed commands and the cloud switch."""
+"""The paired requests for commands and the cloud switch."""
 
 from dataclasses import asdict
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException
+from anyio import CancelScope
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, StringConstraints
+from starlette.datastructures import UploadFile
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from zen_glasses.api.videos import _decimal, _over_limit
 from zen_glasses.assistant.service import Assistant, Reply
+from zen_glasses.assistant.speech import MAX_UPLOAD_BYTES, AudioTooLarge, InvalidAudio, VoiceUploads
+
+MAX_VOICE_BODY_BYTES = MAX_UPLOAD_BYTES + 16 * 1024
 
 
 class ChatRequest(BaseModel):
@@ -22,7 +29,32 @@ class CloudSetting(BaseModel):
     cloud_enabled: bool
 
 
-def create_assistant_router(assistant: Assistant | None) -> APIRouter:
+def _reply_json(reply: Reply, *, include_heard: bool = False) -> JSONResponse:
+    payload = asdict(reply)
+    if payload["source"] is None:
+        del payload["source"], payload["trained_by"]
+    if not include_heard:
+        del payload["heard"]
+    return JSONResponse(payload)
+
+
+def _check_voice_length(request: Request) -> None:
+    lengths = request.headers.getlist("content-length")
+    chunked = any(
+        coding.strip().casefold() == "chunked"
+        for value in request.headers.getlist("transfer-encoding")
+        for coding in value.split(",")
+    )
+    if not lengths or chunked:
+        raise HTTPException(411, "Send a Content-Length for the audio upload.")
+    digits = _decimal(lengths)
+    if digits is None:
+        raise HTTPException(422, "Send one non-negative whole number for Content-Length.")
+    if _over_limit(digits, MAX_VOICE_BODY_BYTES):
+        raise HTTPException(413, "The audio upload is too large.")
+
+
+def create_assistant_router(assistant: Assistant | None, uploads: VoiceUploads | None) -> APIRouter:
     router = APIRouter()
 
     def require_assistant() -> Assistant:
@@ -32,10 +64,53 @@ def create_assistant_router(assistant: Assistant | None) -> APIRouter:
 
     @router.post("/api/assistant/chat", response_model=Reply)
     async def chat(request: ChatRequest) -> JSONResponse:
-        reply = asdict(await require_assistant().handle_text(request.text))
-        if reply["source"] is None:
-            del reply["source"], reply["trained_by"]
-        return JSONResponse(reply)
+        return _reply_json(await require_assistant().handle_text(request.text))
+
+    @router.post(
+        "/api/assistant/voice",
+        response_model=Reply,
+        openapi_extra={
+            "requestBody": {
+                "required": True,
+                "content": {
+                    "multipart/form-data": {
+                        "schema": {
+                            "type": "object",
+                            "required": ["audio"],
+                            "properties": {"audio": {"type": "string", "format": "binary"}},
+                        }
+                    }
+                },
+            }
+        },
+    )
+    async def voice(request: Request) -> JSONResponse:
+        _check_voice_length(request)
+        service = require_assistant()
+        if uploads is None:
+            raise HTTPException(503, "The memory database is not ready.")
+        try:
+            form = await request.form(max_files=1, max_fields=1)
+        except StarletteHTTPException as exc:
+            if exc.status_code != 400:
+                raise
+            raise HTTPException(422, "Send exactly one audio file in the audio field.") from None
+        try:
+            audio = form.get("audio")
+            if len(form.multi_items()) != 1 or not isinstance(audio, UploadFile):
+                raise HTTPException(422, "Send exactly one audio file in the audio field.")
+            async with uploads.save(audio) as path:
+                reply = await service.handle_audio(path)
+        except AudioTooLarge as exc:
+            raise HTTPException(413, str(exc)) from None
+        except InvalidAudio as exc:
+            raise HTTPException(415, str(exc)) from None
+        except OSError:
+            raise HTTPException(503, "The audio upload could not be stored or removed.") from None
+        finally:
+            with CancelScope(shield=True):
+                await form.close()
+        return _reply_json(reply, include_heard=True)
 
     @router.put("/api/settings/cloud")
     async def set_cloud(request: CloudSetting) -> CloudSetting:

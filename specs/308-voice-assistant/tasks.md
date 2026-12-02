@@ -29,8 +29,8 @@ Tests come before the code they check, and each new test is seen failing first. 
 
 ## Voice
 
-- [ ] T014 Tests: upload type, size and first-bytes checks; cloud speech first, then the laptop backup after 5 s or an error; the audio file and folder are gone after success, every error, a timeout and a cancellation; empty text; no request-chosen file names; logs never contain the words (`voice-speech-to-text`)
-- [ ] T015 Code: `assistant/speech.py`, `POST /api/assistant/voice`; `.gitignore` and the hygiene test cover webm, ogg, opus and aac
+- [X] T014 Tests: upload type, size and first-bytes checks; cloud speech first, then the laptop backup after 5 s or an error; the audio file and folder are gone after success, every error, a timeout and a cancellation; empty text; no request-chosen file names; logs never contain the words (`voice-speech-to-text`)
+- [X] T015 Code: `assistant/speech.py`, `POST /api/assistant/voice`; `.gitignore` and the hygiene test cover webm, ogg, opus and aac
 
 ## Check and finish
 
