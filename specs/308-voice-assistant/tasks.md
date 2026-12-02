@@ -9,9 +9,9 @@ Tests come before the code they check, and each new test is seen failing first. 
 
 ## Commands and rules
 
-- [ ] T003 Tests: every command model accepts good details and rejects unknown tools, extra fields and bad values; `TOOL_SCHEMAS` matches the models (`voice-fixed-commands`)
-- [ ] T004 Tests: every demo phrase and its variants give the right command through the rules; 20 hostile and 20 no-command sentences give nothing; yes/no reading (`voice-fallback-parser`)
-- [ ] T005 Code: `assistant/commands.py`, `assistant/rules.py`
+- [X] T003 Tests: every command model accepts good details and rejects unknown tools, extra fields and bad values; `TOOL_SCHEMAS` matches the models (`voice-fixed-commands`)
+- [X] T004 Tests: every demo phrase and its variants give the right command through the rules; 20 hostile and 20 no-command sentences give nothing; yes/no reading (`voice-fallback-parser`)
+- [X] T005 Code: `assistant/commands.py`, `assistant/rules.py`
 
 ## The assistant with typing
 
