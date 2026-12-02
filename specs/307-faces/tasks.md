@@ -64,7 +64,7 @@ Build the models, storage, recognition and teaching first. Then add sightings, r
 
 ## Forget
 
-- [ ] T011 [US6] Test in new `tests/api/test_people_forget.py`, and extend `test_forget_delete_all` in `tests/memory/test_forget.py` and `tests/api/test_live_forget.py`. Then change `memory/store.py` and `perception/pipeline.py`. If another file must change, stop and report it first.
+- [x] T011 [US6] Test in new `tests/api/test_people_forget.py`, and extend `test_forget_delete_all` in `tests/memory/test_forget.py` and `tests/api/test_live_forget.py`. Then change `memory/store.py` and `perception/pipeline.py`. If another file must change, stop and report it first.
   - Forget a person with fingerprints, sightings, reminders, their own pictures, and items' and other people's pictures that list them. Delete their data and those pictures. Keep the other people and items, and their sightings, with a removed-picture marker. Keep unlisted pictures and items' close-ups.
   - The fingerprint counts are right in both the question and the report. No face data remains in the gallery, tracks or latest boxes, or after a restart.
   - Pause before and after the fingerprint, before the commit and before the live update. If forget cancels teaching before the last `may_commit` check, nothing is saved. Otherwise, forget waits and removes what was just saved, from both the database and live recognition. Teaching, old pictures, reminders and audience copies cannot bring the person back.

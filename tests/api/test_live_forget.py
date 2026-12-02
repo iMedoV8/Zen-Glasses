@@ -1395,3 +1395,64 @@ def test_forget_cancelled_request_continues_after_unexpected_file_error(reminder
             assert "RuntimeError" in caplog.text and "private file" not in caplog.text
 
     asyncio.run(run())
+
+
+def test_forget_delete_all_erases_two_taught_people_and_item_in_memory_and_after_restart(
+    tmp_path, monkeypatch
+):
+    from test_enrolment import picture
+    from test_live_people import OTHER, _PeopleLive, _save_item, _save_person, _store
+    from test_live_people import _pipeline as pipeline_with_faces
+
+    jpeg = picture()
+
+    async def run(store, patch, *, erase):
+        pipeline = pipeline_with_faces()
+        patch.setattr(pipeline.detector, "set_prompts", lambda _: None)
+        brain = _PeopleLive(store, pipeline, patch)
+        async with brain.app.router.lifespan_context(brain.app), brain.client, brain.socket() as headset:
+            for _ in range(3):
+                answer = await brain.picture(headset, jpeg)
+                await brain.drain_memory()
+
+            if erase:
+                assert [row["state"] for row in answer["items"]] == ["confirmed"] * 3
+                assert len(pipeline.faces.latest) == len(pipeline.faces.tracker._tracks) == 2
+                assert len(pipeline._latest) == len(pipeline._tracker._tracks) == 1
+                preview = await brain.client.post(RESET)
+                assert preview.status_code == 409
+                expected = {
+                    "entities": 3,
+                    "fingerprints": 21,
+                    "sightings": 3,
+                    "reminders": 0,
+                    "other_sightings_without_picture": 0,
+                }
+                assert preview.json()["error"]["details"]["counts"] == {**expected, "files": 4}
+                response = await brain.client.post(RESET, params={"confirm": "true"})
+                assert response.status_code == 200
+                assert response.json()["counts"] == {**expected, "sessions": 1}
+                assert response.json()["files"] == {"deleted": 4, "missing": 0, "left": 0}
+                assert pipeline.faces.tracker._tracks == pipeline.faces.latest == {}
+                assert pipeline._tracker._tracks == pipeline._latest == {}
+                answer = await brain.picture(headset, jpeg)
+
+            assert [(row["type"], row["state"]) for row in answer["items"]] == [("person", "unknown")] * 2
+            assert all(row["entity_id"] is None for row in answer["items"])
+            assert pipeline.faces.names == pipeline._items == {}
+            assert len(pipeline.faces.gallery._entities) == len(pipeline.faces.gallery._vectors) == 0
+            assert all(len(model.gallery._entities) == 0 for model in pipeline.models.values())
+            assert store._db.execute("SELECT * FROM face_example").fetchall() == []
+            assert store._db.execute("SELECT * FROM example").fetchall() == []
+            assert store._db.execute("SELECT * FROM entity").fetchall() == []
+            assert store.list_sightings() == []
+            assert not list(tmp_path.rglob("*.jpg"))
+
+    with monkeypatch.context() as patch, _store(tmp_path) as store:
+        _save_person(store, "Fern")
+        _save_person(store, "Lake", OTHER)
+        _save_item(store)
+        assert store._db.execute("SELECT COUNT(*) FROM face_example").fetchone()[0] == 20
+        asyncio.run(run(store, patch, erase=True))
+    with monkeypatch.context() as patch, _store(tmp_path) as store:
+        asyncio.run(run(store, patch, erase=False))

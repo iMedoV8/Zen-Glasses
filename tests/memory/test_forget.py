@@ -367,3 +367,28 @@ def test_forget_delete_all_file_sweep_leaves_unrelated_rows_and_protected_folder
     assert not empty.exists() and not temporary.exists()
     assert nonempty.is_dir() and linked.is_symlink() and current.is_dir() and referenced.is_dir()
     assert outside_file.read_bytes() == b"keep"
+
+
+def test_forget_delete_all_counts_and_erases_both_people_and_item_fingerprints(store, tmp_path):
+    from zen_glasses.perception.fingerprints import FACE_EXAMPLES, fingerprint_bytes
+
+    item = _teach(store, "Copper bottle")
+    for name, vector in zip(("Fern", "Lake"), np.eye(128, dtype=np.float32)[:2], strict=True):
+        person = store.save_person(name, None, "test-face-key", [fingerprint_bytes(vector)] * FACE_EXAMPLES)
+        assert _see(store, person, item) is not None
+    face_count = store._db.execute("SELECT COUNT(*) FROM face_example").fetchone()[0]
+    assert face_count == 20
+    expected = face_count + len(store.example_rows(item.id))
+    assert expected == 22
+    assert store.forget_preview(None).counts == _preview_counts(3, expected, 2, files=3)
+    result = store.forget(None)
+    assert result.counts == _actual_counts(3, expected, 2, sessions=2)
+    assert store._db.execute("SELECT * FROM face_example").fetchall() == []
+    assert store._db.execute("SELECT * FROM entity").fetchall() == []
+    assert store.list_sightings() == []
+    assert store._clean_up_files(result.paths) == {"deleted": 3, "missing": 0, "left": 0}
+
+    store.close()
+    with MemoryStore(tmp_path, clock=lambda: NOW) as reopened:
+        assert reopened._db.execute("SELECT * FROM face_example").fetchall() == []
+        assert reopened.people_with_fingerprints("test-face-key") == ([], 0, 0)
