@@ -36,7 +36,7 @@ One strict Pydantic model per command (`extra="forbid"`), with `tool: Literal[..
 
 ### Rules: `assistant/rules.py`
 
-`parse(text) -> Command | None` and `yes_or_no(text) -> bool | None`. Lower-case, trim, drop end punctuation and a leading "zen", then match patterns in order. "Remind me to X when I see Y" and "Remind me to ask Y about X" both give `add_reminder(name=Y, text=…)`. Names drop a leading "my" or "the" only for lookup (see Running). Every demo phrase is a test case. "Yes" means only `yes`, `yes please`, `yes delete it` or `confirm`. "No" means `no`, `cancel` or `stop`.
+`parse(text) -> Command | None` and `yes_or_no(text) -> bool | None`. Lower-case, trim, drop end punctuation and a leading "zen", then match patterns in order. "Remind me to X when I see Y" and "Remind me to ask Y about X" both give `add_reminder(name=Y, text=…)`. Names drop a leading "my" or "the" only for lookup (see Running). Every demo phrase is a test case. "Yes" means only `yes`, `yes please`, `yes delete it`, `yes, delete it` or `confirm`. "No" means `no`, `no thanks`, `cancel` or `stop`. A person's name that is only an everyday word ("great", "fine", "okay" and similar) gives no command.
 
 ### Cloud: `assistant/cloud.py` (the only code that talks to the cloud)
 
