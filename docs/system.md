@@ -132,9 +132,9 @@ class AskService:  # assistant/ask.py
 | `POST /api/enrolments` · `GET /api/enrolments/{id}` | Start teaching an item or person; check progress | `teach-start`, `teach-no-retraining`, `faces-learn-on-naming` |
 | `GET /api/entities/{id}/last-seen` | Last sighting with snapshot | `where-last-seen` |
 | `GET /api/sightings?entity_id&type&since&until&limit` | Sightings list | `screen-memory-page` |
-| `GET /api/people/seen?since` | Who did I see (default: since midnight) | `faces-who-today` |
+| `GET /api/people/seen?since` | People seen live since a time, by default since local midnight | `faces-who-today` |
 | `GET /api/did-i?entity_id&since` | Up-close events | `did-i-answer` |
-| `GET /api/reminders` · `POST /api/reminders` · `PATCH /api/reminders/{id}` · `DELETE /api/reminders/{id}` | List, create, edit and delete reminders (items now; people with task 307) | `remind-on-item`, `remind-on-person` |
+| `GET /api/reminders` · `POST /api/reminders` · `PATCH /api/reminders/{id}` · `DELETE /api/reminders/{id}` | List, create, edit and delete reminders for items and people | `remind-on-item`, `remind-on-person` |
 | `POST /api/assistant/chat` | A typed command → reply | `voice-push-to-talk`, `voice-fixed-commands` |
 | `POST /api/assistant/voice` | Recorded audio (webm/ogg/wav/m4a, ≤ 15 s, ≤ 2 MB) → reply | `voice-speech-to-text` |
 | `POST /api/videos` · `GET /api/videos/{id}` · `GET /api/videos/{id}/last-seen?entity_id` | Upload a video, check progress, ask where an item was | `video-last-seen`, `security-upload-checks` |
@@ -171,18 +171,29 @@ model is loaded. For example, with only the frozen model available, it returns
 
 The example threshold is illustrative. The brain uses the value in each model's manifest.
 
-`GET /api/health` reports the detector and both model slots under `models`, with `ready` or `not_loaded`
-for each. If one is not loaded, the laptop's terminal says why. `detections` is `real` by default. For page work,
+**Face models at start-up**
+
+In real mode the brain sets up item recognition, then loads the face models in a separate step.
+YuNet `2026may` finds faces and SFace `2021dec` makes 128-number face fingerprints. Both are
+pretrained models. We did not train them. They live in the git-ignored `artifacts/` folder.
+The brain checks both files against pinned sizes and SHA-256 checksums before OpenCV opens
+either one. The app never downloads them. At start-up, with memory open, the brain restores
+valid saved fingerprints for the loaded SFace model.
+
+`GET /api/health` reports the object detector and model slots under `models`. The
+`face_detector` and `face_recognizer` fields both say `ready` only when both face models load.
+Otherwise both say `not_loaded`. Items still work with faces off. Load errors stay in the
+laptop's terminal. `detections` is `real` by default. For page work,
 set `detections: fake` in `configs/app.yaml` or run with `ZEN_DETECTIONS=fake`. Then `detections` is `fake` and
 the brain sends example detections without running models.
 
 **Memory requests**
 
-All three routes need a pairing token. If the memory database is unavailable, they return 503
+These routes need a pairing token. If the memory database is unavailable, they return 503
 (`MODEL_NOT_READY`). A missing entity or snapshot returns 404 (`ENTITY_NOT_FOUND`). All API
 responses carry `Cache-Control: no-store`, including errors.
 
-A sighting in either JSON response has this shape:
+A sighting returned by `last-seen` or `sightings` has this shape:
 
 ```json
 {
@@ -206,6 +217,23 @@ A sighting in either JSON response has this shape:
 - `GET /api/sightings` returns `{"sightings": [...]}`, newest first. All filters are optional.
   `type` accepts `item` or `person`. `since` and `until` are inclusive ISO dates and times with a
   time zone, for example `2026-11-29T08:00:00Z`. `limit` defaults to 100 and accepts 1 to 500.
+- `GET /api/people/seen` returns one entry per person seen live, most recently seen first.
+  The optional `since` is inclusive and needs an ISO date and time with a time zone.
+  Invalid values return 422 (`VALIDATION_ERROR`). If omitted, the brain uses midnight today
+  in the laptop's time zone. The response gives the time used and the first and last sightings
+  within that period, all in UTC.
+
+  ```json
+  {
+    "since": "2026-12-01T22:00:00.000000Z",
+    "people": [
+      {"entity_id": 4, "name": "Sara",
+       "first_seen": "2026-12-02T08:10:00.000000Z",
+       "last_seen": "2026-12-02T09:42:00.000000Z"}
+    ]
+  }
+  ```
+
 - `GET /api/snapshots/{date}/{file}` returns `image/jpeg` with `X-Content-Type-Options: nosniff`.
   The date is a real UTC date in `YYYY-MM-DD` form. The file name is 32 lowercase hex characters
   followed by `.jpg`. The path must match a sighting and point to a regular JPEG file inside the
@@ -222,6 +250,13 @@ latest processed picture. Without a track, the brain picks the box of that kind 
 Without a kind, it uses the selected box's kind or the last word of the name with end punctuation removed.
 `add_to_existing: true` adds examples to an existing item and keeps its name and kind.
 
+To teach a person, send `{"name":"Sara","type":"person"}`. Leave out `kind`. A `track_id`
+selects a face in the latest headset picture. Without one, the brain picks the largest face
+in the first picture with a face and follows it. It needs 10 clear pictures of that face
+within 10 seconds. Each fingerprint must match the first at the face cutoff.
+The brain saves all 10 together or saves none. Use `add_to_existing: true` to add
+fingerprints to a person with that name.
+
 The POST returns HTTP 202. It returns the same fields as `GET /api/enrolments/{id}`.
 
 ```json
@@ -235,16 +270,19 @@ The POST returns HTTP 202. It returns the same fields as `GET /api/enrolments/{i
 }
 ```
 
-Both routes need the pairing token and return `Cache-Control: no-store`. Errors include
-`NAME_TAKEN` (409) for a used name, `ENTITY_NOT_FOUND` (404) for an unknown enrolment or item,
-and `VALIDATION_ERROR` (409) if teaching is already under way. A stale track, mismatched kind
-or a request to teach a person returns `VALIDATION_ERROR` (422). Fake mode and missing
-recognition or memory return `MODEL_NOT_READY` (503).
+Both routes need the pairing token and return `Cache-Control: no-store`. A name already in
+use gives `NAME_TAKEN` (409), unless adding to the existing item or person is allowed.
+An unknown enrolment or a missing item or person when adding examples gives
+`ENTITY_NOT_FOUND` (404). Teaching already under way gives `VALIDATION_ERROR` (409).
+A stale track, a mismatched kind or a `kind` field on a person request gives
+`VALIDATION_ERROR` (422). Fake mode and missing recognition or memory give
+`MODEL_NOT_READY` (503). Teaching a person without face models gives the same 503.
 
-**Item reminder requests**
+**Reminder requests**
 
-Send `{"entity_id":12,"text":"Pack the charger"}` to `POST /api/reminders`. The optional
-`repeat` field defaults to `false`. The brain trims the text and accepts 1–280 characters.
+Send `{"entity_id":12,"text":"Pack the charger"}` to `POST /api/reminders`. The ID can belong
+to an existing item or person. The optional `repeat` field defaults to `false`.
+The brain trims the text and accepts 1–280 characters.
 The response is HTTP 201, with this shape:
 
 ```json
@@ -268,9 +306,9 @@ The response is HTTP 201, with this shape:
   makes it delivered. Both repeat changes keep the delivery time.
 - `DELETE /api/reminders/{id}` returns HTTP 204 with an empty body.
 
-All routes need the pairing token and return `Cache-Control: no-store`. A missing item or
-reminder gives 404 (`ENTITY_NOT_FOUND`). Invalid fields, `null` values in requests and
-person triggers give 422 (`VALIDATION_ERROR`). IDs are positive integers up to 2⁶³ − 1.
+All routes need the pairing token and return `Cache-Control: no-store`. A missing item,
+person or reminder gives 404 (`ENTITY_NOT_FOUND`). Invalid fields and `null` values in
+requests give 422 (`VALIDATION_ERROR`). IDs are positive integers up to 2⁶³ − 1.
 A missing database gives 503 (`MODEL_NOT_READY`).
 
 #### Forget
@@ -281,7 +319,7 @@ Without it, nothing changes and the brain answers 409 with what it would delete:
 ```json
 {"error": {"code": "CONFIRMATION_REQUIRED", "message": "Confirm before forgetting.",
   "details": {"name": "Omar", "type": "person",
-    "counts": {"entities": 1, "fingerprints": 0, "sightings": 2, "reminders": 1, "files": 3,
+    "counts": {"entities": 1, "fingerprints": 10, "sightings": 2, "reminders": 1, "files": 3,
       "other_sightings_without_picture": 1},
     "notice": "They may still be visible in pictures where the app did not recognise them. Snapshots are deleted at the first brain start after 7 days. Teaching close-ups are kept until their item is forgotten."}}}
 ```
@@ -290,7 +328,7 @@ With it, the brain answers 200 with what it really deleted:
 
 ```json
 {"status": "finished",
-  "counts": {"entities": 1, "fingerprints": 0, "sightings": 2, "reminders": 1,
+  "counts": {"entities": 1, "fingerprints": 10, "sightings": 2, "reminders": 1,
     "other_sightings_without_picture": 1, "sessions": 0},
   "files": {"deleted": 3, "missing": 0, "left": 0},
   "notice": "They may still be visible in pictures where the app did not recognise them. Snapshots are deleted at the first brain start after 7 days. Teaching close-ups are kept until their item is forgotten."}
@@ -299,6 +337,10 @@ With it, the brain answers 200 with what it really deleted:
 - `status` is `files_left` if files remain or the file clean-up failed. If the clean-up failed, every selected file counts as left.
 - For an item, `notice` is `null`. For "forget everything", the question's `name`, `type` and `notice` and the report's `notice` are `null`.
 - Other errors: 404 `ENTITY_NOT_FOUND`, 422 `VALIDATION_ERROR` (invalid ID), and 503 `MODEL_NOT_READY` (memory is not ready, or the database save failed).
+- Forgetting a person removes their face fingerprints, sightings, reminders and every saved
+  picture that lists them. It also removes them from live recognition. The question and report
+  count their face fingerprints. If a teaching save has already passed its last cancellation
+  check, forget waits for it and removes what it just saved.
 - A picture received before or during a successful forget gets one empty `detections` answer. It causes no reminder, audience picture or sighting.
 - If forget stops teaching that is collecting or saving pictures, the brain sends one `failed` update without a name. Asking for that enrolment then returns 404.
 
@@ -316,9 +358,10 @@ Brain → page:
 
 ```json
 { "type": "detections", "frame_id": 1042, "latency_ms": 212, "items": [
-  { "track_id": 7, "entity_id": 3, "label": "Omar", "type": "person", "confidence": 0.71, "state": "confirmed", "box": [0.41, 0.18, 0.58, 0.47] },
   { "track_id": 9, "entity_id": 12, "label": "Sara's bottle", "type": "item", "confidence": 0.93, "state": "confirmed", "box": [0.62, 0.55, 0.71, 0.88] },
-  { "track_id": 10, "entity_id": null, "label": null, "type": "item", "confidence": 0.41, "state": "unsure", "box": [0.20, 0.55, 0.29, 0.88] }
+  { "track_id": 10, "entity_id": null, "label": null, "type": "item", "confidence": 0.41, "state": "unsure", "box": [0.20, 0.55, 0.29, 0.88] },
+  { "track_id": 7, "entity_id": 3, "label": "Omar", "type": "person", "confidence": 0.71, "state": "confirmed", "box": [0.41, 0.18, 0.58, 0.47] },
+  { "track_id": 14, "entity_id": null, "label": null, "type": "person", "confidence": 0, "state": "unknown", "box": [0.20, 0.18, 0.29, 0.47] }
 ] }
 { "type": "reminder", "reminder_id": 21, "text": "Ask about the deadline", "trigger": { "id": 3, "name": "Omar" }, "speak": true }
 { "type": "enrolment", "id": "en_8f2", "status": "collecting", "message": "Keep the item in view and turn it slowly." }
@@ -330,15 +373,22 @@ Brain → page:
 ```
 
 - `cloud` messages drive the "sending to cloud" sign; `state` is `sending`, `idle` or `unavailable`.
-- Unknown faces are never sent with a name: at most `{"type": "person", "label": null, "state": "unknown"}`.
-- Teaching goes from `collecting` to `saving` after 10 clear close-ups, then to `learned` when the item
-  is in every loaded model's gallery. A timeout, loss of the item or save error results in `failed`.
+- The `items` list holds items first, then faces with `type: "person"`. When at least one person
+  is taught, recognition makes fingerprints for at most the 5 largest faces in a picture.
+  A name needs 3 matching pictures in a row at or above `face_threshold` (0.363 in
+  `configs/app.yaml`). The starting cutoff has only been checked live with one taught person.
+  A confirmed person has a `label`, an `entity_id` and a confidence score. An unknown face
+  has `label` and `entity_id` set to `null` and `confidence` set to 0.
+- Teaching goes from `collecting` to `saving` after 10 clear close-ups for an item or 10 face
+  fingerprints for a person. It becomes `learned` after the save succeeds and recognition is
+  updated. A timeout, a lost subject or a save error results in `failed`.
   The headset and audience can receive these updates between pictures. A slow audience page keeps
   its latest unsent teaching status separately from its latest picture.
 
 - The headset gets reminders after its detections for the picture, oldest reminder first.
-  The trigger gives the confirmed item's ID and name. The brain checks that a reminder is
-  still waiting just before it sends it. It marks the reminder as sent and schedules a save
+  The trigger gives the confirmed item's or person's ID and name. A reminder can fire after at
+  least 3 matching pictures in a row, once one second has passed since the first. The brain
+  checks that the reminder is still waiting just before it sends it. It schedules a delivery save
   only after the headset send succeeds.
 - A repeating reminder stays pending. Once sent, it waits for a gap of at least five minutes
   between confirmed pictures. On restart the clock for that gap starts when the brain
@@ -411,6 +461,8 @@ during processing is dropped with an error.
 
 Memory uses one SQLite file, `data/zen.db`, on the demo laptop only. The `data_dir`
 setting in `configs/app.yaml` changes its folder. Times are stored as UTC text with microseconds.
+**Back up the memory data before first start with this version.** Older code cannot open
+database version 6, which adds `face_example`.
 
 | Table | Holds | Key columns |
 |---|---|---|
@@ -419,16 +471,19 @@ setting in `configs/app.yaml` changes its folder. Times are stored as UTC text w
 | `sighting` | One sighting | entity, session, time received by the brain, confidence, box, snapshot file (or a `removed/<id>` marker if forget deleted the picture), model, optional video offset |
 | `sighting_other` | Other known entities seen in the same picture | sighting, entity, position (nearest box centre first) |
 | `example` | An item's close-up and a fingerprint made by one model | entity, close-up file, model name, model key, fingerprint |
+| `face_example` | A taught person's face fingerprint | `id`, `entity_id`, `model_key`, `fingerprint` (128 little-endian 32-bit floats, 512 bytes), `created_at` |
 | `entity_counter` | The highest entity ID used, so IDs are never reused (database version 4). It is kept after "forget everything" | last ID |
-| `reminder` | A note triggered by recognising an item | entity, text (1–280 characters), status, repeat, created at, delivered at, revision |
+| `reminder` | A note triggered by recognising an item or person | entity, text (1–280 characters), status, repeat, created at, delivered at, revision |
 
-Live saving records confirmed items that already exist in `entity`. Teaching items adds their
-examples. Recognition of people comes later. Each sighting gets its own whole-picture JPEG,
-even when two items are found in the same picture. The first successful sighting creates the
+Live saving records confirmed items and people that already exist in `entity`. A person's
+sighting uses `sface` as its model. Each sighting gets its own whole-picture JPEG and lists the
+other confirmed items and people in the picture. The first successful sighting creates the
 session row. The end time is written after any in-progress save once the headset disconnects.
+Uploaded videos only look for items. They never learn, name or save people.
 
-Deleting an entity cascades to its examples, reminders, sightings and entries in `sighting_other`. Forget saves all its
-database changes in one transaction, then deletes the files. Any files left are never shown, and are tried again at each start.
+Deleting an entity also deletes its rows in `example`, `face_example`, `reminder`, `sighting`
+and `sighting_other`. Forget saves all its database changes in one transaction, then deletes
+the files. Any files left are never shown, and are tried again at each start.
 It also removes the empty close-up folders of forgotten entities. The database never stores the cloud API key.
 
 At startup the brain takes an exclusive lock on the data folder, checks and migrates SQLite, then
@@ -442,6 +497,10 @@ inference settings. Fingerprints are saved as little-endian 32-bit floats. At st
 uses valid fingerprints made with the loaded key and rebuilds missing or damaged ones from the
 JPEG. It skips unreadable close-ups and reports counts. It replaces old keys for a loaded model
 name only when it can save current fingerprints for every close-up of that item.
+
+Teaching a person saves fingerprints in `face_example` and creates no face close-up.
+The model key is the SFace file's SHA-256 checksum. If SFace changes, people need to be taught
+again because there are no teaching pictures to rebuild their fingerprints from.
 
 Reminder deliveries use the same single worker as sightings and enrolments. A delivery can
 wait behind a sighting. Sightings are skipped when the worker is busy. An edit waits behind

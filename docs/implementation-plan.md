@@ -2543,7 +2543,7 @@ def collect_examples(crops, embedder, min_side: int = 64, min_sharpness: float =
 **Goal:** a reminder attached to an item pops up when that exact item is seen; "forget" deletes what [Decision 22](design.md#decisions) lists, and a test proves it.
 
 **New ideas:**
-- **Trigger:** what makes a reminder fire: seeing a certain item (now) or person (Phase 3.6).
+- **Trigger:** the item or person whose recognition makes the reminder fire.
 - **Deletion report:** after "forget", how many records and files were deleted, and any files left. For a person, it also says what may remain.
 
 **You need first:** Phase 3.4.
@@ -2593,8 +2593,11 @@ def fire_reminders(reminders: list, entity_id: int, seen_for_seconds: float) -> 
 **Goal:** the glasses can learn a person when the wearer names them, show their name, fire person reminders and answer "who did I see today?"; strangers always stay "unknown".
 
 **New ideas:**
-- **Face detection vs face recognition:** detection finds *where* faces are (YuNet); recognition says *whose* face it is by comparing face fingerprints (SFace). Both are pretrained models from OpenCV, not trained by us.
-- **Learning on naming:** "this is Dr. X" learns the face straight away; there is no consent step ([Decision 18](design.md#decisions)).
+- **Face detection vs face recognition.** YuNet `2026may` finds faces. SFace `2021dec` makes a
+  128-number fingerprint the brain compares with the ones it has learned. Both are pretrained
+  OpenCV models. We did not train them.
+- **Learning on naming.** The wearer names one person and teaching starts without another
+  confirmation. It needs 10 clear pictures of the same face within 10 seconds. [Decision 18](design.md#decisions)
 - **Stranger:** anyone not enrolled. Never named, and nothing is stored about them; they may only appear in the background of a snapshot ([Decision 19](design.md#decisions)) or of a teaching close-up ([Decision 20](design.md#decisions)).
 
 **You need first:** Phase 3.5.
@@ -2612,7 +2615,7 @@ def fire_reminders(reminders: list, entity_id: int, seen_for_seconds: float) -> 
 ```python
 import cv2
 
-detector = cv2.FaceDetectorYN.create("artifacts/yunet/face_detection_yunet_2023mar.onnx", "", (640, 480))
+detector = cv2.FaceDetectorYN.create("artifacts/yunet/face_detection_yunet_2026may.onnx", "", (640, 480))
 recognizer = cv2.FaceRecognizerSF.create("artifacts/sface/face_recognition_sface_2021dec.onnx", "")
 
 
@@ -2636,6 +2639,34 @@ else:
 ```
 
 **If you know Spring Boot:** `person_gallery.best_match` is like a repository lookup that returns an empty `Optional` when nothing is close enough.
+
+**Built and tested with fake models**
+
+- Face models load in a separate step. The app checks both files in the git-ignored
+  `artifacts/` folder against pinned sizes and SHA-256 checksums before OpenCV opens them.
+  The app never downloads them. OpenCV 5's engine needs YuNet `2026may` for pictures of
+  different sizes. This project uses OpenCV 5.1.0, so the example above now uses `2026may`.
+- The brain teaches one person through `POST /api/enrolments` with `type: "person"`.
+  Teaching saves fingerprints and creates no face close-up. Live recognition checks at most
+  the 5 largest faces and names a person after 3 matching pictures in a row at or above the
+  cutoff. An unknown face makes no sighting or saved fingerprint of its own.
+  [Requests and live messages](system.md#3-how-the-pages-talk-to-the-brain)
+- Named people can have sightings and reminders. `GET /api/people/seen` answers who was seen.
+  Forget removes a person from the database and live recognition, and deletes their own
+  pictures and any saved pictures that list them. Tests cover teaching in progress during forget.
+  Uploaded videos only look for items.
+
+**Live checks**
+
+- One person agreed to be checked with the laptop camera. Teaching and in-memory forget worked.
+  The person was named in 92% to 99% of one-face pictures across front, side, dim and far
+  conditions. Median face work took about 8 ms per picture with one face. [Face live check](quick-tests/face-live-check.md)
+- The separate laptop item check measured a median of about 65 ms per picture when the item
+  detector ran, with an item model and faces active. [Item live check](quick-tests/item-live-check.md)
+- Still to test live: someone who was never taught, two people at once, 5 faces, and the full
+  app path with the headset phone camera, including its whole-pipeline speed with faces.
+  A speed comparison with faces off and on is still pending. Keep `face_threshold` at 0.363
+  until someone who was never taught has been tested.
 
 **Done when:**
 - [ ] Task merged after the second review
