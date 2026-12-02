@@ -16,7 +16,7 @@ The wearer types or says a command, such as "this is Omar", "remind me to ask Om
 
 - **Start before the provider is chosen and before task 206.** Build everything against the fake cloud. The real provider is a small later step after the team lead chooses Gemini or Groq. Build and test with the demo phrases and our own written test sentences. Task 206's recorded set and scorer come later and measure this task; they are not needed to build it.
 - **Snapshots are not sent to the cloud** until the team lead answers Decision 19, question 1. Memory questions send only the matching records' text.
-- **faster-whisper is not installed in this step.** The laptop speech backup is behind a small interface and tested with a fake. Installing it and downloading its model need the team lead's yes later.
+- **New packages are allowed (2026-12-02).** `python-dotenv` reads `.env`, and `faster-whisper` is installed as the laptop speech backup. Both are in an optional `voice` group, so the AWS training package does not change. **Its speech model is not downloaded yet**; that needs the team lead's yes. Until then, the laptop backup is behind a small interface and tested with a fake.
 
 **Simple answers chosen by the coordinator (Claude):**
 

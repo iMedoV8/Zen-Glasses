@@ -8,8 +8,13 @@ A new `assistant/` folder turns text (typed, or from speech) into one checked co
 
 ## Technical Context and Constitution Check
 
-- Python 3.12. FastAPI, Pydantic and `python-multipart` (uploads, already installed through `streamlit`) are in `uv.lock`. **No new packages: `pyproject.toml` and `uv.lock` do not change.** A small function reads the one key from `.env` instead of adding `python-dotenv`. Making `python-multipart` a direct dependency would need a new lock made online, so it stays indirect. The upload tests fail if it ever goes missing. No faster-whisper, provider package, download, real cloud request or training change in this step.
-- **Checked on 2026-12-02:** the SageMaker training package's exported requirements (`uv export --frozen --no-dev --no-emit-project`) are unchanged, because the lock is unchanged.
+- Python 3.12. FastAPI, Pydantic and `python-multipart` (uploads, already installed through `streamlit`) are in `uv.lock`. The upload tests fail if `python-multipart` ever goes missing.
+- **New packages, in an optional `voice` group** (the team lead allowed new packages on 2026-12-02 and asked for `python-dotenv`):
+  - `python-dotenv` 1.2.4 (BSD-3-Clause) reads `.env`.
+  - `faster-whisper` 1.2.1 (MIT) is the laptop speech backup. It pulls in `ctranslate2` (MIT), `av` (BSD-3-Clause; its wheels bundle FFmpeg libraries under the LGPL), `onnxruntime` (MIT), `tokenizers` (Apache 2.0) and `flatbuffers` (Apache 2.0).
+  - `make setup` and the GitHub checks now run `uv sync --locked --extra voice`.
+- **Checked on 2026-12-02:** the SageMaker training package's exported requirements (`uv export --frozen --no-dev --no-emit-project`, which leaves out optional groups) are byte-for-byte unchanged. So rung 6 can use the same setup as rung 5.
+- **faster-whisper's model is not downloaded in this step** (that needs the team lead's yes). No provider package, real cloud request or training change.
 - This branch starts at 307's `ab90942`. Its pull request targets `task/307-faces` until that merges, and it cannot merge until the team lead ends the rung 5 freeze.
 - Tests come first, and each one is seen failing.
 
@@ -45,7 +50,7 @@ class CloudClient(Protocol):
 - **`FakeCloud`** records every call and can be set to answer, be slow, fail or return a wrong command.
 - **`NoCloud`** is used when there is no key. Every call raises `CloudUnavailable`.
 - **The real provider** adapter comes later, in step 7. Calls run in a worker thread with the time limit, so a slow cloud never blocks the event loop.
-- **`load_api_key(env_file)`** returns `ZEN_CLOUD_API_KEY` from the environment first. Otherwise it reads only that one line from the git-ignored `.env` (`KEY=value`, optional quotes, `#` comments, an optional `export`), and never changes the environment. Its value is never printed, logged or put in an error.
+- **`load_api_key(env_file)`** returns `ZEN_CLOUD_API_KEY` from the environment first. Otherwise it reads that key from the git-ignored `.env` with `dotenv_values` (from `python-dotenv`), which never changes the environment. Its value is never printed, logged or put in an error.
 
 ### Speech: `assistant/speech.py`
 
@@ -141,4 +146,4 @@ CREATE TABLE command_log (id INTEGER PRIMARY KEY, at TEXT NOT NULL, command TEXT
 
 ## Files
 
-New: `assistant/{__init__,commands,rules,cloud,speech,service}.py`, `api/assistant.py`, tests in `tests/assistant/` and `tests/api/test_assistant*.py`. Changed: `api/app.py`, `api/live.py`, `memory/database.py`, `memory/store.py`, `config.py`, `configs/app.yaml`, `.gitignore`, `tests/test_repo_hygiene.py`, and the documents named in the spec.
+New: `assistant/{__init__,commands,rules,cloud,speech,service}.py`, `api/assistant.py`, tests in `tests/assistant/` and `tests/api/test_assistant*.py`. Changed: `api/app.py`, `api/live.py`, `memory/database.py`, `memory/store.py`, `config.py`, `configs/app.yaml`, `pyproject.toml`, `uv.lock`, `Makefile`, `.gitignore`, `tests/test_repo_hygiene.py`, and the documents named in the spec.

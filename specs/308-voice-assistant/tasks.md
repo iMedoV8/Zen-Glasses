@@ -4,8 +4,8 @@ Tests come before the code they check, and each new test is seen failing first. 
 
 ## Before code
 
-- [ ] T001 Spec, plan and tasks written and shown to the team lead (this folder)
-- [X] T002 Packages: none added (a small `.env` reader instead of `python-dotenv`; `python-multipart` already installed). SageMaker training requirements checked unchanged
+- [X] T001 Spec, plan and tasks written and shown to the team lead (this folder)
+- [X] T002 Packages: `python-dotenv` and `faster-whisper` in an optional `voice` group; `make setup` installs it; licences checked; SageMaker training requirements checked unchanged
 
 ## Commands and rules
 
