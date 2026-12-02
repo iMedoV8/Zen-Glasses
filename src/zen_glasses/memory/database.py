@@ -119,6 +119,11 @@ MIGRATIONS = (
         """,
         "CREATE INDEX face_example_by_entity ON face_example (entity_id)",
     ),
+    (
+        "CREATE TABLE app_setting (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+        "CREATE TABLE command_log (id INTEGER PRIMARY KEY, at TEXT NOT NULL, command TEXT, path TEXT, "
+        "ok INTEGER NOT NULL)",
+    ),
 )
 VERSION_ONE_COLUMNS = {
     "entity": "id name name_key type kind detector_prompt lookalike_group",
@@ -140,6 +145,11 @@ VERSION_SIX_COLUMNS = {
     **VERSION_FIVE_COLUMNS,
     "face_example": "id entity_id model_key fingerprint created_at",
 }
+VERSION_SEVEN_COLUMNS = {
+    **VERSION_SIX_COLUMNS,
+    "app_setting": "key value",
+    "command_log": "id at command path ok",
+}
 COLUMNS_BY_VERSION = (
     {},
     VERSION_ONE_COLUMNS,
@@ -148,6 +158,7 @@ COLUMNS_BY_VERSION = (
     VERSION_FOUR_COLUMNS,
     VERSION_FIVE_COLUMNS,
     VERSION_SIX_COLUMNS,
+    VERSION_SEVEN_COLUMNS,
 )
 
 

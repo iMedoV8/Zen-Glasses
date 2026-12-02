@@ -15,10 +15,10 @@ Tests come before the code they check, and each new test is seen failing first. 
 
 ## The assistant with typing
 
-- [ ] T006 Tests: database version 7 (`app_setting`, `command_log` with no words, at most 1,000 rows, cleared by forget-everything); existing version checks moved to 7
-- [ ] T007 Tests: `POST /api/assistant/chat` runs each command through the existing services; unknown names; teaching errors; `did_i` and `ask_about_view` reply "not yet"; pairing required; 500-character limit (`voice-push-to-talk`, `voice-fixed-commands`)
-- [ ] T008 Tests: forget waits for a clear yes from `yes_or_no` (yes, yes please, yes delete it, confirm) within 30 s; anything else cancels it; a cloud `confirmed: true` never deletes; an entity already gone; "forget everything" points to the memory page (`forget-by-name`)
-- [ ] T009 Code: `assistant/service.py`, `api/assistant.py`, wiring in `api/app.py`, version 7 in `memory/`
+- [X] T006 Tests: database version 7 (`app_setting`, `command_log` with no words, at most 1,000 rows, cleared by forget-everything); existing version checks moved to 7
+- [X] T007 Tests: `POST /api/assistant/chat` runs each command through the existing services; unknown names; teaching errors; `did_i` and `ask_about_view` reply "not yet"; pairing required; 500-character limit (`voice-push-to-talk`, `voice-fixed-commands`)
+- [X] T008 Tests: forget waits for a clear yes from `yes_or_no` (yes, yes please, yes delete it, confirm) within 30 s; anything else cancels it; a cloud `confirmed: true` never deletes; an entity already gone; "forget everything" points to the memory page (`forget-by-name`)
+- [X] T009 Code: `assistant/service.py`, `api/assistant.py`, wiring in `api/app.py`, version 7 in `memory/`
 
 ## Cloud parts with the fake
 

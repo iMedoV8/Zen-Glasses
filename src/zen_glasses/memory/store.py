@@ -298,6 +298,30 @@ class MemoryStore:
                     os.close(self._folder_lock)
                     self._folder_lock = None
 
+    def get_setting(self, key: str) -> str | None:
+        with self._lock:
+            row = self._db.execute("SELECT value FROM app_setting WHERE key = ?", (key,)).fetchone()
+        return row["value"] if row is not None else None
+
+    def set_setting(self, key: str, value: str) -> None:
+        with self._lock, write_transaction(self._db):
+            self._db.execute(
+                "INSERT INTO app_setting (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE "
+                "SET value = excluded.value",
+                (key, value),
+            )
+
+    def log_command(self, command: str | None, path: str | None, ok: bool) -> None:
+        with self._lock, write_transaction(self._db):
+            self._db.execute(
+                "INSERT INTO command_log (at, command, path, ok) VALUES (?, ?, ?, ?)",
+                (utc_text(self.clock()), command, path, ok),
+            )
+            self._db.execute(
+                "DELETE FROM command_log WHERE id <= (SELECT id FROM command_log ORDER BY id DESC "
+                "LIMIT 1 OFFSET 1000)"
+            )
+
     def add_entity(
         self,
         name: str,
@@ -433,6 +457,7 @@ class MemoryStore:
                     if entity_id is None:
                         self._db.execute("DELETE FROM face_example")
                         self._db.execute("DELETE FROM video_job")
+                        self._db.execute("DELETE FROM command_log")
                     self._db.executemany(
                         "DELETE FROM capture_session WHERE id = ?", [(id_,) for id_ in sessions]
                     )
@@ -450,7 +475,8 @@ class MemoryStore:
                 if entity_id is None:
                     remaining = self._db.execute(
                         "SELECT 1 FROM entity UNION ALL SELECT 1 FROM capture_session "
-                        "UNION ALL SELECT 1 FROM video_job UNION ALL SELECT 1 FROM face_example LIMIT 1"
+                        "UNION ALL SELECT 1 FROM video_job UNION ALL SELECT 1 FROM face_example "
+                        "UNION ALL SELECT 1 FROM command_log LIMIT 1"
                     ).fetchone()
                 else:
                     remaining = self._db.execute(

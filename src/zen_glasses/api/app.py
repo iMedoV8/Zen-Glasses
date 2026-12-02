@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import HTTPConnection
 
+from zen_glasses.api.assistant import create_assistant_router
 from zen_glasses.api.enrolments import ENROLMENT_PATH, create_enrolment_router
 from zen_glasses.api.forget import create_forget_router
 from zen_glasses.api.live import create_live_router
@@ -29,6 +30,7 @@ from zen_glasses.api.reminders import REMINDER_PATH
 from zen_glasses.api.reminders import router as reminder_router
 from zen_glasses.api.startup import restore_items, restore_people
 from zen_glasses.api.videos import create_video_router, is_video_path
+from zen_glasses.assistant.service import Assistant
 from zen_glasses.config import BrainSettings
 from zen_glasses.enrolment.items import ItemEnrolments
 from zen_glasses.memory.store import MemoryStore
@@ -193,6 +195,11 @@ def create_app(
     app.state.reminders = reminders
     app.state.video_jobs = None
     app.state.pairing = pairing if pairing is not None else Pairing()
+    assistant = (
+        Assistant(store, reminders, teaching, forget, lambda: app.state.video_jobs)
+        if store is not None and reminders is not None and forget is not None
+        else None
+    )
 
     @app.middleware("http")
     async def protect_http(request: Request, call_next):
@@ -287,6 +294,7 @@ def create_app(
     app.include_router(reminder_router)
     app.include_router(create_enrolment_router(teaching))
     app.include_router(create_forget_router(forget))
+    app.include_router(create_assistant_router(assistant))
     app.include_router(create_video_router(pipeline))
     app.include_router(
         create_live_router(settings, pipeline, memory, teaching, reminders, forget),

@@ -20,6 +20,13 @@ _RULES = (
 )
 _WAKE_WORD = re.compile(r"^(?:hey )?zen(?:, ?| |$)", re.IGNORECASE)
 _NAME_PREFIX = re.compile(r"^(?:my|the|your) ", re.IGNORECASE)
+_EVERYDAY_WORDS = set(
+    (
+        "great good nice fine cool amazing awesome perfect interesting weird funny strange wrong "
+        "right true false it that this ok okay nothing everything easy hard beautiful bad terrible "
+        "crazy fun hilarious annoying ridiculous enough"
+    ).split()
+)
 _YES = {"yes", "yes please", "yes delete it", "yes, delete it", "confirm"}
 _NO = {"no", "cancel", "stop", "no thanks"}
 
@@ -42,7 +49,10 @@ def parse(text: str) -> Command | None:
         details: dict[str, object] = {"tool": tool, **captures}
         article = details.pop("article", None)
         if name := captures.get("name"):
-            details["name"] = name if article else _NAME_PREFIX.sub("", name, count=1)
+            name = name if article else _NAME_PREFIX.sub("", name, count=1)
+            if tool == "name_this" and not article and name.casefold() in _EVERYDAY_WORDS:
+                return None
+            details["name"] = name
 
         if tool == "name_this":
             details["type"] = "item" if article else "person"

@@ -156,6 +156,15 @@ def test_voice_fixed_commands_view_request_keeps_embedded_words_as_question():
         "I read this yesterday",
         "yes, I found it",
         "what does zen mean",
+        "This is your great.",
+        *(
+            f"This is {word}."
+            for word in (
+                "great good nice fine cool amazing awesome perfect interesting weird funny strange wrong "
+                "right true false it that this ok okay nothing everything easy hard beautiful bad terrible "
+                "crazy fun hilarious annoying ridiculous enough"
+            ).split()
+        ),
     ],
 )
 def test_voice_fixed_commands_no_command_does_nothing(phrase):

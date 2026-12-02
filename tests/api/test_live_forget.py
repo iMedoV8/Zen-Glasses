@@ -999,7 +999,7 @@ def test_forget_delete_all(tmp_path, monkeypatch):
     from zen_glasses.api.pairing import Pairing
     from zen_glasses.config import load_settings
     from zen_glasses.enrolment.items import FORGOTTEN
-    from zen_glasses.memory.database import VERSION_SIX_COLUMNS
+    from zen_glasses.memory.database import VERSION_SEVEN_COLUMNS
     from zen_glasses.memory.store import MemoryStore, utc_text
 
     now = datetime(2026, 12, 1, 12, tzinfo=UTC)
@@ -1065,7 +1065,8 @@ def test_forget_delete_all(tmp_path, monkeypatch):
                 "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
             )
         }
-        assert tables == set(VERSION_SIX_COLUMNS)
+        assert store._db.execute("PRAGMA user_version").fetchone()[0] == 7
+        assert tables == set(VERSION_SEVEN_COLUMNS)
         for table in sorted(tables - {"entity_counter"}):
             assert store._db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0  # noqa: S608
         assert [row[0] for row in store._db.execute("SELECT last_id FROM entity_counter")] == [counter]
