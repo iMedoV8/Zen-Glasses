@@ -105,7 +105,7 @@ The demo is **ready** when all 15 checks pass in two rehearsals in a row.
 | 7 | Discussion (2 pages) | Answers to the research questions; mistakes; limitations (small own data, one team, pretrained and cloud parts); ethics and privacy, including what goes to the cloud | Everyone |
 | 8 | Conclusion (0.5 page) | Summary; future work | Screens worker |
 
-**Appendices:** requirements summary; configs and settings per rung; extra results; the consent form for recordings; the Zen Lookalikes datasheet; the models table ([training and data §11](training-and-data.md#11-models-we-use-and-who-trained-them)); a statement of AI-assistant use and who did what.
+**Appendices:** requirements summary; configs and settings per rung; extra results; what we tell people before recording them; the Zen Lookalikes datasheet; the models table ([training and data §11](training-and-data.md#11-models-we-use-and-who-trained-them)); a statement of AI-assistant use and who did what.
 
 ### 5.2 Figures and tables checklist
 

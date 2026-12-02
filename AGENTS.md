@@ -39,7 +39,7 @@ The rules that gate every change are in [RULES.md](RULES.md).
 | Brain | FastAPI, WebSockets, SQLite | Decided |
 | Pages | Plain HTML, CSS and JavaScript served by the FastAPI brain: `/headset` (an iPhone Home Screen web app), `/audience`, `/memory`, `/pair`; HTTPS with a mkcert certificate; Streamlit lab app for training only | Decided (Decision 16, Decision 17) |
 | Quality | ruff, pytest, gitleaks, GitHub Actions (`checks.yml`, `release.yml`) | In use |
-| Package layout | `src/zen_glasses/`, `configs/`, `tests/`, `web/` ([system §2](docs/system.md#2-code-folders)) | Decided |
+| Package layout | `src/zen_glasses/` (the pages are in `api/static/`), `configs/`, `tests/` ([system §2](docs/system.md#2-code-folders)) | Decided |
 | Where training runs | Kaggle or Colab notebooks, the team lead's Legion laptop (NVIDIA GPU), or Amazon SageMaker training jobs (paid) for rungs 5 and 6 and the rung 4 check they need; the trained model runs on the demo laptop (M5 MacBook Air) | Decided (Decision 11) |
 | Hand tracking, Ollama, LFW check | Not used | Cut (Decisions 9 and 14) |
 
