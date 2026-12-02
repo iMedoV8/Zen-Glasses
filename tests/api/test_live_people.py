@@ -905,3 +905,326 @@ def test_faces_who_today_api_handles_closed_store_and_private_query_error(tmp_pa
     response = client.get(PEOPLE_SEEN, headers=auth)
     assert response.status_code == 503 and response.json()["error"]["code"] == "MODEL_NOT_READY"
     assert response.headers["cache-control"] == "no-store"
+
+
+def _reminder_frame(brain, headset, when):
+    brain.now = when
+    brain.frame_id += 1
+    headset.frame(brain.frame_id)
+
+
+async def _reminder_picture(brain, headset, when):
+    _reminder_frame(brain, headset, when)
+    answer = await headset.receive()
+    assert answer["type"] == "detections" and answer["frame_id"] == brain.frame_id
+    await asyncio.wait_for(brain.worker.job, 3)
+    return answer["items"]
+
+
+async def _expect_person_reminder(headset, reminder, person, *, text=None):
+    message = await headset.receive()
+    assert message == {
+        "type": "reminder",
+        "reminder_id": reminder.id,
+        "text": reminder.text if text is None else text,
+        "trigger": {"id": person.id, "name": person.name},
+        "speak": True,
+    }
+    return message
+
+
+def _intercept_headset(brain, inspect_message):
+    import json
+
+    headset = brain.socket()
+
+    async def app(scope, receive, send):
+        async def deliver(message):
+            if message["type"] == "websocket.send":
+                await inspect_message(json.loads(message["text"]))
+            await send(message)
+
+        await brain.app(scope, receive, deliver)
+
+    headset.app = app
+    return headset
+
+
+@pytest.mark.parametrize("third_match", [0.99, 1.0])
+def test_remind_on_person_counts_from_first_of_three_matches(tmp_path, monkeypatch, caplog, third_match):
+    async def run(store):
+        person = _save_person(store, "Private example person")
+        reminder = store.create_reminder(person.id, "Check the notes")
+        pipeline = _pipeline()
+        if third_match == 1:
+            pipeline.faces.models.find = lambda _: (KNOWN_FACE,)
+        brain = _PeopleLive(store, pipeline, monkeypatch)
+        engine = brain.app.state.reminders.engine
+        async with brain.app.router.lifespan_context(brain.app), brain.client, brain.socket() as headset:
+            for when in (0, 0.5):
+                faces = await _reminder_picture(brain, headset, when)
+                assert all(face["state"] == "unknown" for face in faces)
+                assert headset.outgoing.empty()
+                assert engine._last_confirmed == {}
+            faces = await _reminder_picture(brain, headset, third_match)
+            assert faces[0]["entity_id"] == person.id and faces[0]["state"] == "confirmed"
+            assert engine._last_confirmed == {person.id: third_match}
+            if third_match < 1:
+                assert faces[1]["state"] == "unknown" and faces[1]["entity_id"] is None
+                assert headset.outgoing.empty()
+                await _reminder_picture(brain, headset, 1.25)
+            await _expect_person_reminder(headset, reminder, person)
+            await _reminder_picture(brain, headset, 2)
+            assert headset.outgoing.empty()
+            await brain.drain_memory()
+            assert [row.id for row in store.list_reminders("delivered")] == [reminder.id]
+
+    with _store(tmp_path) as store:
+        asyncio.run(run(store))
+    assert "Private example person" not in caplog.text
+
+
+def test_remind_on_person_two_people_and_repeat_after_five_minutes(tmp_path, monkeypatch):
+    async def run(store):
+        fern = _save_person(store, "Fern")
+        lake = _save_person(store, "Lake", OTHER)
+        repeating = store.create_reminder(lake.id, "Repeating note", repeat=True)
+        once = store.create_reminder(fern.id, "One-time note")
+        pipeline = _pipeline()
+        models = pipeline.faces.models
+        brain = _PeopleLive(store, pipeline, monkeypatch)
+        engine = brain.app.state.reminders.engine
+
+        async with brain.app.router.lifespan_context(brain.app), brain.client, brain.socket() as headset:
+            for when in (0, 0.5, 1):
+                await _reminder_picture(brain, headset, when)
+            assert list(engine._last_confirmed) == [fern.id, lake.id]
+            await _expect_person_reminder(headset, repeating, lake)
+            await _expect_person_reminder(headset, once, fern)
+            models.find = lambda _: ()
+            await _reminder_picture(brain, headset, 2)
+            models.find = lambda _: (KNOWN_FACE, OTHER_FACE)
+            for when in (299.75, 300.25, 300.99):
+                await _reminder_picture(brain, headset, when)
+                assert headset.outgoing.empty()
+            assert engine._last_confirmed == {fern.id: 300.99, lake.id: 300.99}
+            models.find = lambda _: ()
+            await _reminder_picture(brain, headset, 302)
+            models.find = lambda _: (KNOWN_FACE, OTHER_FACE)
+            for when in (600.25, 600.75, 601.25):
+                await _reminder_picture(brain, headset, when)
+            await _expect_person_reminder(headset, repeating, lake)
+            assert headset.outgoing.empty()
+            await brain.drain_memory()
+            assert [row.id for row in store.list_reminders("pending")] == [repeating.id]
+            assert [row.id for row in store.list_reminders("delivered")] == [once.id]
+
+    with _store(tmp_path) as store:
+        asyncio.run(run(store))
+
+
+def test_remind_on_person_lost_name_edit_dismiss_and_retry_to_headset_and_audience(
+    tmp_path, monkeypatch, caplog
+):
+    from starlette.websockets import WebSocketDisconnect
+    from test_enrolment import until
+
+    async def run(store):
+        person = _save_person(store, "Private example person")
+        edited = store.create_reminder(person.id, "Before edit")
+        dismissed = store.create_reminder(person.id, "Dismiss this")
+        pipeline = _pipeline()
+        models = pipeline.faces.models
+        brain = _PeopleLive(store, pipeline, monkeypatch)
+        attempts = []
+
+        async def fail_once(message):
+            if message["type"] == "reminder":
+                attempts.append(message)
+                if len(attempts) == 1:
+                    raise WebSocketDisconnect()
+
+        async with (
+            brain.app.router.lifespan_context(brain.app),
+            brain.client,
+            brain.socket("audience") as audience,
+            _intercept_headset(brain, fail_once) as headset,
+        ):
+            response = await brain.client.patch(f"/api/reminders/{edited.id}", json={"text": "After edit"})
+            assert response.status_code == 200 and response.json()["text"] == "After edit"
+            response = await brain.client.patch(
+                f"/api/reminders/{dismissed.id}", json={"status": "dismissed"}
+            )
+            assert response.status_code == 200 and response.json()["status"] == "dismissed"
+            for when in (0, 0.4, 0.8):
+                faces = await _reminder_picture(brain, headset, when)
+            assert faces[0]["entity_id"] == person.id and not attempts
+            models.find = lambda _: (OTHER_FACE,)
+            faces = await _reminder_picture(brain, headset, 1.1)
+            assert [face["state"] for face in faces] == ["unknown"]
+            models.find = lambda _: (KNOWN_FACE, OTHER_FACE)
+            for when in (1.4, 1.9, 2.39):
+                await _reminder_picture(brain, headset, when)
+                assert not attempts and headset.outgoing.empty()
+            await _reminder_picture(brain, headset, 2.5)
+            assert len(attempts) == 1 and headset.outgoing.empty()
+            assert [row.id for row in store.list_reminders("pending")] == [edited.id]
+
+            await _reminder_picture(brain, headset, 3)
+            message = await _expect_person_reminder(headset, edited, person, text="After edit")
+            assert attempts == [message, message]
+            assert await until(audience, "reminder") == message
+            await brain.drain_memory()
+            assert [row.id for row in store.list_reminders("dismissed")] == [dismissed.id]
+            assert [row.id for row in store.list_reminders("delivered")] == [edited.id]
+
+    with _store(tmp_path) as store:
+        asyncio.run(run(store))
+    assert "Private example person" not in caplog.text
+
+
+def test_remind_on_person_forget_while_waiting_to_send_and_restart(tmp_path, monkeypatch, caplog):
+    async def first_run(store):
+        kept = _save_person(store, "Private kept person")
+        forgotten = _save_person(store, "Private forgotten person", OTHER)
+        first = store.create_reminder(kept.id, "First reminder")
+        queued = store.create_reminder(forgotten.id, "Waiting reminder")
+        brain = _PeopleLive(store, _pipeline(), monkeypatch)
+        sending, release = asyncio.Event(), asyncio.Event()
+        sent_ids = []
+
+        async def hold_first(message):
+            if message["type"] == "reminder":
+                sent_ids.append(message["reminder_id"])
+                if message["reminder_id"] == first.id:
+                    sending.set()
+                    await asyncio.wait_for(release.wait(), 3)
+
+        async with brain.app.router.lifespan_context(brain.app), brain.client:
+            async with _intercept_headset(brain, hold_first) as headset:
+                await _reminder_picture(brain, headset, 0)
+                await _reminder_picture(brain, headset, 0.5)
+                _reminder_frame(brain, headset, 1)
+                assert (await headset.receive())["type"] == "detections"
+                try:
+                    await asyncio.wait_for(sending.wait(), 3)
+                    response = await brain.client.delete(
+                        f"/api/entities/{forgotten.id}", params={"confirm": "true"}
+                    )
+                    assert response.status_code == 200 and response.json()["counts"]["reminders"] == 1
+                    assert not brain.app.state.reminders.engine.is_current(queued)
+                    assert brain.app.state.reminders.engine._last_confirmed == {kept.id: 1}
+                finally:
+                    release.set()
+                await asyncio.wait_for(brain.worker.job, 3)
+                await _expect_person_reminder(headset, first, kept)
+                assert sent_ids == [first.id] and headset.outgoing.empty()
+
+            pending = store.create_reminder(kept.id, "After restart")
+            return kept, pending
+
+    async def after_restart(store, kept, pending):
+        assert store.list_reminders("pending") == [pending]
+        brain = _PeopleLive(store, _pipeline(), monkeypatch)
+        async with brain.app.router.lifespan_context(brain.app), brain.client, brain.socket() as headset:
+            for when in (0, 0.5, 1):
+                faces = await _reminder_picture(brain, headset, when)
+            assert [face["entity_id"] for face in faces] == [kept.id, None]
+            await _expect_person_reminder(headset, pending, kept)
+            assert headset.outgoing.empty()
+
+    with _store(tmp_path) as store:
+        kept, pending = asyncio.run(first_run(store))
+    with _store(tmp_path) as store:
+        asyncio.run(after_restart(store, kept, pending))
+    assert "Private kept person" not in caplog.text
+    assert "Private forgotten person" not in caplog.text
+
+
+def test_remind_on_person_failed_detections_count_as_seen_without_sending_reminder(tmp_path, monkeypatch):
+    from starlette.websockets import WebSocketDisconnect
+
+    async def run(store):
+        person = _save_person(store, "Fern")
+        reminder = store.create_reminder(person.id, "Check the notes")
+        brain = _PeopleLive(store, _pipeline(), monkeypatch)
+        failed = asyncio.Event()
+
+        async def fail_third(message):
+            if message.get("frame_id") == 3:
+                failed.set()
+                raise WebSocketDisconnect()
+
+        async with brain.app.router.lifespan_context(brain.app), brain.client:
+            async with _intercept_headset(brain, fail_third) as headset:
+                await _reminder_picture(brain, headset, 0)
+                await _reminder_picture(brain, headset, 0.5)
+                _reminder_frame(brain, headset, 1)
+                await asyncio.wait_for(failed.wait(), 3)
+                await asyncio.wait_for(brain.worker.job, 3)
+                assert brain.app.state.reminders.engine._last_confirmed == {person.id: 1}
+                assert headset.outgoing.empty()
+                assert store.list_sightings() == []
+                assert store.list_reminders("pending") == [reminder]
+
+                await _reminder_picture(brain, headset, 1.5)
+                await _expect_person_reminder(headset, reminder, person)
+
+    with _store(tmp_path) as store:
+        asyncio.run(run(store))
+
+
+@pytest.mark.parametrize("interruption", ["disconnect", "forget"])
+def test_remind_on_person_drops_a_confirmation_from_an_old_picture(tmp_path, monkeypatch, interruption):
+    from threading import Event
+
+    async def run(store):
+        person = _save_person(store, "Fern")
+        reminder = store.create_reminder(person.id, "Check the notes")
+        item = store.add_entity("Torch", "item")
+        pipeline = _pipeline()
+        brain = _PeopleLive(store, pipeline, monkeypatch)
+        engine = brain.app.state.reminders.engine
+        processing, release = Event(), Event()
+        process = pipeline.process
+
+        def hold_third(picture, *, arrived_at):
+            result = process(picture, arrived_at=arrived_at)
+            if arrived_at == 1:
+                assert result.people[0].entity_id == person.id
+                processing.set()
+                assert release.wait(5)
+            return result
+
+        monkeypatch.setattr(pipeline, "process", hold_third)
+        async with brain.app.router.lifespan_context(brain.app), brain.client:
+            async with brain.socket() as headset:
+                await _reminder_picture(brain, headset, 0)
+                await _reminder_picture(brain, headset, 0.5)
+                _reminder_frame(brain, headset, 1)
+                try:
+                    assert await asyncio.to_thread(processing.wait, 3)
+                    if interruption == "disconnect":
+                        await headset.disconnect()
+                    else:
+                        response = await brain.client.delete(
+                            f"/api/entities/{item.id}", params={"confirm": "true"}
+                        )
+                        assert response.status_code == 200
+                finally:
+                    release.set()
+                await asyncio.wait_for(brain.worker.job, 3)
+                if interruption == "forget":
+                    assert (await headset.receive())["items"] == []
+                assert engine._last_confirmed == {}
+                assert store.list_reminders("pending") == [reminder]
+                assert headset.outgoing.empty()
+
+            async with brain.socket() as headset:
+                for when in (2, 2.5, 3):
+                    await _reminder_picture(brain, headset, when)
+                assert engine._last_confirmed == {person.id: 3}
+                await _expect_person_reminder(headset, reminder, person)
+
+    with _store(tmp_path) as store:
+        asyncio.run(run(store))

@@ -342,13 +342,13 @@ def test_reliable_demo_twice_health_reports_detection_mode(monkeypatch, mode):
     asyncio.run(run())
 
 
-def test_faces_strangers_unknown_live_messages_and_memory_include_people_but_reminders_stay_item_only(
+def test_faces_strangers_unknown_live_messages_memory_and_reminders_include_confirmed_people(
     pipeline, tmp_path, monkeypatch
 ):
     from datetime import UTC, datetime
     from types import SimpleNamespace
 
-    from zen_glasses.memory.store import MemoryStore, utc_text
+    from zen_glasses.memory.store import MemoryStore
     from zen_glasses.perception.faces import Face
 
     person_face = Face((0, 8, 8, 16), ((4, 12),) * 5, 0.95)
@@ -382,12 +382,7 @@ def test_faces_strangers_unknown_live_messages_and_memory_include_people_but_rem
             item = store.add_entity("My bottle", "item", kind="bottle")
             person = store.add_entity("Made-up private person", "person")
             pipeline.add_person(person.id, person.name, [known])
-            # Seed the pending person reminder while the public create route is item-only.
-            store._db.execute(
-                "INSERT INTO reminder (entity_id, text, status, repeat, created_at) "
-                "VALUES (?, 'Private person reminder', 'pending', 0, ?)",
-                (person.id, utc_text(stamp)),
-            )
+            person_reminder = store.create_reminder(person.id, "Private person reminder")
             item_reminder = store.create_reminder(item.id, "Bring the bottle")
             codes = []
             pairing = Pairing(announce=codes.append)
@@ -418,18 +413,25 @@ def test_faces_strangers_unknown_live_messages_and_memory_include_people_but_rem
                         ) == ("unknown", None, None, 0)
                         assert "people" not in message
                         await asyncio.wait_for(worker.job, 3)
-                    reminder = await headset.receive()
-                    assert reminder["type"] == "reminder" and reminder["reminder_id"] == item_reminder.id
+                    for row, entity in ((person_reminder, person), (item_reminder, item)):
+                        reminder = await headset.receive()
+                        assert reminder == {
+                            "type": "reminder",
+                            "reminder_id": row.id,
+                            "text": row.text,
+                            "trigger": {"id": entity.id, "name": entity.name},
+                            "speak": True,
+                        }
                     assert headset.outgoing.empty()
                 reminders = app.state.reminders
                 await asyncio.wait_for(asyncio.wrap_future(reminders.memory.submit(lambda: None)), 3)
-                assert set(reminders.engine._last_confirmed) == {item.id}
+                assert list(reminders.engine._last_confirmed) == [item.id, person.id]
                 sightings = {sighting.entity_id: sighting for sighting in store.list_sightings()}
                 assert set(sightings) == {item.id, person.id}
                 assert sightings[item.id].other_entity_ids == (person.id,)
                 assert sightings[person.id].other_entity_ids == (item.id,)
                 assert len(list((tmp_path / "snapshots").rglob("*.jpg"))) == 2
-                assert [row.entity_id for row in store.list_reminders("pending")] == [person.id]
+                assert [row.entity_id for row in store.list_reminders("delivered")] == [person.id, item.id]
                 assert [face.entity_id for face in results[-1].people] == [person.id, None]
 
     asyncio.run(run())

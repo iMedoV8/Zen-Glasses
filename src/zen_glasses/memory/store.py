@@ -465,11 +465,9 @@ class MemoryStore:
     def create_reminder(self, entity_id: int, text: str, repeat: bool = False) -> ReminderRecord | None:
         text = clean_reminder_text(text)
         with self._lock, write_transaction(self._db):
-            entity = self._db.execute("SELECT type FROM entity WHERE id = ?", (entity_id,)).fetchone()
+            entity = self._db.execute("SELECT 1 FROM entity WHERE id = ?", (entity_id,)).fetchone()
             if entity is None:
                 return None
-            if entity["type"] != "item":
-                raise ValueError("Choose an item for the reminder.")
             row = self._db.execute(
                 "INSERT INTO reminder (entity_id, text, status, repeat, created_at) "
                 "VALUES (?, ?, 'pending', ?, ?) RETURNING *",

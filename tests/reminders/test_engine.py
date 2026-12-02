@@ -145,3 +145,22 @@ def test_forget_delete_all_engine_drops_only_selected_reminder_state():
     engine.forget(None, (second.id,))
     assert engine._last_confirmed == {}
     assert engine.picture(302, []) == []
+
+
+def test_remind_on_person_saved_reminders_follow_creation_order_with_items(tmp_path):
+    from zen_glasses.memory.store import MemoryStore
+    from zen_glasses.reminders.engine import ReminderEngine
+
+    with MemoryStore(tmp_path) as store:
+        item = store.add_entity("Torch", "item")
+        person = store.add_entity("Fern", "person")
+        first = store.create_reminder(person.id, "Ask about the notes")
+        second = store.create_reminder(item.id, "Pick it up")
+        engine = ReminderEngine(0)
+        engine.load(store.list_reminders("pending"))
+
+        assert engine.picture(0.99, [(item.id, 0), (person.id, 0)]) == []
+        assert engine.picture(1, [(item.id, 0), (person.id, 0)]) == [first, second]
+        assert engine.begin(first)
+        engine.finish(first, STAMP)
+        assert engine.picture(2, [(item.id, 0), (person.id, 0)]) == [second]

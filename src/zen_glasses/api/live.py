@@ -110,12 +110,20 @@ class _FrameWorker:
             )
             for item in result.items
         ]
+        confirmed = [
+            (item.entity_id, item.confirmed_since)
+            for item in result.items
+            if item.entity_id is not None and item.confirmed_since is not None
+        ]
         for person in result.people:
-            named = person.entity_id is not None and person.confirmed_since is not None
+            entity_id, since = person.entity_id, person.confirmed_since
+            named = entity_id is not None and since is not None
+            if named:
+                confirmed.append((entity_id, since))
             items.append(
                 DetectionItem(
                     track_id=person.track_id,
-                    entity_id=person.entity_id if named else None,
+                    entity_id=entity_id if named else None,
                     label=person.label if named else None,
                     type="person",
                     confidence=person.confidence if named else 0,
@@ -129,11 +137,6 @@ class _FrameWorker:
             items=items,
         )
         model = ObjectModel(name=result.model_name, trained_by=result.trained_by)
-        confirmed = [
-            (item.entity_id, item.confirmed_since)
-            for item in result.items
-            if item.entity_id is not None and item.confirmed_since is not None
-        ]
         return detections, model, finished_at, frame, result.teaching, confirmed
 
 
@@ -377,7 +380,7 @@ async def _receive_frames(
         names = {
             item.entity_id: item.label
             for item in detections.items
-            if item.type == "item" and item.label is not None
+            if item.state == "confirmed" and item.label is not None
         }
         for reminder in due:
             name = names.get(reminder.entity_id)

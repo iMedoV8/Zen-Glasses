@@ -1,4 +1,4 @@
-"""Decide which item reminders are due using picture arrival times."""
+"""Decide which reminders are due using picture arrival times."""
 
 from collections.abc import Iterable
 from dataclasses import replace

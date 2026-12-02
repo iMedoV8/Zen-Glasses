@@ -59,7 +59,7 @@ Build the models, storage, recognition and teaching first. Then add sightings, r
 - [x] T009 [US4] Test in `tests/memory/test_people.py` and `tests/api/test_live_people.py`. Then add `people_seen_since` to `memory/store.py`, add new `api/people.py`, and connect it in `api/app.py`.
   - Use a fixed clock and time zone. Test just before midnight and exactly at it, and 23- and 25-hour days. Test first and last times, several people, no people, a custom `since`, and forgotten people. Leave out items and video sightings (`test_faces_who_today`).
   - Check pairing, `no-store`, a missing time zone, invalid dates and closed memory.
-- [ ] T010 [US5] Test in `tests/reminders/`, `tests/memory/test_reminder_store.py`, `tests/api/test_reminders.py` and `tests/api/test_live_people.py`. Then allow people in `memory/store.py`, and connect them in `api/live.py` if T008 did not.
+- [x] T010 [US5] Test in `tests/reminders/`, `tests/memory/test_reminder_store.py`, `tests/api/test_reminders.py` and `tests/api/test_live_people.py`. Then allow people in `memory/store.py`, and connect them in `api/live.py` if T008 did not.
   - Follow `remind-fire` exactly, as items do: the 1 second counts from the first of the matches in a row, and nothing fires before the name is confirmed on the third. Test a repeat, a failed send, an unknown face, changes to a reminder, and an item and a person together (`test_remind_on_person`). Change only the existing checks listed in the plan.
 
 ## Forget
