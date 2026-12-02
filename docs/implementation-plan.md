@@ -2684,6 +2684,7 @@ else:
 - **Prompt injection:** text (spoken, or written on a sign in view) that tries to trick the AI into doing something else. Our defence: AI output is only ever *data*; it can only pick from our fixed commands, and deleting needs a confirmation.
 - **Shrinking and metadata:** before a picture goes to the cloud, it is shrunk to at most 1024 pixels and hidden information (*metadata*, such as location) is removed. Faces are not blurred ([Decision 13](design.md#decisions)).
 - **Memory as context:** for "where are my keys?" or "who did I see today?", the brain looks up the matching sightings itself and sends only those (with their snapshots) to the language model, which writes the answer.
+  Task 308 sends only the asked-about names and local dates or times; snapshots wait for Decision 19, question 1.
 - **Timeout and rate limit:** give up after 8 seconds; at most one ask every 3 seconds.
 
 **You need first:** Phase 3.6; the provider chosen in Phase 3.1; the voice command set (Phase 2.5).
@@ -2694,6 +2695,15 @@ else:
 **Ask Claude Code** (task 308, short name `voice-assistant`, **second review**):
 
 > The voice assistant in `src/zen_glasses/assistant/` following `docs/system.md` §3.3 and Decision 13 (cloud on request): cloud speech to text with faster-whisper on the laptop as the backup (5 seconds, then the backup), audio on the laptop deleted right after, even on failure (`voice-speech-to-text`); the fixed command list with argument checks, the cloud language model given the command text and the command list, 5 seconds per step, and a "yes" before any deletion (`voice-fixed-commands`); memory questions answered by the language model from the matching sightings and snapshots only, with a fixed local answer when the cloud is off (`ask-memory-context`); then the simple fixed-phrase rules (`voice-fallback-parser`); typing always works and replies are shown and spoken (`voice-push-to-talk`); the API key only from `.env` (`privacy-nothing-in-git`); `speed-command`. Endpoints `POST /api/assistant/chat` and `POST /api/assistant/voice`. Tests use a fake cloud provider, never a real model.
+
+**Task 308 status (2 December 2026):**
+
+- **Built.** The brain has typed chat, voice upload, a saved cloud switch and live messages. The fixed command list, word rules, deletion confirmation and local memory replies work without a provider. See [the assistant interfaces and limits](system.md#33-the-fixed-command-list).
+- **Build and test setup.** The team lead approved starting before the provider choice and the voice command set. Both can wait while the team builds and runs the fake tests.
+- **Tested with fakes.** Tests use a fake cloud, a fake laptop speech model and generated audio. They cover command selection and fallback, memory data limits, key handling, upload limits, and audio cleanup after success, failure or cancellation. Each of the 17 deliberately broken safety checks caused a test to fail.
+- **T017 pending.** The real provider adapter waits for the team lead to choose Gemini or Groq and supply a key. `make_cloud` still returns `NoCloud`.
+- **T018 pending.** The laptop loader is in place. The faster-whisper model download and checksum check wait for the team lead's approval. The live voice check and `speed-command` measurements are pending. Safari M4A/MP4 recordings have yet to be checked.
+- **Task 206 pending.** The recorded command set and scorer will measure recognition. The current tests use the demo phrases and written examples.
 
 **Ask Claude Code** (task 309, short name `ask-about-view`, **second review**):
 

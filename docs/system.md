@@ -104,8 +104,9 @@ class LiveForget:  # api/live_forget.py: no ID means everything; no report means
 
 
 class Assistant:  # assistant/service.py
-    def handle_text(self, text: str, ctx: ConversationCtx) -> Reply: ...
-    def handle_audio(self, audio: bytes, ctx: ConversationCtx) -> Reply: ...  # deletes audio
+    async def handle_text(self, text: str) -> Reply: ...
+    async def handle_audio(self, audio: Path) -> Reply: ...  # the upload handler deletes audio
+    async def set_cloud_enabled(self, enabled: bool) -> None: ...
 
 
 class AskService:  # assistant/ask.py
@@ -144,6 +145,21 @@ class AskService:  # assistant/ask.py
 | `GET /api/models` | Each model's name, who trained it, where it runs, threshold | `screen-audience-mirror` |
 | `GET /api/training/summary` | Ladder results for the audience chart | `screen-audience-mirror` |
 | `POST /api/admin/forget-everything?confirm=true` | Delete all memory. The page asks twice first ([format](#forget)) | `forget-by-name` |
+
+**Task 308 requests.** All three assistant requests need pairing and return HTTP 200 on success.
+
+- Chat takes `{"text": "Where are my keys?"}`. Text must be 1–500 characters after trimming.
+- Voice takes one multipart file in `audio`. The brain checks `Content-Length` before reading
+  the body. The [reply](#33-the-fixed-command-list) includes `heard` only for voice.
+- The cloud switch takes `{"cloud_enabled": true}` or `{"cloud_enabled": false}`. The brain
+  saves the switch and returns the same field.
+- Voice returns HTTP 411 (`VALIDATION_ERROR`) for a missing length or chunked transfer,
+  HTTP 413 (`FILE_TOO_LARGE`) when a limit is exceeded, and HTTP 415 (`UNSUPPORTED_MEDIA`)
+  for unsupported or unreadable audio. See [audio limits](#34-limits).
+- Invalid request fields, a malformed length or a form other than one `audio` file return
+  HTTP 422 (`VALIDATION_ERROR`). A missing or invalid token returns HTTP 401 (`NOT_PAIRED`).
+  A blocked origin or network returns HTTP 403 with the same code. Unavailable memory or a
+  failure to store or remove the audio returns HTTP 503 (`MODEL_NOT_READY`).
 
 **Object model settings**
 
@@ -369,10 +385,13 @@ Brain → page:
 { "type": "cloud", "state": "sending" }
 { "type": "assistant", "reply": "It looks like a digital multimeter.", "speak": true, "source": "cloud_vision", "trained_by": "pretrained" }
 { "type": "cloud", "state": "idle" }
+{ "type": "cloud", "state": "unavailable" }
 { "type": "error", "code": "MODEL_NOT_READY", "message": "Models are still loading" }
 ```
 
 - `cloud` messages drive the "sending to cloud" sign; `state` is `sending`, `idle` or `unavailable`.
+- Task 308 sends `cloud` states to the headset and audience and skips repeated states. It sends
+  live `assistant` replies only to audience pages. The wearer gets the HTTP reply.
 - The `items` list holds items first, then faces with `type: "person"`. When at least one person
   is taught, recognition makes fingerprints for at most the 5 largest faces in a picture.
   A name needs 3 matching pictures in a row at or above `face_threshold` (0.363 in
@@ -401,7 +420,11 @@ Brain → page:
 { "type": "frame_preview", "frame_id": 1042, "jpeg_b64": "…" }
 { "type": "log", "ts": "2026-11-23T10:05:10Z", "line": "Sighting: Sara's bottle (0.93) near laptop" }
 { "type": "metrics", "fps": 4.2, "latency_ms_p50": 230, "object_model": { "name": "zen-ft", "trained_by": "us" } }
+{ "type": "assistant", "reply": "You saw Omar and Sara.", "speak": true, "source": "cloud_language", "trained_by": "pretrained" }
 ```
+
+The `Assistant` message accepts `cloud_language` and `cloud_vision` as sources. Task 309 will
+use `cloud_vision` for answers about the current view.
 
 Each audience page receives reminders after the headset sends them successfully. On each turn
 it sends its latest waiting teaching status, then its latest waiting picture batch, then its
@@ -418,6 +441,15 @@ The median latency and the model used travel with the same detection and preview
 
 The cloud language model may only pick one of these; its choice is checked on the laptop before anything runs. The simple rules produce the same commands.
 
+The brain tries the cloud language model first when `cloud_enabled` is on and a usable provider
+client exists. It sends the command text and the fixed command list. It checks the result on the
+laptop. The word rules take over after a 5 s timeout, an error or an invalid answer. The rules
+cover the demo phrases and skip everyday remarks such as "this is great" when looking for a person's name.
+
+`make_cloud` currently returns `NoCloud` even if there is a key. The app uses the word rules for
+typed commands. The cloud paths are tested with a fake. The real provider waits for the team
+lead to choose Gemini or Groq in T017.
+
 | Command | Details | Asks for a "yes" first? |
 |---|---|---|
 | `name_this` | `name`, `type: person\|item`, `kind?` | No |
@@ -430,6 +462,31 @@ The cloud language model may only pick one of these; its choice is checked on th
 | `ask_about_view` | `question` (≤ 300 characters) | No |
 
 `ask_about_view` takes the latest picture from the headset stream, shrinks it and removes its metadata, and sends one picture plus the question to the cloud vision model, which gets **no tools**. Its answer is only shown and spoken.
+
+Task 309 is pending. Task 308 recognises `ask_about_view` and `did_i` and returns the
+"not yet" replies listed below. Task 310 will check up-close events.
+
+For voice or typing, `forget` asks before deleting. Within 30 seconds, the rules accept `yes`,
+`yes please`, `yes delete it`, `yes, delete it` or `confirm` as a clear yes. The rules check
+confirmation before trying the cloud language model. Any other text cancels the pending
+deletion. `no`, `no thanks`, `cancel` and `stop` get a cancellation reply. Other text is handled
+as a new command. The brain ignores the model's `confirmed` value. "Forget everything" points
+the wearer to the memory page.
+
+For memory questions, a usable cloud language model gets the question and only the names and
+local dates or times from the matching sightings. `where_last_seen` sends the name, date and time
+of the last sighting. `who_did_i_see` sends each matching person's name and the times they were
+first and last seen in the requested period. The cloud gets no local answer sentence, nearby
+names, snapshots or URLs. The app uses the local sentence when the cloud is unavailable or
+its answer fails the checks. Sending snapshots waits for the team lead's answer to
+[Decision 19, question 1](design.md#decisions).
+
+Both command routes return `reply`, `speak`, `command`, `path`, `confirm` and `evidence`.
+`path` is `cloud` or `rules` for command selection. `command` can be `null` when no command
+was found, and `path` can be `null` if speech ends before command selection. `evidence` can hold a
+snapshot URL for the page. A cloud-written memory reply adds `source: "cloud_language"` and
+`trained_by: "pretrained"`. The voice HTTP reply also includes `heard`, the recognised text or
+`null` if there was none. The `heard` field stays out of live messages and logs.
 
 ### 3.4 Limits
 
@@ -448,6 +505,23 @@ Real pictures must be JPEGs. The brain checks their dimensions from the JPEG hea
 A broken JPEG gets `UNSUPPORTED_MEDIA` and an oversized picture gets `FILE_TOO_LARGE`. A picture received
 during processing is dropped with an error.
 
+Voice uploads require one non-negative whole number in `Content-Length`. The limit is 2 MB
+plus 16 KB for multipart framing, checked before reading the body. The first bytes of the
+file identify WebM, Ogg, WAV or M4A. The file name and its content type do not decide
+the format. The brain saves a private copy as `audio.<type>` in a random folder under
+`data/voice-tmp` by default. It deletes the copy and folder after each request, even on failure
+or cancellation. It removes any leftovers at startup.
+
+The laptop decoder checks the 15 s limit before transcription when loaded. Without it, the
+future cloud provider must check the duration. Speech uses the cloud first when enabled and
+usable, then tries the laptop if the call fails, times out or returns an invalid result. The
+brain loads faster-whisper from `artifacts/whisper-small` if the folder exists. The app never
+downloads the model. Its download and the live voice check wait for the team lead's approval in
+T018. `GET /api/health` reports `speech` as `ready` or `not_loaded` for the laptop model.
+
+In task 308, the 5 s timeout applies to each cloud call. A memory answer uses the local
+sentence if its cloud call fails or times out.
+
 ### 3.5 Hand-overs between the training side and the brain
 
 | What | From → to | Shape |
@@ -462,7 +536,7 @@ during processing is dropped with an error.
 Memory uses one SQLite file, `data/zen.db`, on the demo laptop only. The `data_dir`
 setting in `configs/app.yaml` changes its folder. Times are stored as UTC text with microseconds.
 **Back up the memory data before first start with this version.** Older code cannot open
-database version 6, which adds `face_example`.
+database version 7, which adds `app_setting` and `command_log`.
 
 | Table | Holds | Key columns |
 |---|---|---|
@@ -474,6 +548,13 @@ database version 6, which adds `face_example`.
 | `face_example` | A taught person's face fingerprint | `id`, `entity_id`, `model_key`, `fingerprint` (128 little-endian 32-bit floats, 512 bytes), `created_at` |
 | `entity_counter` | The highest entity ID used, so IDs are never reused (database version 4). It is kept after "forget everything" | last ID |
 | `reminder` | A note triggered by recognising an item or person | entity, text (1–280 characters), status, repeat, created at, delivered at, revision |
+| `app_setting` | The saved cloud switch | `key`, `value` |
+| `command_log` | Command results, up to 1,000 rows. The oldest rows are dropped. "Forget everything" clears the log and keeps the switch. | `id`, `at`, `command`, `path`, `ok`. The words spoken or typed are never stored here. |
+
+The cloud switch starts from `cloud_enabled` in `configs/app.yaml`, which defaults to `true`.
+`ZEN_CLOUD_ENABLED` overrides that file and accepts `true` or `false` in any case, or `1` or `0`.
+Once `PUT /api/settings/cloud` saves a value in `app_setting`, that value takes precedence and
+survives a restart.
 
 Live saving records confirmed items and people that already exist in `entity`. A person's
 sighting uses `sface` as its model. Each sighting gets its own whole-picture JPEG and lists the
@@ -515,6 +596,9 @@ Later tasks add these tables:
 | `video_job` | Session, stored file (generated name), status and frames done |
 | `model_artifact` | Model name, kind, who trained it, threshold and checksum |
 | `command_log`, `app_setting` | Handled commands (no transcript) and settings such as `object_model`, `retention_days = 7`, `upclose_area_share = 0.15` and `cloud_enabled` |
+
+Version 7 already creates `command_log` and `app_setting`. Task 308 saves the cloud switch in
+`app_setting`. The other settings in the planned row are future work.
 
 **Files**
 
@@ -627,11 +711,19 @@ A list of items, people and reminders on the left. On the right: the selected th
 |---|---|
 | Where, found / never | "Last seen at 08:12 near the laptop." / "I haven't seen your passport yet." |
 | Did I, found / not | "I saw your medicine held up close at 08:14." / "I didn't see your medicine held up close today." |
+| Did I (task 310 pending) | "I can't answer that yet." |
+| Ask about what I see (task 309 pending) | "I can't do that yet." |
 | Who | "Today you saw Omar at 10:05 and Sara at 13:40." |
+| Who (task 308, most recent first) | "Today you saw Sara at 13:40 and Omar at 10:05." |
+| Nobody seen | "I haven't seen anyone you taught me today." |
 | Learned | "Got it: this is Omar." |
+| Teaching starts | "Keep the item in view and turn it slowly." / "Keep the face in view." |
 | Forget | "Delete everything about Omar? This can't be undone." For a person, also: "They may still be visible in pictures where the app did not recognise them. Snapshots are deleted at the first brain start after 7 days. Teaching close-ups are kept until their item is forgotten." |
+| Forget cancelled / forget everything | "OK, nothing was deleted." / "Use the memory page for that." |
+| Speech unavailable / no words recognised | "I can't understand speech right now. You can type instead." / "Sorry, I didn't catch that." |
 | Not understood | "Sorry, I can: learn something, remind you, find something, tell you who you saw, check if you did something, list reminders, forget, or answer a question about what you see." |
 | Cloud off / unreachable / blocked | "Cloud answers are off." / "I can't reach the cloud right now." / "I can't send this view right now." |
+| Cloud off or unreachable (task 308) | Use the word rules and local memory replies. |
 
 Every spoken reply is also shown as text.
 
@@ -642,9 +734,13 @@ What leaves the laptop, and what never does:
 | Data | Leaves the laptop? | Protection |
 |---|---|---|
 | Camera pictures | The live stream: no. One picture (not blurred) on an explicit ask | Secure WebSocket, pairing; event snapshots kept 7 days; teaching close-ups kept until the item is forgotten ([Decision 20](design.md#decisions)) |
+| Camera pictures in task 308 | Sending one picture to the cloud on an explicit ask waits for task 309. | |
 | Audio | To cloud speech-to-text, only when cloud is on | Deleted on the laptop right after it becomes text; faster-whisper when cloud is off |
+| Audio in task 308 | Only to cloud speech-to-text when the switch is on and a provider is usable. The provider is pending. | Temporary audio is deleted after the request, even on failure. The laptop backup needs its local faster-whisper model. |
 | Command text | To the cloud language model, only when cloud is on | The text and the command list; provider terms read first |
+| Command text in task 308 | The switch must be on and the language model must be usable. | Transcripts stay out of logs. |
 | Sightings, snapshots | Only the records that match a memory question, to the cloud language model | 7-day keep, forget |
+| Sightings and snapshots in task 308 | A usable cloud language model gets only the matching names and local dates or times. Snapshots wait for [Decision 19, question 1](design.md#decisions). | The cloud gets no local sentence, nearby names or snapshot URLs. Paired pages can get URLs in reply evidence. |
 | Face fingerprints, the memory database | No | 7-day keep, forget |
 | Teaching close-ups and item fingerprints | No | Kept until the item is forgotten ([Decision 20](design.md#decisions)) |
 | Model weights, datasets | Downloaded once | Official sources, checksums |
@@ -656,11 +752,13 @@ What leaves the laptop, and what never does:
 | The cloud vision model has no tools | `ask-question` | Test with a fake provider |
 | Cloud switch and working offline | `ask-cloud-switch` | Test |
 | API key only from `.env`, never logged; secret scan | `privacy-nothing-in-git` | Secret scan in CI |
+| Task 308 reads `ZEN_CLOUD_API_KEY` from the environment first, then the git-ignored `.env` with `python-dotenv`. `make setup` installs the optional `voice` group. For the key, startup prints only `cloud key: set` or `cloud key: not set`. | `privacy-nothing-in-git` | Key-handling tests |
 | A face is learned only when the wearer names it | `faces-learn-on-naming` | Test |
 | Strangers never named, and nothing stored about them (they may appear in the background of a snapshot, [Decision 19](design.md#decisions), or of a teaching close-up, [Decision 20](design.md#decisions)) | `faces-strangers-unknown` | Test |
 | Forget deletes what Decision 22 lists, and says what may remain | `forget-delete-all` | One full test: database, files, live results, model switch and restart |
 | 7-day keep | `privacy-no-video-stored` | Test with a fake clock |
 | Audio deleted on the laptop, even on failure; faster-whisper when cloud is off | `voice-speech-to-text` | Test |
+| In task 308 the `heard` field appears only in the voice HTTP reply. | `privacy-stays-on-laptop` | Tests with fake speech and generated audio. The live voice check waits for T018. |
 | Fixed command list; text is data | `voice-fixed-commands` | Test with 20 hostile phrases |
 | HTTPS, pairing, origin check | `security-pairing-code` | Test |
 | Upload limits; generated file names; model checksums | `security-upload-checks` | Test |
