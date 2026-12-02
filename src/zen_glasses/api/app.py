@@ -30,6 +30,7 @@ from zen_glasses.api.reminders import REMINDER_PATH
 from zen_glasses.api.reminders import router as reminder_router
 from zen_glasses.api.startup import restore_items, restore_people
 from zen_glasses.api.videos import create_video_router, is_video_path
+from zen_glasses.assistant.cloud import CloudClient
 from zen_glasses.assistant.service import Assistant
 from zen_glasses.config import BrainSettings
 from zen_glasses.enrolment.items import ItemEnrolments
@@ -128,6 +129,7 @@ def create_app(
     *,
     pipeline: PerceptionPipeline | None = None,
     store: MemoryStore | None = None,
+    cloud: CloudClient | None = None,
     enrolment_clock: Callable[[], float] = monotonic,
     reminder_clock: Callable[[], float] = monotonic,
     video_model_loader: Callable[[PerceptionPipeline], VideoModels | None] = load_video_models,
@@ -196,7 +198,15 @@ def create_app(
     app.state.video_jobs = None
     app.state.pairing = pairing if pairing is not None else Pairing()
     assistant = (
-        Assistant(store, reminders, teaching, forget, lambda: app.state.video_jobs)
+        Assistant(
+            store,
+            reminders,
+            teaching,
+            forget,
+            lambda: app.state.video_jobs,
+            cloud=cloud,
+            cloud_enabled=settings.cloud_enabled,
+        )
         if store is not None and reminders is not None and forget is not None
         else None
     )
@@ -297,7 +307,7 @@ def create_app(
     app.include_router(create_assistant_router(assistant))
     app.include_router(create_video_router(pipeline))
     app.include_router(
-        create_live_router(settings, pipeline, memory, teaching, reminders, forget),
+        create_live_router(settings, pipeline, memory, teaching, reminders, forget, assistant),
         dependencies=[Depends(check_connection), Depends(require_token)],
     )
     return app

@@ -93,3 +93,20 @@ def test_faces_name_if_sure_rejects_invalid_environment_cutoff(monkeypatch, valu
     monkeypatch.setenv("ZEN_FACE_THRESHOLD", value)
     with pytest.raises(ValueError, match="ZEN_FACE_THRESHOLD"):
         load_settings()
+
+
+def test_ask_cloud_switch_on_by_default(monkeypatch):
+    monkeypatch.delenv("ZEN_CLOUD_ENABLED", raising=False)
+    assert load_settings().cloud_enabled is True
+
+
+@pytest.mark.parametrize(("value", "expected"), [("true", True), ("FALSE", False), ("1", True), ("0", False)])
+def test_ask_cloud_switch_reads_environment(monkeypatch, value, expected):
+    monkeypatch.setenv("ZEN_CLOUD_ENABLED", value)
+    assert load_settings().cloud_enabled is expected
+
+
+def test_ask_cloud_switch_rejects_bad_environment_value(monkeypatch):
+    monkeypatch.setenv("ZEN_CLOUD_ENABLED", "sometimes")
+    with pytest.raises(ValueError, match="ZEN_CLOUD_ENABLED: expected true or false"):
+        load_settings()

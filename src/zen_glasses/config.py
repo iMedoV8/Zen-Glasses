@@ -27,6 +27,7 @@ class BrainSettings(BaseModel):
     detections: Literal["real", "fake"] = "real"
     data_dir: str = Field(default="data", min_length=1)
     face_threshold: float = Field(default=0.363, gt=0, le=1, allow_inf_nan=False)
+    cloud_enabled: bool = True
 
     @field_validator("host")
     @classmethod
@@ -66,6 +67,11 @@ def load_settings(path: Path = APP_CONFIG) -> BrainSettings:
                 value = float(value)
             except ValueError:
                 raise ValueError(f"{name}: expected a number") from None
+        elif annotation is bool:
+            word = value.casefold()
+            if word not in {"true", "false", "1", "0"}:
+                raise ValueError(f"{name}: expected true or false")
+            value = word in {"true", "1"}
         overrides[field] = value
 
     try:

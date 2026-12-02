@@ -81,7 +81,7 @@ class Assistant(Message):
     reply: str
     speak: bool
     evidence: list[Evidence] | None = None
-    source: Literal["cloud_vision"] | None = None
+    source: Literal["cloud_language", "cloud_vision"] | None = None
     trained_by: Literal["pretrained"] | None = None
 
 

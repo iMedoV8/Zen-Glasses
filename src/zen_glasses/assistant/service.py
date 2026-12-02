@@ -11,8 +11,12 @@ from zen_glasses.api.forget import PERSON_NOTICE
 from zen_glasses.api.live_forget import LiveForget, VideoStopFailed
 from zen_glasses.api.live_reminders import LiveReminders
 from zen_glasses.api.memory import _sighting_json
+from zen_glasses.api.messages import Assistant as AssistantMessage
+from zen_glasses.api.messages import Cloud
 from zen_glasses.assistant import rules
+from zen_glasses.assistant.cloud import CloudClient, NoCloud
 from zen_glasses.assistant.commands import (
+    TOOL_SCHEMAS,
     AddReminder,
     AskAboutView,
     Command,
@@ -22,6 +26,7 @@ from zen_glasses.assistant.commands import (
     NameThis,
     WhereLastSeen,
     WhoDidISee,
+    parse_command,
 )
 from zen_glasses.enrolment.items import ItemEnrolments, MissingItem, TeachingBusy
 from zen_glasses.memory.store import Entity, MemoryStore, NameTaken, _named
@@ -33,6 +38,7 @@ NOT_UNDERSTOOD = (
     "check if you did something, list reminders, forget, or answer a question about what you see."
 )
 CommandPath = Literal["rules", "cloud"]
+CloudState = Literal["sending", "idle", "unavailable"]
 
 
 @dataclass(frozen=True)
@@ -43,6 +49,8 @@ class Reply:
     path: CommandPath | None = None
     confirm: bool = False
     evidence: list[dict] | None = None
+    source: Literal["cloud_language", "cloud_vision"] | None = None
+    trained_by: Literal["pretrained"] | None = None
 
 
 @dataclass(frozen=True)
@@ -61,6 +69,11 @@ class Assistant:
         forget: LiveForget,
         video_jobs: Callable[[], VideoJobs | None],
         clock: Callable[[], float] = monotonic,
+        *,
+        cloud: CloudClient | None = None,
+        cloud_enabled: bool = True,
+        cloud_timeout: float = 5.0,
+        push: Callable[[dict], None] = lambda _: None,
     ):
         self.store = store
         self.reminders = reminders
@@ -68,11 +81,59 @@ class Assistant:
         self.forget = forget
         self.video_jobs = video_jobs
         self.clock = clock
+        self.cloud = cloud if cloud is not None else NoCloud()
+        self.cloud_enabled = cloud_enabled
+        self.cloud_timeout = cloud_timeout
+        self.push = push
+        self._cloud_state: CloudState | None = None
         self._waiting: _WaitingForget | None = None
         self._turn = asyncio.Lock()
 
-    def _understand(self, text: str) -> tuple[Command | None, CommandPath]:
+    async def set_cloud_enabled(self, enabled: bool) -> None:
+        await asyncio.to_thread(self.store.set_setting, "cloud_enabled", "true" if enabled else "false")
+
+    def _push_cloud_state(self, state: CloudState) -> None:
+        if state != self._cloud_state:
+            self._cloud_state = state
+            self.push(Cloud(state=state).model_dump())
+
+    async def _cloud_is_usable(self) -> bool:
+        if self.cloud.has_key:
+            saved = await asyncio.to_thread(self.store.get_setting, "cloud_enabled")
+            enabled = self.cloud_enabled if saved is None else saved == "true"
+            if enabled:
+                return True
+        self._push_cloud_state("unavailable")
+        return False
+
+    async def _call_cloud(self, call: Callable[..., object], *args: object) -> object:
+        self._push_cloud_state("sending")
+        try:
+            result = await asyncio.wait_for(
+                asyncio.to_thread(call, *args, self.cloud_timeout), timeout=self.cloud_timeout
+            )
+        except asyncio.CancelledError:
+            self._push_cloud_state("unavailable")
+            raise
+        except Exception:
+            self._push_cloud_state("unavailable")
+            return None
+        self._push_cloud_state("idle")
+        return result
+
+    async def _understand(self, text: str) -> tuple[Command | None, CommandPath]:
+        if await self._cloud_is_usable():
+            raw = await self._call_cloud(self.cloud.pick_command, text, TOOL_SCHEMAS)
+            if (command := parse_command(raw)) is not None:
+                return command, "cloud"
         return rules.parse(text), "rules"
+
+    async def _answer_memory(self, question: str, records: list[dict], local: Reply) -> Reply:
+        if records and await self._cloud_is_usable():
+            answer = await self._call_cloud(self.cloud.answer_memory, question, records)
+            if isinstance(answer, str) and 1 <= len(answer := answer.strip()) <= 500:
+                return replace(local, reply=answer, source="cloud_language", trained_by="pretrained")
+        return local
 
     async def handle_text(self, text: str) -> Reply:
         async with self._turn:
@@ -85,15 +146,23 @@ class Assistant:
                     name, path = "forget", "rules"
                     reply, ok = await self._confirm_forget(waiting, answer)
                 else:
-                    command, path = self._understand(text)
+                    command, path = await self._understand(text)
                     if command is None:
                         reply = Reply(NOT_UNDERSTOOD)
                     else:
                         name = command.tool
-                        reply, ok = await self._run(command)
-                return replace(reply, command=name, path=path)
+                        reply, ok = await self._run(command, text)
             finally:
                 await asyncio.to_thread(self.store.log_command, name, path, ok)
+            message = AssistantMessage(
+                reply=reply.reply,
+                speak=reply.speak,
+                evidence=reply.evidence,
+                source=reply.source,
+                trained_by=reply.trained_by,
+            )
+            self.push(message.model_dump(exclude_none=True))
+            return replace(reply, command=name, path=path)
 
     def _lookup(self, name: str) -> Entity | None:
         entity = self.store.get_entity_by_name(name)
@@ -102,11 +171,12 @@ class Assistant:
             return self.store.get_entity_by_name(rest)
         return entity
 
-    async def _run(self, command: Command) -> tuple[Reply, bool]:
+    async def _run(self, command: Command, question: str) -> tuple[Reply, bool]:
         if isinstance(command, NameThis):
             return await self._teach(command)
         if isinstance(command, WhoDidISee):
-            return await asyncio.to_thread(self._people_seen, command), True
+            local, records = await asyncio.to_thread(self._people_seen, command)
+            return await self._answer_memory(question, records, local), True
         if isinstance(command, ListReminders):
             return await asyncio.to_thread(self._list_reminders, command), True
         if isinstance(command, DidI):
@@ -141,7 +211,16 @@ class Assistant:
                     label = "your " + rest
                 return Reply(f"I haven't seen {label} yet."), True
             url = _sighting_json(found.sighting)["snapshot_url"]
-            return Reply(found.answer, evidence=[{"snapshot_url": url}] if url else None), True
+            local = Reply(found.answer, evidence=[{"snapshot_url": url}] if url else None)
+            seen_at = found.sighting.seen_at.astimezone(self.store._local_tz)
+            records = [
+                {
+                    "name": found.entity.name,
+                    "last_seen_local": f"{seen_at:%H:%M}",
+                    "last_seen_date_local": seen_at.date().isoformat(),
+                }
+            ]
+            return await self._answer_memory(question, records, local), True
 
         preview = await asyncio.to_thread(self.store.forget_preview, entity.id)
         if preview is None or preview.name is None:
@@ -166,23 +245,29 @@ class Assistant:
             return Reply(str(exc)), False
         return Reply(status.message), True
 
-    def _people_seen(self, command: WhoDidISee) -> Reply:
+    def _people_seen(self, command: WhoDidISee) -> tuple[Reply, list[dict]]:
         minutes = command.since_minutes
         since = (
             self.store.start_of_today()
             if minutes is None
             else self.store.clock() - timedelta(minutes=minutes)
         )
-        people = [
-            f"{row.name} at {row.last_seen.astimezone(self.store._local_tz):%H:%M}"
+        zone = self.store._local_tz
+        records = [
+            {
+                "name": row.name,
+                "first_seen_local": f"{row.first_seen.astimezone(zone):%H:%M}",
+                "last_seen_local": f"{row.last_seen.astimezone(zone):%H:%M}",
+            }
             for row in self.store.people_seen_since(since)
         ]
-        if not people:
+        if not records:
             period = "today" if minutes is None else f"in the last {minutes} minutes"
-            return Reply(f"I haven't seen anyone you taught me {period}.")
+            return Reply(f"I haven't seen anyone you taught me {period}."), []
+        people = [f"{record['name']} at {record['last_seen_local']}" for record in records]
         when = "Today" if minutes is None else f"In the last {minutes} minutes,"
         names = people[0] if len(people) == 1 else ", ".join(people[:-1]) + " and " + people[-1]
-        return Reply(f"{when} you saw {names}.")
+        return Reply(f"{when} you saw {names}."), records
 
     def _list_reminders(self, command: ListReminders) -> Reply:
         reminders = self.store.list_reminders(command.status)

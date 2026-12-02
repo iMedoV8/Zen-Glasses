@@ -92,10 +92,10 @@ def test_voice_fixed_commands_confirmed_field_is_ignored(tmp_path, monkeypatch):
         async with _assistant(store) as assistant:
             understand = assistant._understand
 
-            def from_model(text):
+            async def from_model(text):
                 if text == "forget Keys":
                     return Forget(tool="forget", name="Keys", confirmed=True), "cloud"
-                return understand(text)
+                return await understand(text)
 
             monkeypatch.setattr(assistant, "_understand", from_model)
             reply = await assistant.handle_text("forget Keys")

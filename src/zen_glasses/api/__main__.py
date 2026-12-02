@@ -7,6 +7,7 @@ import uvicorn
 
 from zen_glasses.api.app import create_app
 from zen_glasses.api.pairing import Pairing
+from zen_glasses.assistant.cloud import load_api_key, make_cloud
 from zen_glasses.config import load_settings
 from zen_glasses.memory.database import MemoryStartError
 from zen_glasses.memory.store import MemoryStore
@@ -36,6 +37,9 @@ def main() -> None:
         raise SystemExit(str(exc)) from None
 
     try:
+        api_key = load_api_key()
+        print("cloud key: set" if api_key else "cloud key: not set", flush=True)
+        cloud = make_cloud(api_key)
         pairing = Pairing(announce=lambda code: print(f"Pairing code: {code}", flush=True))
         pipeline = None
         if settings.detections == "real":
@@ -44,7 +48,7 @@ def main() -> None:
             pipeline = load_recognition()
             if pipeline is not None:
                 load_faces(pipeline, settings.face_threshold)
-        app = create_app(settings, pairing, pipeline=pipeline, store=store)
+        app = create_app(settings, pairing, pipeline=pipeline, store=store, cloud=cloud)
         server_log = logging.getLogger("uvicorn.error")
         log_filter = _WebSocketLogFilter()
         server_log.addFilter(log_filter)

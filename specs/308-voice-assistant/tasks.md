@@ -22,10 +22,10 @@ Tests come before the code they check, and each new test is seen failing first. 
 
 ## Cloud parts with the fake
 
-- [ ] T010 Tests: cloud on and a good answer → path "cloud"; slow (> 5 s), error, unknown tool or bad details → the rules; cloud off or no key → the fake records no call at all (`voice-fallback-parser`, `ask-cloud-switch`)
-- [ ] T011 Tests: `PUT /api/settings/cloud` saves and survives a restart; `ZEN_CLOUD_ENABLED` bool; the key is read from the environment or the one `.env` line without changing the environment and never appears in logs, replies or errors (`privacy-nothing-in-git`)
-- [ ] T012 Tests: memory answers send only the matching records' text (no snapshot bytes or URLs) and fall back to the local sentence; `Cloud` and `Assistant` live messages (`ask-memory-context`)
-- [ ] T013 Code: `assistant/cloud.py`, the settings, the memory answers, the live messages
+- [X] T010 Tests: cloud on and a good answer → path "cloud"; slow (> 5 s), error, unknown tool or bad details → the rules; cloud off or no key → the fake records no call at all (`voice-fallback-parser`, `ask-cloud-switch`)
+- [X] T011 Tests: `PUT /api/settings/cloud` saves and survives a restart; `ZEN_CLOUD_ENABLED` bool; the key is read from the environment or the one `.env` line without changing the environment and never appears in logs, replies or errors (`privacy-nothing-in-git`)
+- [X] T012 Tests: memory answers send only the matching records' text (no snapshot bytes or URLs) and fall back to the local sentence; `Cloud` and `Assistant` live messages (`ask-memory-context`)
+- [X] T013 Code: `assistant/cloud.py`, the settings, the memory answers, the live messages
 
 ## Voice
 

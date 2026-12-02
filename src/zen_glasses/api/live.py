@@ -32,6 +32,7 @@ from zen_glasses.api.messages import (
     Trigger,
 )
 from zen_glasses.api.pictures import PictureError, decode_frame, frame_bytes
+from zen_glasses.assistant.service import Assistant
 from zen_glasses.config import BrainSettings
 from zen_glasses.enrolment.items import ItemEnrolments, Status
 from zen_glasses.perception.pipeline import ModelNotReady, PerceptionPipeline
@@ -174,6 +175,7 @@ def create_live_router(
     teaching: ItemEnrolments | None = None,
     reminders: LiveReminders | None = None,
     forget: LiveForget | None = None,
+    assistant: Assistant | None = None,
 ) -> APIRouter:
     headsets = 0
     audience: dict[WebSocket, _Audience] = {}
@@ -200,6 +202,15 @@ def create_live_router(
 
     if teaching is not None:
         teaching.notify = notify
+
+    def push(payload: dict) -> None:
+        if payload["type"] == "cloud" and headset_status is not None:
+            headset_status.put_nowait(payload)
+        for page in audience.values():
+            page.assistant_message(payload)
+
+    if assistant is not None:
+        assistant.push = push
 
     def remove_audience_copy(reminder_id: int) -> None:
         for page in audience.values():
@@ -241,8 +252,9 @@ def create_live_router(
         connection = None
         try:
             await websocket.accept()
-            if teaching is not None:
+            if teaching is not None or assistant is not None:
                 headset_status = asyncio.Queue()
+            if teaching is not None:
                 connection = teaching.connected()
             await _receive_frames(
                 websocket,
@@ -274,6 +286,7 @@ class _Audience:
         self._batch: tuple[dict, ...] = ()
         self._status: dict | None = None
         self._reminders: deque[dict] = deque(maxlen=20)
+        self._assistant_messages: deque[dict] = deque(maxlen=20)
 
     def picture(self, batch: tuple[dict, ...]) -> None:
         self._batch = batch
@@ -288,6 +301,10 @@ class _Audience:
 
     def reminder(self, payload: dict) -> None:
         self._reminders.append(payload)
+        self._changed.set()
+
+    def assistant_message(self, payload: dict) -> None:
+        self._assistant_messages.append(payload)
         self._changed.set()
 
     def remove_reminder(self, reminder_id: int) -> None:
@@ -312,7 +329,9 @@ class _Audience:
                     await websocket.send_json(message)
                 if self._reminders:
                     await websocket.send_json(self._reminders.popleft())
-                if self._reminders:
+                if self._assistant_messages:
+                    await websocket.send_json(self._assistant_messages.popleft())
+                if self._reminders or self._assistant_messages:
                     self._changed.set()
         except WebSocketDisconnect:
             pass
