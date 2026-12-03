@@ -1,5 +1,10 @@
 import { BrainError, nextPage, pair } from "/js/api.js";
 
+const scannedCode = /^#code=([0-9]{6})$/.exec(window.location.hash)?.[1];
+if (window.location.href.includes("#")) {
+  history.replaceState(null, "", location.pathname + location.search);
+}
+
 const form = document.querySelector("#pair-form");
 const code = document.querySelector("#pair-code");
 const codeBox = document.querySelector(".pair-code");
@@ -100,3 +105,15 @@ form.addEventListener("submit", async (event) => {
 });
 
 updateForm("ready");
+
+if (scannedCode) {
+  updateForm("sending");
+  try {
+    await pair(scannedCode);
+    updateForm("paired");
+    window.location.replace("/headset/");
+  } catch {
+    updateForm("ready");
+    showMessage("That code did not work. Type the code shown on the laptop.", "warning");
+  }
+}

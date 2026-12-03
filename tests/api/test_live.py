@@ -36,6 +36,29 @@ def _frame(frame_id=1042, jpeg_b64=JPEG):
     return {"type": "frame", "frame_id": frame_id, "ts": 1794048000123, "jpeg_b64": jpeg_b64}
 
 
+@pytest.mark.parametrize("socket_error", [False, True], ids=["disconnect", "error"])
+def test_screen_connect_page_headset_count_is_released(paired_client, monkeypatch, socket_error):
+    client, _ = paired_client
+    state = client.app.state
+    assert state.headset_count == 0
+    if socket_error:
+
+        async def fail_after_message(websocket, *_args):
+            await websocket.receive()
+            raise RuntimeError("synthetic socket error")
+
+        monkeypatch.setattr(live, "_receive_frames", fail_after_message)
+        with pytest.raises(RuntimeError, match="synthetic socket error"), _connect(paired_client) as headset:
+            assert state.headset_count == 1
+            headset.send_text("test")
+    else:
+        with _connect(paired_client) as headset:
+            headset.send_json(_frame())
+            assert headset.receive_json()["type"] == "detections"
+            assert state.headset_count == 1
+    assert state.headset_count == 0
+
+
 def test_security_pairing_code_headset_and_audience_message_shapes(paired_client):
     with _connect(paired_client, "audience") as audience, _connect(paired_client) as headset:
         headset.send_json({"type": "hello", "device": "phone-headset", "mode": "headset"})

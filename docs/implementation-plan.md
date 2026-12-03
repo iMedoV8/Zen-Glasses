@@ -3134,6 +3134,27 @@ The eye spacing is 60 mm for now. Task 403's step T011 adds the setting.
 
 **Rules it touches:** HTTPS; pairing; speed target `speed-4-fps`.
 
+### Phase 4.3b: The helmet look and one-scan connect (code, tasks 407, 408 and 314)
+
+**Goal:** the new look from [Decision 22 (helmet look and one-scan connect)](design.md#decisions): the laptop shows a QR code, the phone scans it once and opens the helmet view, and the view shows everyday objects as well as the wearer's own things. Tasks 402 and 403 come first.
+
+**New ideas:**
+- **QR code:** a square barcode that holds a web address. The brain draws it with OpenCV, which is already installed.
+- **The `#` part of a link:** the browser keeps everything after `#` to itself and never sends it to the server, so a pairing code there never reaches the brain's logs. The pair page reads it, removes it from the address bar and pairs once.
+- **Loopback only:** the start page answers only a browser on the laptop itself (address `127.0.0.1` or `::1`), so nobody else on the Wi-Fi can read the code.
+
+**Ask Claude Code** (task 407, short name `connect-flow`):
+
+> The laptop start page at `/` (`screen-connect-page`, `security-pairing-code`): only for a browser on the laptop itself; it shows the 6-digit code, a QR code of `https://<laptop address>:<port>/pair#code=<code>` drawn on the brain with OpenCV, and three steps. `/pair` reads the code from the `#` part, removes it from the address, pairs once and opens `/headset`. A small status route, also laptop-only, tells the start page when a headset is connected, and the page then shows "phone connected". The button to the audience page comes with task 405. Follow the approved stills (Decision 22). Tests first.
+
+**Ask Claude Code** (task 408, short name `helmet-look`):
+
+> The headset page in the helmet look (`screen-stereo-view`, `screen-cards-steady`, `easy-readable-cards`; Decision 22 and [system §5.4](system.md#54-look-and-wording)): the glass status strip, pink outline cards on the wearer's own things, amber dashed "not sure" lines, corner brackets with the kind on everyday objects, the teaching count, reminder and reply cards, "connection lost" and "turning fast". Keep task 403's video fix and Decision 15's stereo rules. Follow the approved stills. Tests first.
+
+**Ask Claude Code** (task 314, short name `everyday-objects`):
+
+> The detector also looks for a fixed list of everyday kinds from `configs/app.yaml` (`mine-find-objects`): one merged list of taught and everyday kinds; an everyday object goes to the pages with its kind, marked as found by the pretrained detector, with no name, no entity, no sighting and no reminder. Measure pictures per second before and after on the demo laptop (speed target: 4 or more). Tests first, with a fake detector.
+
 ### Phase 4.4: Talking and typing (code, task 404)
 
 **Goal:** the wearer can hold a button to speak, or type, and sees and hears the replies and reminders.

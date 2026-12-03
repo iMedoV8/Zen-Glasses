@@ -47,6 +47,29 @@ def test_security_pairing_code_right_code_issues_a_token(pairing_client):
     assert client.get("/openapi.json", headers={"Authorization": f"Bearer {token}"}).status_code == 200
 
 
+def test_security_pairing_code_number_follows_replacements(now):
+    announced = []
+    pairing = Pairing(announce=announced.append)
+    original = pairing.code
+    number = pairing.code_number
+    assert original == announced[0]
+    wrong = f"{(int(original) + 1) % 1_000_000:06d}"
+    for _ in range(4):
+        assert pairing.pair(wrong) is None
+    assert not pairing.is_locked()
+    assert (pairing.code, pairing.code_number) == (original, number)
+
+    assert pairing.pair(wrong) is None
+    assert pairing.is_locked()
+    assert pairing.code == announced[-1] != original
+    assert pairing.code_number == number + 1
+    now[0] += 59
+    assert pairing.pair(pairing.code) is None
+    assert pairing.code_number == number + 1
+    now[0] += 1
+    assert pairing.pair(pairing.code) is not None
+
+
 @pytest.mark.parametrize("authorization", [None, "Bearer wrong", "Basic wrong"])
 def test_security_pairing_code_protected_route_refuses_unpaired(pairing_client, authorization):
     client, _ = pairing_client

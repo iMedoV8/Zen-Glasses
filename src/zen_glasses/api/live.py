@@ -183,7 +183,8 @@ def create_live_router(
     headset_status: asyncio.Queue[dict] | None = None
 
     @asynccontextmanager
-    async def lifespan(_app):
+    async def lifespan(app):
+        app.state.headset_count = 0
         try:
             yield
         finally:
@@ -252,6 +253,7 @@ def create_live_router(
         connection = None
         try:
             await websocket.accept()
+            websocket.app.state.headset_count = headsets
             if teaching is not None or assistant is not None:
                 headset_status = asyncio.Queue()
             if teaching is not None:
@@ -273,6 +275,7 @@ def create_live_router(
         finally:
             headset_status = None
             headsets -= 1
+            websocket.app.state.headset_count = headsets
 
     return router
 

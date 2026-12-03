@@ -38,15 +38,24 @@ export class HeadsetView {
       video.setAttribute("playsinline", ""); // Older iPhones read only the attribute.
       eye.querySelector("video").replaceWith(video);
       if (index > 0) eye.setAttribute("aria-hidden", "true");
+      root.append(eye);
+
+      // iPhone Safari does not draw camera videos cloned from a <template>.
+      const video = document.createElement("video");
+      video.muted = true;
+      video.playsInline = true;
+      video.autoplay = true;
+      video.setAttribute("playsinline", "");
+      eye.querySelector("video").replaceWith(video);
+
       this.eyes.push({
         element: eye,
-        video: eye.querySelector("video"),
+        video,
         layer: eye.querySelector(".headset-cards"),
         camera: eye.querySelector("[data-camera-sign]"),
         connection: eye.querySelector("[data-connection]"),
         message: eye.querySelector("[data-message]"),
       });
-      root.append(eye);
     }
     this.videos = this.eyes.map((eye) => eye.video);
     this.layout();
