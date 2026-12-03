@@ -24,7 +24,8 @@ export class Camera {
     const facingMode = mono ? { ideal: "environment" } : { exact: "environment" };
     let stream;
     try {
-      stream = await media.getUserMedia({ video: { facingMode }, audio: false });
+      // Without a size the iPhone gives 640 x 480, which looks blurry in the box. The brain still gets 640 px pictures.
+      stream = await media.getUserMedia({ video: { facingMode, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
     } catch (error) {
       if (startNumber !== this.startNumber) return false;
       throw error;

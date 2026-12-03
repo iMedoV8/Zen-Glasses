@@ -30,6 +30,13 @@ export class HeadsetView {
     root.classList.toggle("headset-mono", mono);
     for (let index = 0; index < (mono ? 1 : 2); index += 1) {
       const eye = template.content.firstElementChild.cloneNode(true);
+      // iPhone Safari plays a camera video copied from a <template> but never draws it, so make each one here.
+      const video = document.createElement("video");
+      video.muted = true;
+      video.playsInline = true;
+      video.autoplay = true;
+      video.setAttribute("playsinline", ""); // Older iPhones read only the attribute.
+      eye.querySelector("video").replaceWith(video);
       if (index > 0) eye.setAttribute("aria-hidden", "true");
       this.eyes.push({
         element: eye,
