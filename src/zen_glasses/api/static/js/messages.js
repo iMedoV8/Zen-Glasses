@@ -72,7 +72,7 @@
  * @property {string} reply
  * @property {boolean} speak
  * @property {Evidence[] | null} [evidence]
- * @property {"cloud_vision" | null} [source]
+ * @property {"cloud_language" | "cloud_vision" | null} [source]
  * @property {"pretrained" | null} [trained_by]
  */
 
