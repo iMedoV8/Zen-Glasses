@@ -330,3 +330,30 @@ def test_screen_stereo_view_headset_has_accessible_start_and_status(page_client)
     assert any(attrs.get("id") == "camera-sign" and "hidden" in attrs for _, attrs in elements)
     assert re.search(r'id="camera-sign"[^>]*>\s*camera on\s*<', response.text)
     assert any(attrs.get("role") == "status" and attrs.get("aria-atomic") == "true" for _, attrs in elements)
+
+
+def test_screen_stereo_view_creates_inline_autoplay_video():
+    source = (STATIC / "headset/cards.js").read_text()
+    created = re.search(
+        r"""\b(\w+)\s*=\s*document\s*\.\s*createElement\s*\(\s*["']video["']\s*\)""",
+        source,
+    )
+    assert created, "Each eye needs a video created by document.createElement"
+    video = re.escape(created[1])
+    for setting in ("muted", "playsInline", "autoplay"):
+        assert re.search(rf"\b{video}\s*\.\s*{setting}\s*=\s*true\b", source), setting
+    assert re.search(
+        rf"""\b{video}\s*\.\s*setAttribute\s*\(\s*["']playsinline["']\s*,\s*(?:""|'')\s*\)""",
+        source,
+    )
+
+
+def test_screen_stereo_view_requests_ideal_camera_resolution():
+    source = (STATIC / "headset/camera.js").read_text()
+    request = re.search(r"\bgetUserMedia\s*\(([^)]*)\)", source)
+    assert request
+    for dimension, pixels in (("width", 1280), ("height", 720)):
+        assert re.search(
+            rf"\b{dimension}\s*:\s*\{{\s*ideal\s*:\s*{pixels}\s*,?\s*\}}",
+            request[1],
+        ), f"getUserMedia should request an ideal {dimension} of {pixels}"

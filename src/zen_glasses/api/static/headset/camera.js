@@ -24,7 +24,10 @@ export class Camera {
     const facingMode = mono ? { ideal: "environment" } : { exact: "environment" };
     let stream;
     try {
-      stream = await media.getUserMedia({ video: { facingMode }, audio: false });
+      stream = await media.getUserMedia({
+        video: { facingMode, width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false,
+      });
     } catch (error) {
       if (startNumber !== this.startNumber) return false;
       throw error;
