@@ -222,7 +222,12 @@ h1 {
 .home[data-state="loading"] .qr-plate,
 .home[data-state="lost"] .qr-plate { opacity: 0.25; }
 
-.home[data-state="no-address"] .qr-plate { display: none; }
+.home[data-state="no-address"] .qr-plate,
+.home[data-state="no-address"] .steps-waiting li:nth-child(2) { display: none; }
+
+/* Lost the brain: what is on screen may be out of date */
+.home[data-state="lost"] .checks,
+.home[data-state="lost"] .fallback { opacity: 0.35; }
 
 .home[data-state="locked"] .qr-plate { opacity: 0.25; }
 .home[data-state="locked"] .dot { background: var(--unsure); }

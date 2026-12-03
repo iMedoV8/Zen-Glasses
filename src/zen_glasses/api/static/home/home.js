@@ -20,8 +20,10 @@ qr.alt = "QR code that pairs the phone";
 
 function showState(state) {
   document.body.dataset.state = state;
-  statusText.textContent = messages[state];
-  title.textContent = state === "connected" ? "Phone connected" : "Scan to connect your phone";
+  const message = messages[state];
+  const heading = state === "connected" ? "Phone connected" : "Scan to connect your phone";
+  if (statusText.textContent !== message) statusText.textContent = message;
+  if (title.textContent !== heading) title.textContent = heading;
 }
 
 function connectionState(status) {
@@ -29,9 +31,10 @@ function connectionState(status) {
     wasConnected = true;
     return "connected";
   }
-  if (wasConnected) return "disconnected";
   if (status.locked) return "locked";
-  return status.address === null ? "no-address" : "waiting";
+  if (status.address === null) return "no-address";
+  if (wasConnected) return "disconnected";
+  return "waiting";
 }
 
 function showStatus(status) {

@@ -369,6 +369,28 @@ def test_screen_connect_page_home_script_polls_without_caching():
     assert not _unsafe_code(source)
 
 
+def test_screen_connect_page_lockout_and_missing_address_take_priority_over_disconnection():
+    source = (STATIC / "home/home.js").read_text()
+    state = re.search(r"function connectionState\(status\) \{(.*?)\n\}", source, re.S)
+    assert state
+    assert re.findall(r"\bif\s*\(([^)]+)\)", state[1]) == [
+        "status.phone_connected",
+        "status.locked",
+        "status.address === null",
+        "wasConnected",
+    ]
+    assert state[1].strip().endswith('return "waiting";')
+
+
+def test_screen_connect_page_status_and_title_only_write_changed_text():
+    source = (STATIC / "home/home.js").read_text()
+    for element in ("statusText", "title"):
+        assert re.search(
+            rf"if\s*\({element}\.textContent !== (\w+)\)\s*{element}\.textContent = \1;",
+            source,
+        )
+
+
 def test_security_pairing_code_home_script_only_uses_version_in_qr_url():
     source = (STATIC / "home/home.js").read_text()
     assert re.findall(r"\.src\s*=\s*([^;]+);", source) == ['"/api/connect/qr.png?n=" + status.code_number']
