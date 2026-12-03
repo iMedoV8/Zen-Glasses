@@ -9,7 +9,7 @@
 ```mermaid
 flowchart LR
     subgraph Phone[iPhone in the VR box]
-        hv[Headset page<br/>camera + glass cards]
+        hv[Headset page<br/>camera + helmet view]
     end
     subgraph Laptop[Laptop: the brain]
         api[FastAPI server<br/>HTTPS + WebSocket]
@@ -452,6 +452,7 @@ Screen design follows the "System" section of the [design](design.md#system). St
 | `/headset` | iPhone in the VR box (Home Screen web app) | Wearer | `screen-stereo-view`, `screen-cards-steady`, `voice-push-to-talk` |
 | `/audience` | Projector | Presenter, TA | `screen-audience-mirror`, `mine-model-switch` |
 | `/memory` | Laptop browser | Wearer, presenter | `screen-memory-page`, `video-last-seen`, `forget-by-name` |
+| `/` (start page) | The laptop itself only | Team lead | `screen-connect-page`, `security-pairing-code` |
 | `/pair` | Any | All | `security-pairing-code` |
 | Lab app (Streamlit) | Laptop | Team lead | `train-learning-animation` |
 
@@ -528,13 +529,16 @@ A list of items, people and reminders on the left. On the right: the selected th
 
 ### 5.4 Look and wording
 
-| Look | Values (the card, its corners and the colours were approved on 2026-12-01; the rest are proposals) |
+The look is [Decision 22 (helmet look and one-scan connect)](design.md#decisions), from the approved stills.
+
+| Look | Value |
 |---|---|
-| Card | White at 18% opacity over a dark layer (`rgb(16 24 28 / 72%)`, so white text is readable), 24 px background blur with 1.5 saturation, 1 px white border at 30% opacity, 22 px corners. Shared values: `api/static/css/glass.css` |
-| Text | White, semibold; headset labels large enough to read in the box |
-| Colour | Teal `#5ec8c0` for "confirmed"; amber `#f2b84b` for reminders; grey `#9aa0a6` for "not sure"; red `#c4303c` for delete; dark text `#0c1719`; never colour alone (icons + text too) |
-| Corners and motion | 22 px radius for cards; cards fade and scale in over 150 ms; no bouncing |
-| Font | The system font (SF Pro on iPhone, Roboto on Android) |
+| Ground and glass | Ink `#07090C`; glass strips `#0A0D12` at about 72% opacity, 18 px background blur, a 1 px light edge (`#FFFFFF2E`) |
+| Colour, each with one meaning | Pink `#FF3B6B` only for the wearer's own things; amber `#FFB020` for "not sure"; red `#FF453A` for saving (tally); green `#2EE6A8` for "ready" or "connected". Never colour alone: line style and text too |
+| Lines | Solid = sure, dashed = not sure; white corner brackets with the kind on everyday objects; a small centre dot in each eye |
+| Text | Barlow Semi Condensed, numbers with equal widths; headset text at least 13 px inside each eye, with a soft dark shadow over the camera picture |
+| Confidence | Five ticks plus the number, and "ours" or "pretrained" beside every name |
+| Motion | Cards are smoothed, fade in over about 150 ms and hide while the head turns fast; no flashing or bouncing |
 
 | Situation | Text |
 |---|---|
