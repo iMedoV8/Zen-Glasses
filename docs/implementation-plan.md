@@ -3138,7 +3138,7 @@ The eye spacing is 60 mm for now. Task 403's step T011 adds the setting.
 
 **Ask Claude Code** (task 407, short name `connect-flow`):
 
-> The laptop start page at `/` (`screen-connect-page`, `security-pairing-code`): only for a browser on the laptop itself; it shows the 6-digit code, a QR code of `https://<laptop address>:<port>/pair#code=<code>` drawn on the brain with OpenCV, and three steps. `/pair` reads the code from the `#` part, removes it from the address, pairs once and opens `/headset`. A small status route, also laptop-only, tells the start page when a headset is connected, and the page then shows "phone connected" and a button to the audience page. Follow the approved stills (Decision 22). Tests first.
+> The laptop start page at `/` (`screen-connect-page`, `security-pairing-code`): only for a browser on the laptop itself; it shows the 6-digit code, a QR code of `https://<laptop address>:<port>/pair#code=<code>` drawn on the brain with OpenCV, and three steps. `/pair` reads the code from the `#` part, removes it from the address, pairs once and opens `/headset`. A small status route, also laptop-only, tells the start page when a headset is connected, and the page then shows "phone connected". The button to the audience page comes with task 405. Follow the approved stills (Decision 22). Tests first.
 
 **Ask Claude Code** (task 408, short name `helmet-look`):
 

@@ -37,7 +37,7 @@ The team lead opens the brain's main address on the laptop. It shows a QR code a
 
 ### Edge Cases
 
-- The laptop opens its own network address instead of `localhost`: the brain cannot tell it is the laptop, so it treats it as another device. The page under the pairing box says to open `https://localhost:<port>` on the laptop.
+- The laptop opens its own network address instead of `localhost`: the brain cannot tell it is the laptop, so it treats it as another device and shows the pairing page, unchanged. The setup notes in `docs/system.md` say to open `https://localhost:<port>` on the laptop.
 - The brain cannot find its Wi-Fi address: the laptop page says so and still shows the code for typing.
 - The phone does not trust the certificate yet: the phone shows its own warning before our page. The laptop page has one short line pointing to the certificate step.
 - On iPhone, the camera opens the link in Safari, and a Home Screen web app may keep its own separate storage. So the scan pairs Safari and the headset view opens there. If the Home Screen app later asks to pair, the wearer types the code the laptop shows, once. **Untested on the team lead's iPhone.**
