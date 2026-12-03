@@ -1,5 +1,5 @@
 host: 0.0.0.0
-port: 8000
+port: 8443
 ssl_certfile: certs/brain.pem
 ssl_keyfile: certs/brain-key.pem
 max_frame_bytes: 2097152
