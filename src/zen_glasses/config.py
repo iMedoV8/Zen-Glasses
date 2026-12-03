@@ -1,7 +1,7 @@
 """Read the brain settings without importing training or the web server."""
 
 import os
-from ipaddress import IPv6Address
+from ipaddress import IPv6Address, ip_address, ip_network
 from pathlib import Path
 from typing import Literal
 
@@ -11,6 +11,27 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 # Other parts of the project read these; they are not brain settings.
 NOT_SETTINGS = {"ZEN_DEVICE", "ZEN_CLOUD_API_KEY"}
 APP_CONFIG = Path(__file__).resolve().parents[2] / "configs" / "app.yaml"
+LOCAL_NETWORKS = tuple(
+    ip_network(network)
+    for network in (
+        "10.0.0.0/8",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "169.254.0.0/16",
+        "fc00::/7",
+        "fe80::/10",
+    )
+)
+
+
+def is_lan_address(host: str) -> bool:
+    try:
+        address = ip_address(host)
+    except ValueError:
+        return False
+    if isinstance(address, IPv6Address) and address.scope_id is not None:
+        return False
+    return any(address in network for network in LOCAL_NETWORKS)
 
 
 class BrainSettings(BaseModel):
@@ -26,6 +47,16 @@ class BrainSettings(BaseModel):
     max_audience: int = Field(ge=1, le=3)
     detections: Literal["real", "fake"] = "real"
     data_dir: str = Field(default="data", min_length=1)
+    connect_address: str | None = None
+
+    @field_validator("connect_address")
+    @classmethod
+    def connect_address_on_lan(cls, value: str | None) -> str | None:
+        if not value:
+            return None
+        if not is_lan_address(value):
+            raise ValueError("use a local-network IP address without a port")
+        return value
 
     @field_validator("host")
     @classmethod

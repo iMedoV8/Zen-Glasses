@@ -7,6 +7,9 @@ from fastapi.responses import FileResponse
 
 STATIC = Path(__file__).resolve().parent / "static"
 PAGE_FILES = {
+    "/": (STATIC / "home/index.html", "text/html"),
+    "/home/home.css": (STATIC / "home/home.css", "text/css"),
+    "/home/home.js": (STATIC / "home/home.js", "text/javascript"),
     "/pair": (STATIC / "pair/index.html", "text/html"),
     "/pair/": (STATIC / "pair/index.html", "text/html"),
     "/pair/pair.css": (STATIC / "pair/pair.css", "text/css"),
@@ -39,4 +42,5 @@ def _serve_file(file: Path, media_type: str):
 
 
 for address, (file, media_type) in PAGE_FILES.items():
-    router.add_api_route(address, _serve_file(file, media_type), methods=["GET"], include_in_schema=False)
+    if address != "/":  # The connect router serves this page after checking the laptop.
+        router.add_api_route(address, _serve_file(file, media_type), methods=["GET"], include_in_schema=False)

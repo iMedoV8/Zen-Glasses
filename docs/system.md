@@ -115,8 +115,8 @@ class AskService:  # assistant/ask.py
 
 **Basics**
 - Address: `https://<laptop-ip>:8000`, local network only. Data is JSON. Times are UTC. Boxes are `[x1, y1, x2, y2]` scaled 0–1.
-- **Pairing:** at start-up the brain prints a 6-digit code. After 5 wrong six-digit codes in a row it prints a new one and refuses every code for 60 seconds. This makes guessing much slower. A code that is not six digits gets 422 and does not count. During the wait, the answer (401) also has `Retry-After: 60`. This is always 60, even late in the wait. Pages that are already paired keep working. Open `/pair` to type the code. The page sends it to `POST /api/pair` and gets a token, sent afterwards as `Authorization: Bearer <token>` (requests) or `?token=` (WebSocket address).
-- **Before pairing,** only `GET /api/health`, `POST /api/pair` and `GET` requests for the page files listed in `PAGE_FILES` (`api/pages.py`) work: the pairing and headset pages (`/pair` and `/headset`, with or without a final `/`), their own files in `/pair/` and `/headset/`, `/css/glass.css`, `/js/api.js` and `/js/live.js`. No other file is served. The headset page has no data without a token, and opens `/pair` if the brain refuses its token. Everything else needs a token. Every connection must come from this laptop or a local-network address (private or link-local). An HTTP request may leave out `Origin`, but a WebSocket must send it. If it is sent, it must match the brain's own HTTPS address.
+- **Pairing.** On the laptop, open `https://localhost:<port>` to see the code and QR code. Scan the QR code with the phone to open `/pair`. The page clears the code from the part of the address after `#`, sends it once in the body of `POST /api/pair`, saves the token and opens `/headset/`. If the scan fails, type the code on `/pair`. The brain also prints the code in its terminal as a backup. After 5 wrong six-digit codes in a row it prints a new one and refuses every code for 60 seconds. A code that is not six digits gets 422 and does not count. During the wait, the answer (401) has `Retry-After: 60`, even late in the wait. Pages that are already paired keep working. The token goes in `Authorization: Bearer <token>` for later requests or in `?token=` for the WebSocket address.
+- **Before pairing,** the brain serves `GET /api/health`, `POST /api/pair`, the connect status and QR routes, and `GET` requests for the files in `PAGE_FILES` (`api/pages.py`). The start page and its status and QR routes require a loopback address from the laptop and a `Host` header of `localhost:<port>`, `127.0.0.1:<port>` or `[::1]:<port>`. Other devices on the local network that open `/` are sent to `/pair`. The status and QR responses use `Cache-Control: no-store`. All other routes require a token. The headset page has no data without a token and opens `/pair` if its token is refused. Every connection must come from this laptop or a local-network address (private or link-local). An HTTP request may leave out `Origin`, but a WebSocket must send it. If it is sent, it must match the brain's own HTTPS address.
 - FastAPI's `/docs` and `/openapi.json` need `Authorization: Bearer <token>`, so a browser cannot open them directly.
 - Errors look like `{"error": {"code": "ENTITY_NOT_FOUND", "message": "No person or item called 'Omer'."}}`. Codes: `VALIDATION_ERROR`, `NOT_PAIRED`, `ENTITY_NOT_FOUND`, `NAME_TAKEN`, `CONFIRMATION_REQUIRED`, `FILE_TOO_LARGE`, `UNSUPPORTED_MEDIA`, `MODEL_NOT_READY`.
 
@@ -124,6 +124,10 @@ class AskService:  # assistant/ask.py
 
 | Method and path | What it does | Requirement |
 |---|---|---|
+| `GET /` | Shows the start page on the laptop. Redirects other devices on the local network to `/pair` | `screen-connect-page` |
+| `GET /home/home.css` · `GET /home/home.js` | Serves the start page's styles and script | `screen-connect-page` |
+| `GET /api/connect/status` | On the laptop only, returns the code, code number, lockout, headset connection, laptop address, port and readiness checks | `screen-connect-page`, `security-pairing-code` |
+| `GET /api/connect/qr.png` | On the laptop only, returns the pairing QR code as a PNG. Returns 404 if there is no local network address | `screen-connect-page`, `security-pairing-code` |
 | `POST /api/pair` | Pairing code → token | `security-pairing-code` |
 | `GET /api/health` | Which models are ready; database state | `reliable-demo-twice` |
 | `GET /api/entities?type=person\|item` · `GET /api/entities/{id}` | List items and people; one in detail | `screen-memory-page` |
@@ -452,7 +456,7 @@ Screen design follows the "System" section of the [design](design.md#system). St
 | `/headset` | iPhone in the VR box (Home Screen web app) | Wearer | `screen-stereo-view`, `screen-cards-steady`, `voice-push-to-talk` |
 | `/audience` | Projector | Presenter, TA | `screen-audience-mirror`, `mine-model-switch` |
 | `/memory` | Laptop browser | Wearer, presenter | `screen-memory-page`, `video-last-seen`, `forget-by-name` |
-| `/` (start page) | The laptop itself only | Team lead | `screen-connect-page`, `security-pairing-code` |
+| `/` (start page with pairing QR code and phone status) | Laptop browser at `https://localhost:<port>` | Team lead | `screen-connect-page`, `security-pairing-code` |
 | `/pair` | Any | All | `security-pairing-code` |
 | Lab app (Streamlit) | Laptop | Team lead | `train-learning-animation` |
 

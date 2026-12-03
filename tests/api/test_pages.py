@@ -29,6 +29,8 @@ PAGE_ADDRESSES = {
     "/headset/camera.js": "text/javascript",
     "/headset/cards.js": "text/javascript",
     "/js/live.js": "text/javascript",
+    "/home/home.css": "text/css",
+    "/home/home.js": "text/javascript",
 }
 
 
@@ -61,7 +63,7 @@ def test_security_pairing_code_pair_addresses_show_the_same_page(page_client):
 def test_security_pairing_code_all_static_files_are_accounted_for():
     from zen_glasses.api.pages import PAGE_FILES
 
-    assert PAGE_FILES.keys() == PAGE_ADDRESSES.keys()
+    assert PAGE_FILES.keys() == PAGE_ADDRESSES.keys() | {"/"}
     listed = set()
     for file, _ in PAGE_FILES.values():
         assert file.is_file() and not file.is_symlink()
@@ -357,3 +359,30 @@ def test_screen_stereo_view_requests_ideal_camera_resolution():
             rf"\b{dimension}\s*:\s*\{{\s*ideal\s*:\s*{pixels}\s*,?\s*\}}",
             request[1],
         ), f"getUserMedia should request an ideal {dimension} of {pixels}"
+
+
+def test_screen_connect_page_home_script_polls_without_caching():
+    source = (STATIC / "home/home.js").read_text()
+    assert re.findall(r"\bfetch\(([^\n]*)\)", source) == ['"/api/connect/status", { cache: "no-store" }']
+    assert re.search(r"setTimeout\(pollStatus, 1000\)", source)
+    assert "textContent" in source
+    assert not _unsafe_code(source)
+
+
+def test_security_pairing_code_home_script_only_uses_version_in_qr_url():
+    source = (STATIC / "home/home.js").read_text()
+    assert re.findall(r"\.src\s*=\s*([^;]+);", source) == ['"/api/connect/qr.png?n=" + status.code_number']
+    assert re.search(r"\bstatus\.code_number\s*!==\s*\w+", source)
+
+
+def test_security_pairing_code_scan_clears_fragment_before_pairing():
+    source = (STATIC / "pair/pair.js").read_text()
+    validation = r"/^#code=([0-9]{6})$/.exec(window.location.hash)"
+    clear = 'history.replaceState(null, "", location.pathname + location.search)'
+    send = "await pair(scannedCode)"
+    headset = 'window.location.replace("/headset/")'
+    assert source.index(validation) < source.index(clear) < source.index("await pair(")
+    assert source.count(send) == 1
+    assert source.index(clear) < source.index(send) < source.index(headset)
+    shared = (STATIC / "js/api.js").read_text()
+    assert re.search(r'apiUrl\("/api/pair"\),\s*\{\s*method:\s*"POST",\s*json:\s*\{\s*code\s*\}', shared)

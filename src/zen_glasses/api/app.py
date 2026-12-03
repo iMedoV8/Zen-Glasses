@@ -4,7 +4,7 @@ import asyncio
 import logging
 from collections.abc import Callable
 from contextlib import asynccontextmanager
-from ipaddress import IPv6Address, ip_address, ip_network
+from ipaddress import IPv6Address, ip_address
 from time import monotonic
 
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import HTTPConnection
 
+from zen_glasses.api.connect import create_connect_router
 from zen_glasses.api.enrolments import ENROLMENT_PATH, create_enrolment_router
 from zen_glasses.api.live import create_live_router
 from zen_glasses.api.live_memory import LiveMemory
@@ -26,7 +27,7 @@ from zen_glasses.api.pairing import WAIT_SECONDS, Pairing
 from zen_glasses.api.reminders import REMINDER_PATH
 from zen_glasses.api.reminders import router as reminder_router
 from zen_glasses.api.startup import restore_items
-from zen_glasses.config import BrainSettings
+from zen_glasses.config import LOCAL_NETWORKS, BrainSettings
 from zen_glasses.enrolment.items import ItemEnrolments
 from zen_glasses.memory.store import MemoryStore
 from zen_glasses.perception.matcher import ModelSlot
@@ -34,20 +35,12 @@ from zen_glasses.perception.pipeline import ModelNotReady, PerceptionPipeline
 
 logger = logging.getLogger(__name__)
 
-PUBLIC_REQUESTS = {("GET", "/api/health"), ("POST", "/api/pair")} | {
-    ("GET", address) for address in PAGE_FILES
-}
-LOCAL_NETWORKS = tuple(
-    ip_network(network)
-    for network in (
-        "10.0.0.0/8",
-        "172.16.0.0/12",
-        "192.168.0.0/16",
-        "169.254.0.0/16",
-        "fc00::/7",
-        "fe80::/10",
-    )
-)
+PUBLIC_REQUESTS = {
+    ("GET", "/api/health"),
+    ("POST", "/api/pair"),
+    ("GET", "/api/connect/status"),
+    ("GET", "/api/connect/qr.png"),
+} | {("GET", address) for address in PAGE_FILES}
 HTTP_ERROR_CODES = {
     401: "NOT_PAIRED",
     403: "NOT_PAIRED",
@@ -253,6 +246,7 @@ def create_app(
             raise HTTPException(401, "Wrong pairing code.")
         return {"token": token}
 
+    app.include_router(create_connect_router(settings, pipeline))
     app.include_router(page_router)
     app.include_router(memory_router)
     app.include_router(reminder_router)

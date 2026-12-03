@@ -15,16 +15,27 @@ class Pairing:
     def __init__(self, announce: Callable[[str], None] | None = None) -> None:
         self._announce = announce
         self._code = ""
+        # A browser left open across a restart needs a new QR picture too.
+        self._code_number = secrets.randbits(48)
         self._wrong_tries = 0
         self._locked_until = float("-inf")
         self._tokens: set[str] = set()
         self._replace_code()
+
+    @property
+    def code(self) -> str:
+        return self._code
+
+    @property
+    def code_number(self) -> int:
+        return self._code_number
 
     def _replace_code(self) -> None:
         code = f"{secrets.randbelow(1_000_000):06d}"
         while code == self._code:
             code = f"{secrets.randbelow(1_000_000):06d}"
         self._code = code
+        self._code_number += 1
         self._wrong_tries = 0
         if self._announce is not None:
             self._announce(code)

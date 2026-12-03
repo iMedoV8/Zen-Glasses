@@ -12,31 +12,31 @@ There are 9 steps. See each automatic test fail before writing its code. Browser
 
 **Goal and test**: pairing, settings and the headset count can be read; T001 passes.
 
-- [ ] T001 Add failing tests:
+- [x] T001 Add failing tests:
   - `tests/api/test_pairing.py`: `Pairing.code` is the current code; `code_number` goes up by one when 5 wrong codes replace it; the guessing rules are unchanged.
   - `tests/api/test_config.py`: `connect_address` is optional, accepts a local-network IP, and refuses a public IP, a name or a port.
   - A headset socket test: the readable headset count is 1 while a headset is connected and 0 after it leaves, including after an error.
-- [ ] T002 Make T001 pass in `pairing.py`, `config.py`, `configs/app.yaml` (`connect_address` empty) and `live.py`. Change nothing else in them.
+- [x] T002 Make T001 pass in `pairing.py`, `config.py`, `configs/app.yaml` (`connect_address` empty) and `live.py`. Change nothing else in them.
 
 ## Phase 2: User Story 1 - The laptop shows how to connect (P1)
 
 **Goal and test**: only the laptop sees the code and QR code; `tests/api/test_connect.py` passes.
 
-- [ ] T003 [US1] Add failing tests in `tests/api/test_connect.py`:
+- [x] T003 [US1] Add failing tests in `tests/api/test_connect.py`:
   - From `127.0.0.1` and `::1` with Host `localhost:<port>`, `127.0.0.1:<port>` or `[::1]:<port>`: `/` is the start page; the status has the fields in the plan; the QR picture is a PNG.
   - From a local-network address (for example `192.168.1.30`), or from loopback with any other Host (for example `evil.example:<port>` or `192.168.1.20:<port>`): `/` answers `307` to `/pair`; the status and the QR picture answer `404` and their bodies do not contain the code.
   - Status and QR picture send `Cache-Control: no-store`.
   - The QR picture decodes with `cv2.QRCodeDetector` to exactly `https://<address>:<port>/pair#code=<code>`, and changes after the code is replaced.
   - The address rules: the setting wins; then a specific local-network `host`; then the found address only if it is on the local network; otherwise `address` is `null` and the QR picture answers `404`. Fake the address finder; never touch the real network.
   - `phone_connected` is true while a headset socket is open and false after it closes.
-- [ ] T004 [US1] Write `src/zen_glasses/api/connect.py` and include it in `app.py`, following the plan. T003 passes.
-- [ ] T005 [P] [US1] Add failing static checks in `tests/api/test_pages.py` for `home/index.html`, `home.css` and `home.js`: they are in the fixed list; `home.js` polls `/api/connect/status`, reloads the picture as `qr.png?n=` with `code_number`, uses `textContent` and never `innerHTML`, and never builds a request address from the code. Claude has already written `index.html` and `home.css` from the approved stills; Codex writes `home.js` against their ids and does not change their look.
+- [x] T004 [US1] Write `src/zen_glasses/api/connect.py` and include it in `app.py`, following the plan. T003 passes.
+- [x] T005 [P] [US1] Add failing static checks in `tests/api/test_pages.py` for `home/index.html`, `home.css` and `home.js`: they are in the fixed list; `home.js` polls `/api/connect/status`, reloads the picture as `qr.png?n=` with `code_number`, uses `textContent` and never `innerHTML`, and never builds a request address from the code. Claude has already written `index.html` and `home.css` from the approved stills; Codex writes `home.js` against their ids and does not change their look.
 
 ## Phase 3: User Story 2 - The phone pairs from one scan (P1)
 
 **Goal and test**: a `#code=` link pairs once; the static checks pass.
 
-- [ ] T006 [US2] Add failing static checks in `tests/api/test_pages.py` that `pair.js` reads `location.hash`, calls `history.replaceState` before its pairing request, accepts only `#code=` plus 6 digits, and opens `/headset/` after success. Then change `pair.js` as the plan says. The typing form stays as it is.
+- [x] T006 [US2] Add failing static checks in `tests/api/test_pages.py` that `pair.js` reads `location.hash`, calls `history.replaceState` before its pairing request, accepts only `#code=` plus 6 digits, and opens `/headset/` after success. Then change `pair.js` as the plan says. The typing form stays as it is.
 
 ## Phase 4: User Story 3 - The laptop sees the phone connect (P1)
 

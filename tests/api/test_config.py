@@ -58,3 +58,21 @@ def test_reliable_demo_twice_detections_default_real_with_explicit_fake_override
     monkeypatch.setenv("ZEN_DETECTIONS", "typo")
     with pytest.raises(ValueError, match="ZEN_DETECTIONS"):
         load_settings()
+
+
+def test_screen_connect_page_address_is_optional(monkeypatch):
+    monkeypatch.delenv("ZEN_CONNECT_ADDRESS", raising=False)
+    assert load_settings().connect_address is None
+
+
+@pytest.mark.parametrize("address", ["192.168.1.20", "fd00::1"])
+def test_screen_connect_page_accepts_local_address(monkeypatch, address):
+    monkeypatch.setenv("ZEN_CONNECT_ADDRESS", address)
+    assert load_settings().connect_address == address
+
+
+@pytest.mark.parametrize("address", ["8.8.8.8", "laptop.local", "192.168.1.20:8000", "127.0.0.1"])
+def test_screen_connect_page_rejects_non_lan_address(monkeypatch, address):
+    monkeypatch.setenv("ZEN_CONNECT_ADDRESS", address)
+    with pytest.raises(ValueError, match="ZEN_CONNECT_ADDRESS: .*local-network IP address"):
+        load_settings()
