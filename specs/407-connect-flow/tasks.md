@@ -30,7 +30,7 @@ There are 9 steps. See each automatic test fail before writing its code. Browser
   - The address rules: the setting wins; then a specific local-network `host`; then the found address only if it is on the local network; otherwise `address` is `null` and the QR picture answers `404`. Fake the address finder; never touch the real network.
   - `phone_connected` is true while a headset socket is open and false after it closes.
 - [ ] T004 [US1] Write `src/zen_glasses/api/connect.py` and include it in `app.py`, following the plan. T003 passes.
-- [ ] T005 [P] [US1] Add failing static checks in `tests/api/test_pages.py` for `home/index.html`, `home.css` and `home.js`: they are in the fixed list; `home.js` polls `/api/connect/status`, reloads the picture as `qr.png?n=` with `code_number`, uses `textContent` and never `innerHTML`, and never builds a request address from the code. Then build the start page from the approved stills (no pill shapes, 300 × 300 viewfinder, plain readiness lines and status rows), with every state in the plan.
+- [ ] T005 [P] [US1] Add failing static checks in `tests/api/test_pages.py` for `home/index.html`, `home.css` and `home.js`: they are in the fixed list; `home.js` polls `/api/connect/status`, reloads the picture as `qr.png?n=` with `code_number`, uses `textContent` and never `innerHTML`, and never builds a request address from the code. Claude has already written `index.html` and `home.css` from the approved stills; Codex writes `home.js` against their ids and does not change their look.
 
 ## Phase 3: User Story 2 - The phone pairs from one scan (P1)
 

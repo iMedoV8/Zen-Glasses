@@ -56,7 +56,7 @@ If the check fails: `/` answers `307` to `/pair`, so a phone that opens the main
 |---|---|---|
 | `GET /` | Laptop only, else `307` to `/pair` | The start page (`static/home/index.html`) |
 | `GET /home/home.css`, `/home/home.js` | Anyone (no secrets in them) | Files, from the fixed list in `pages.py` |
-| `GET /api/connect/status` | Laptop only, else `404` | `{"code": "123456", "code_number": 3, "locked": false, "phone_connected": true, "address": "192.168.1.20"}`; `address` is `null` if none was found |
+| `GET /api/connect/status` | Laptop only, else `404` | `{"code": "123456", "code_number": 3, "locked": false, "phone_connected": true, "address": "192.168.1.20", "port": 8443, "checks": [{"name": "Brain", "ready": true}, …]}`; `address` is `null` if none was found. `checks` lists only what this brain really has: "Brain" (always ready), "OURS model" (the trained slot is loaded), "Detector" (the detector is loaded). Faces and speech join later, with their tasks |
 | `GET /api/connect/qr.png` | Laptop only, else `404` | PNG of `https://<address>:<port>/pair#code=<code>`; `404` if no address |
 
 The status and the QR picture send `Cache-Control: no-store`. The start page's script reloads the picture as `qr.png?n=<code_number>`. **Never put the code itself in a request address**: the brain logs addresses.
@@ -77,6 +77,8 @@ The status and the QR picture send `Cache-Control: no-store`. The start page's s
 `live.py` already counts headsets inside the headset socket. Keep that count where the status route can read it (for example `app.state`): up when a headset is accepted, down in the same `finally` that frees its place. `phone_connected` is `count > 0`.
 
 ### Start page (`static/home/`)
+
+**Who writes what:** Claude writes the look (`index.html`, `home.css`), because it needs design judgement; Codex writes `home.js` and all other code and tests, against the element ids in `index.html`.
 
 - Follows the approved stills (Decision 22): ink background, one glass panel with the 300 × 300 viewfinder around the QR code, the code in large numbers, three plain readiness lines (no pill shapes), plain status rows, a green check when connected.
 - Polls the status every second with `fetch` (same address, so no token) and never caches. Errors show "Lost the brain. Is it still running?" and keep trying.

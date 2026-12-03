@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Zen Glasses · Connect</title>
+  <link rel="stylesheet" href="/home/home.css">
+  <script type="module" src="/home/home.js"></script>
+</head>
+<!-- home.js sets data-state: loading | waiting | connected | disconnected | locked | no-address | lost -->
+<body class="home" data-state="loading">
+  <header class="bar">
+    <p class="wordmark">Zen Glasses</p>
+    <!-- home.js fills one <li> per check: <li data-ready="true|false">Name</li> -->
+    <ul id="checks" class="checks" aria-label="What the brain has ready"></ul>
+  </header>
+
+  <main class="stage">
+    <div class="viewfinder" aria-hidden="true">
+      <span class="corner tl"></span><span class="corner tr"></span>
+      <span class="corner bl"></span><span class="corner br"></span>
+      <div class="qr-plate">
+        <img id="qr" alt="" width="288" height="288" decoding="async">
+      </div>
+      <div class="done-mark">
+        <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="4"
+             stroke-linecap="round" stroke-linejoin="round"><path d="M14 25l7 7 14-15"/></svg>
+      </div>
+    </div>
+
+    <section class="copy">
+      <h1 id="title">Scan to connect your phone</h1>
+      <p class="status" role="status" aria-live="polite">
+        <span class="dot" aria-hidden="true"></span>
+        <span id="status-text">Starting…</span>
+      </p>
+
+      <ol class="steps steps-waiting">
+        <li><strong>Join the same Wi-Fi</strong><span>Phone and laptop on the same network.</span></li>
+        <li><strong>Point the iPhone camera at the code</strong><span>Tap the link it shows. It pairs by itself, no typing.</span></li>
+        <li><strong>The helmet view opens</strong><span>Press Start, allow the camera, turn the phone sideways.</span></li>
+      </ol>
+
+      <ol class="steps steps-connected">
+        <li><strong>Put the phone in the box</strong><span>Turn it sideways; both eyes show the camera.</span></li>
+        <li><strong>Teach your things</strong><span>Hold an item on the centre dot and say “this is my bottle”.</span></li>
+        <li><strong>Watch it here</strong><span>Mission control mirrors the helmet with scores.</span></li>
+      </ol>
+
+      <div class="fallback">
+        <div class="code-block">
+          <p class="label">Or type this code on the phone</p>
+          <p id="code" class="code" aria-label="Pairing code">––– –––</p>
+        </div>
+        <div class="help">
+          <p>Phone says “not private”? Trust the Zen certificate once on the phone.</p>
+          <p id="address-line">Not connecting? Check the laptop’s Wi-Fi.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
