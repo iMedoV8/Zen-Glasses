@@ -35,7 +35,7 @@ The rules that gate every change are in [RULES.md](RULES.md).
 | Datasets | Stanford Online Products; our own Zen Lookalikes (released with a datasheet); headset clips; voice command set | Decided |
 | Seeing | YOLO-World (objects); OpenCV YuNet + SFace (faces); all pretrained | Decided |
 | Voice | Cloud speech-to-text (faster-whisper on the laptop as the backup) → cloud language model with tool calling → simple fixed-phrase rules; typing always works | Decided (Decision 13, Decision 14) |
-| Cloud | Cloud speech-to-text, a cloud language model and a cloud vision model, only on request; free tiers allowed | Decided (Decision 13); provider Open (quick test "Cloud provider": Gemini free tier vs Groq free tier) |
+| Cloud | Cloud speech-to-text, a cloud language model and a cloud vision model, only on request; free tiers allowed | Decided (Decision 13); provider Groq, chosen by the team lead on 3 December 2026 (quick test "Cloud provider") |
 | Brain | FastAPI, WebSockets, SQLite | Decided |
 | Pages | Plain HTML, CSS and JavaScript served by the FastAPI brain: `/headset` (an iPhone Home Screen web app), `/audience`, `/memory`, `/pair`; HTTPS with a mkcert certificate; Streamlit lab app for training only | Decided (Decision 16, Decision 17) |
 | Quality | ruff, pytest, gitleaks, GitHub Actions (`checks.yml`, `release.yml`) | In use |

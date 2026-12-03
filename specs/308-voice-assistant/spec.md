@@ -8,13 +8,13 @@
 
 The wearer types or says a command, such as "this is Omar", "remind me to ask Omar about the deadline", "where are my keys?", "who did I see today?" or "forget Omar". The brain turns speech into text, picks **one of 8 fixed commands**, checks its details and runs it with the code we already have. A cloud language model picks the command when the cloud is on. Simple word rules pick it when the cloud is off, slow, has no key or answers wrongly. Typing always works. Forgetting needs a real "yes".
 
-**Words used here**: **cloud** = the free cloud speech-to-text service and language model (Decision 13); the provider is not chosen yet. **Fake cloud** = a stand-in used by every test; it never uses the network. **Rules** = the simple word rules (`voice-fallback-parser`). **Command** = one row of the fixed list in [system §3.3](../../docs/system.md#33-the-fixed-command-list). **Path** = whether the cloud or the rules picked the command. Code paths are under `src/zen_glasses/`.
+**Words used here**: **cloud** = the free cloud speech-to-text service and language model (Decision 13). The team lead chose Groq on 3 December 2026. **Fake cloud** = a stand-in used by every test; it never uses the network. **Rules** = the simple word rules (`voice-fallback-parser`). **Command** = one row of the fixed list in [system §3.3](../../docs/system.md#33-the-fixed-command-list). **Path** = whether the cloud or the rules picked the command. Code paths are under `src/zen_glasses/`.
 
 ## Choices
 
 **Approved by the team lead (2026-12-02), when approving the 308 plan:**
 
-- **Start before the provider is chosen and before task 206.** Build everything against the fake cloud. The real provider is a small later step after the team lead chooses Gemini or Groq. Build and test with the demo phrases and our own written test sentences. Task 206's recorded set and scorer come later and measure this task; they are not needed to build it.
+- **Start before the provider is chosen and before task 206.** Build everything against the fake cloud. The team lead chose Groq on 3 December 2026. Its adapter uses the speech-to-text and chat endpoints. Build and test with the demo phrases and our own written test sentences. Task 206's recorded set and scorer come later and measure this task; they are not needed to build it.
 - **Snapshots are not sent to the cloud** until the team lead answers Decision 19, question 1. Memory questions send only the matching records' text.
 - **New packages are allowed (2026-12-02).** `python-dotenv` reads `.env`, and `faster-whisper` is installed as the laptop speech backup. Both are in an optional `voice` group, so the AWS training package does not change. **Its speech model is not downloaded yet**; that needs the team lead's yes. Until then, the laptop backup is behind a small interface and tested with a fake.
 

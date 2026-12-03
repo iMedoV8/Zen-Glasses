@@ -135,7 +135,7 @@ def test_voice_speech_to_text_audio_always_deleted_after_transcription(
         )
         cloud = FakeCloud(error=RuntimeError("fictional cloud problem")) if cloud_error else None
         async with _client(reminder_brain, local, cloud) as (client, _, token):
-            response = await _voice(client, token)
+            response = await _voice(client, token, _silence(1))
             assert response.status_code == 200
             assert response.json()["reply"] == expected
             assert response.json()["heard"] == (transcript if cloud_error else None)
@@ -275,6 +275,31 @@ def test_voice_speech_to_text_duration_rejects_long_and_unreadable_before_cloud(
             assert list((reminder_brain.data / "voice-tmp").iterdir()) == []
             assert fake.calls == local.files == []
             assert (await _voice(client, token, _silence(15))).status_code == 200
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ("content", "status", "expected"),
+    [
+        (_silence(16), 413, "FILE_TOO_LARGE"),
+        (WAV_HEADER + b"garbage", 415, "UNSUPPORTED_MEDIA"),
+        (_silence(1), 200, "list my reminders"),
+    ],
+)
+def test_voice_speech_to_text_duration_without_laptop_model(reminder_brain, content, status, expected):
+    async def run():
+        fake = FakeCloud(text=" list my reminders ", command={"tool": "list_reminders"})
+        async with _client(reminder_brain, cloud=fake) as (client, _, token):
+            response = await _voice(client, token, content)
+            assert response.status_code == status
+            if status == 200:
+                assert response.json()["heard"] == expected
+                assert [call[0] for call in fake.calls] == ["transcribe", "pick_command"]
+            else:
+                assert response.json()["error"]["code"] == expected
+                assert fake.calls == []
+            assert list((reminder_brain.data / "voice-tmp").iterdir()) == []
 
     asyncio.run(run())
 

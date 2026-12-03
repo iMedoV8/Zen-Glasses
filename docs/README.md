@@ -111,12 +111,12 @@ Laptop browser (/memory page) ◀── items, people, timeline, reminders, forg
 | Training | PyTorch, timm, DINOv3-small, Optuna | PyTorch trains models; timm gives ready-made ones; Optuna tunes settings |
 | Seeing | YOLO-World, OpenCV YuNet + SFace | A ready-made object detector; ready-made face models |
 | Voice | Cloud speech-to-text, faster-whisper, a cloud language model, simple rules | Speech to text in the cloud, with the laptop as the backup; the cloud AI picks commands; the rules are the backup |
-| Cloud | Cloud speech-to-text, language model and vision model, free tiers | Used only on request; Gemini or Groq, chosen by a quick test |
+| Cloud | Cloud speech-to-text, language model and vision model, free tiers | Used only on request. The team lead chose Groq. |
 | Laptop app | FastAPI, WebSockets, SQLite | A web server; a live connection to the phone; a small database file |
 | Pages | Plain HTML, CSS and JavaScript served by the brain; Streamlit for experiments | The pages need no build step; the iPhone opens the headset page as a Home Screen web app; Streamlit is a quick app for trying experiments |
 | Quality | ruff, pytest, gitleaks, GitHub Actions | Style checks, tests, a secret scanner, automatic checks on every pull request |
 
-Still open: **which cloud company** (quick test "Cloud provider": Gemini or Groq). The backbone is DINOv3-small ([Decision 2](design.md#decisions)); quick test "Backbone" still compares it with DINOv2-small. Training runs in Kaggle or Colab notebooks or on the Legion laptop. Amazon SageMaker is approved for rungs 5 and 6, but no paid job has run ([Decision 11](design.md#decisions); [plan](../specs/119-sagemaker-training/plan.md)).
+The team lead chose **Groq** on 3 December 2026 (quick test "Cloud provider"). The backbone is DINOv3-small ([Decision 2](design.md#decisions)); quick test "Backbone" still compares it with DINOv2-small. Training runs in Kaggle or Colab notebooks or on the Legion laptop. Amazon SageMaker is approved for rungs 5 and 6, but no paid job has run ([Decision 11](design.md#decisions); [plan](../specs/119-sagemaker-training/plan.md)).
 
 ## Starting the brain
 

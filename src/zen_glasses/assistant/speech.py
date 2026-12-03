@@ -46,6 +46,27 @@ class LocalSpeech(Protocol):
     def duration(self, audio: Path) -> float: ...
 
 
+def audio_duration(audio: Path) -> float:
+    try:
+        import av
+    except ImportError:
+        raise ValueError("The audio could not be read.") from None
+
+    # Exact sample counts keep a 15-second recording within the limit.
+    elapsed = Fraction()
+    try:
+        with av.open(str(audio), mode="r") as container:
+            for frame in container.decode(audio=0):
+                elapsed += Fraction(frame.samples, frame.sample_rate)
+                if elapsed > MAX_SECONDS + 0.5:
+                    break
+    except (av.error.FFmpegError, OSError, ValueError, IndexError, ZeroDivisionError):
+        raise ValueError("The audio could not be read.") from None
+    if elapsed <= 0:
+        raise ValueError("The audio could not be read.")
+    return float(elapsed)
+
+
 class WhisperSpeech:
     def __init__(self, model_dir: Path):
         if not model_dir.is_dir():
@@ -61,21 +82,7 @@ class WhisperSpeech:
 
     @staticmethod
     def duration(audio: Path) -> float:
-        import av
-
-        # Exact sample counts keep a 15-second recording within the limit.
-        elapsed = Fraction()
-        try:
-            with av.open(str(audio), mode="r") as container:
-                for frame in container.decode(audio=0):
-                    elapsed += Fraction(frame.samples, frame.sample_rate)
-                    if elapsed > MAX_SECONDS + 0.5:
-                        break
-        except (av.error.FFmpegError, OSError, ValueError, IndexError, ZeroDivisionError):
-            raise ValueError("The audio could not be read.") from None
-        if elapsed <= 0:
-            raise ValueError("The audio could not be read.")
-        return float(elapsed)
+        return audio_duration(audio)
 
 
 def _write_audio(path: Path, contents: bytearray) -> None:
@@ -141,17 +148,16 @@ class SpeechToText:
         self.call_cloud = call_cloud
 
     async def transcribe(self, audio: Path) -> tuple[str, Literal["cloud", "laptop"]]:
-        if self.local is not None:
-            try:
-                seconds = await asyncio.to_thread(self.local.duration, audio)
-            except ValueError:
-                raise InvalidAudio("The audio could not be read.") from None
-            if not isfinite(seconds) or seconds <= 0:
-                raise InvalidAudio("The audio could not be read.")
-            if seconds > MAX_SECONDS:
-                raise AudioTooLarge("Recordings can be at most 15 seconds.")
+        duration = self.local.duration if self.local is not None else audio_duration
+        try:
+            seconds = await asyncio.to_thread(duration, audio)
+        except ValueError:
+            raise InvalidAudio("The audio could not be read.") from None
+        if not isfinite(seconds) or seconds <= 0:
+            raise InvalidAudio("The audio could not be read.")
+        if seconds > MAX_SECONDS:
+            raise AudioTooLarge("Recordings can be at most 15 seconds.")
 
-        # Without a local decoder, the cloud provider must enforce the duration limit.
         if await self.cloud_usable():
             text = await self._transcribe_cloud(audio)
             if isinstance(text, str):

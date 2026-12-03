@@ -172,5 +172,5 @@ The main choices and why, one line each. The full earlier write-ups are in [`arc
 5. Timeouts: 5 seconds for the language model (then the simple rules), 8 seconds for an ask, 5 seconds for speech-to-text (then faster-whisper on the laptop).
 6. One setting, `cloud_enabled`, turns all cloud use off; everything else keeps working (faster-whisper, the simple rules, local memory answers).
 7. The API key lives in `ZEN_CLOUD_API_KEY` (environment or a git-ignored `.env`), never in code.
-8. Free tiers are allowed. Tests use a fake provider and never call a real model. Which provider: quick test "Cloud provider" compares the Gemini free tier and the Groq free tier.
+8. Free tiers are allowed. Tests use a fake provider and never call a real model. Which provider: quick test "Cloud provider" compares the Gemini free tier and the Groq free tier. The team lead chose Groq on 3 December 2026 (see docs/quick-tests/cloud-provider.md).
 

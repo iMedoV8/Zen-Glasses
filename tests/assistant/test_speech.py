@@ -1,4 +1,5 @@
 import asyncio
+import sys
 import wave
 from io import BytesIO
 from stat import S_IMODE
@@ -7,7 +8,14 @@ import pytest
 from starlette.datastructures import Headers, UploadFile
 
 from zen_glasses.assistant.cloud import FakeCloud, NoCloud
-from zen_glasses.assistant.speech import SpeechToText, SpeechUnavailable, VoiceUploads, WhisperSpeech
+from zen_glasses.assistant.speech import (
+    AudioTooLarge,
+    InvalidAudio,
+    SpeechToText,
+    SpeechUnavailable,
+    VoiceUploads,
+    WhisperSpeech,
+)
 
 
 class FakeLocalSpeech:
@@ -123,3 +131,27 @@ def test_voice_speech_to_text_duration_of_generated_wav(tmp_path, seconds):
 def test_voice_speech_to_text_missing_model_folder_is_unavailable(tmp_path):
     with pytest.raises(SpeechUnavailable):
         WhisperSpeech(tmp_path / "missing-model")
+
+
+@pytest.mark.parametrize("error", [AudioTooLarge, InvalidAudio])
+def test_voice_speech_to_text_duration_without_laptop_model(tmp_path, error):
+    audio = tmp_path / "audio.wav"
+    if error is AudioTooLarge:
+        with wave.open(str(audio), "wb") as wav:
+            wav.setparams((1, 2, 8_000, 0, "NONE", "not compressed"))
+            wav.writeframes(b"\x00\x00" * 8_000 * 16)
+    else:
+        audio.write_bytes(b"RIFF1234WAVEgarbage")
+    cloud = FakeCloud(text="cloud words")
+    speech = SpeechToText(cloud, None, _usable)
+    with pytest.raises(error):
+        asyncio.run(speech.transcribe(audio))
+    assert cloud.calls == []
+
+
+def test_voice_speech_to_text_duration_without_pyav(tmp_path, monkeypatch):
+    from zen_glasses.assistant.speech import audio_duration
+
+    monkeypatch.setitem(sys.modules, "av", None)
+    with pytest.raises(ValueError, match="The audio could not be read"):
+        audio_duration(tmp_path / "audio.wav")

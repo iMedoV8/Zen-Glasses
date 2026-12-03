@@ -446,9 +446,9 @@ client exists. It sends the command text and the fixed command list. It checks t
 laptop. The word rules take over after a 5 s timeout, an error or an invalid answer. The rules
 cover the demo phrases and skip everyday remarks such as "this is great" when looking for a person's name.
 
-`make_cloud` currently returns `NoCloud` even if there is a key. The app uses the word rules for
-typed commands. The cloud paths are tested with a fake. The real provider waits for the team
-lead to choose Gemini or Groq in T017.
+The team lead chose Groq. The brain uses `openai/gpt-oss-120b` for commands and memory answers,
+and `whisper-large-v3-turbo` for speech-to-text. Without a usable client, the word rules handle
+typed commands. Adapter tests use mocked HTTP requests.
 
 | Command | Details | Asks for a "yes" first? |
 |---|---|---|
@@ -512,8 +512,8 @@ the format. The brain saves a private copy as `audio.<type>` in a random folder 
 `data/voice-tmp` by default. It deletes the copy and folder after each request, even on failure
 or cancellation. It removes any leftovers at startup.
 
-The laptop decoder checks the 15 s limit before transcription when loaded. Without it, the
-future cloud provider must check the duration. Speech uses the cloud first when enabled and
+The brain uses the PyAV decoder, installed by `make setup`, to check the 15 s limit before every
+transcription with or without the laptop model, and refuses audio it cannot read. Speech uses the cloud first when enabled and
 usable, then tries the laptop if the call fails, times out or returns an invalid result. The
 brain loads faster-whisper from `artifacts/whisper-small` if the folder exists. The app never
 downloads the model. Its download and the live voice check wait for the team lead's approval in
@@ -736,7 +736,7 @@ What leaves the laptop, and what never does:
 | Camera pictures | The live stream: no. One picture (not blurred) on an explicit ask | Secure WebSocket, pairing; event snapshots kept 7 days; teaching close-ups kept until the item is forgotten ([Decision 20](design.md#decisions)) |
 | Camera pictures in task 308 | Sending one picture to the cloud on an explicit ask waits for task 309. | |
 | Audio | To cloud speech-to-text, only when cloud is on | Deleted on the laptop right after it becomes text; faster-whisper when cloud is off |
-| Audio in task 308 | Only to cloud speech-to-text when the switch is on and a provider is usable. The provider is pending. | Temporary audio is deleted after the request, even on failure. The laptop backup needs its local faster-whisper model. |
+| Audio in task 308 | Only to Groq's `whisper-large-v3-turbo` when the switch is on and the client is usable. | Temporary audio is deleted after the request, even on failure. The laptop backup needs its local faster-whisper model. |
 | Command text | To the cloud language model, only when cloud is on | The text and the command list; provider terms read first |
 | Command text in task 308 | The switch must be on and the language model must be usable. | Transcripts stay out of logs. |
 | Sightings, snapshots | Only the records that match a memory question, to the cloud language model | 7-day keep, forget |

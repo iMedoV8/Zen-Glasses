@@ -60,7 +60,7 @@ def test_privacy_nothing_in_git_api_key_file_does_not_change_environment(tmp_pat
 
 
 def test_voice_fallback_parser_cloud_without_provider_is_unavailable(tmp_path):
-    for client in (NoCloud(), make_cloud("made-up-value")):
+    for client in (NoCloud(), make_cloud(None)):
         assert not client.has_key
         with pytest.raises(CloudUnavailable):
             client.pick_command("example", TOOL_SCHEMAS, 5.0)

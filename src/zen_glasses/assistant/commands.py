@@ -23,9 +23,12 @@ class NameThis(_CommandModel):
     """Learn the name of a person or item in view."""
 
     tool: Literal["name_this"]
-    name: Name
-    type: Literal["person", "item"]
-    kind: Name | None = None
+    name: Name = Field(description="The name exactly as the wearer said it, without a leading 'my' or 'the'.")
+    type: Literal["person", "item"] = Field(description="person for a person, item for a thing.")
+    kind: Name | None = Field(
+        default=None,
+        description="Items only: what sort of thing it is, such as 'bottle'. Leave it out for a person.",
+    )
 
     @model_validator(mode="after")
     def check_kind(self) -> Self:

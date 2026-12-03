@@ -127,6 +127,13 @@ def test_voice_fixed_commands_tool_schemas_match_models():
         assert parameters.get("required", []) == [field for field in schema["required"] if field != "tool"]
 
 
+def test_voice_fixed_commands_tool_schema_describes_kind():
+    schema = next(entry for entry in TOOL_SCHEMAS if entry["name"] == "name_this")
+    description = schema["parameters"]["properties"]["kind"]["description"].lower()
+    assert "items only" in description
+    assert "leave it out for a person" in description
+
+
 def test_voice_fixed_commands_import_does_not_load_model_libraries():
     result = subprocess.run(
         [

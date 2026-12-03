@@ -49,7 +49,7 @@ class CloudClient(Protocol):
 
 - **`FakeCloud`** records every call and can be set to answer, be slow, fail or return a wrong command.
 - **`NoCloud`** is used when there is no key. Every call raises `CloudUnavailable`.
-- **The real provider** adapter comes later, in step 7. Calls run in a worker thread with the time limit, so a slow cloud never blocks the event loop.
+- **The real provider** is Groq, chosen on 3 December 2026. The adapter uses its speech-to-text and chat endpoints in a worker thread and passes the timeout to each request.
 - **`load_api_key(env_file)`** returns `ZEN_CLOUD_API_KEY` from the environment first. Otherwise it reads that key from the git-ignored `.env` with `dotenv_values` (from `python-dotenv`), which never changes the environment. Its value is never printed, logged or put in an error.
 
 ### Speech: `assistant/speech.py`
@@ -61,7 +61,7 @@ class CloudClient(Protocol):
 The upload is checked by its type, by size (≤ 2 MB, counted while reading) and by its first bytes (WebM/Matroska, Ogg, RIFF/WAVE or MP4 `ftyp`).
 
 - It is written to a new private temporary folder (`tempfile.mkdtemp`, mode 0700) as `audio.<checked extension>`.
-- Its length (≤ 15 s) is checked with the local decoder when there is one. Otherwise the cloud call enforces it.
+- The brain checks the length (≤ 15 s) with PyAV before every transcription and refuses audio it cannot read.
 - **`try/finally` deletes the file and folder** after success, an error, a timeout or a cancellation.
 
 ### The assistant: `assistant/service.py`

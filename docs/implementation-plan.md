@@ -2190,7 +2190,7 @@ assert parse("Where are my keys?") == ("where_last_seen", {"name": "keys"})
 
 **Done when:**
 - [ ] Three quick test notes merged with measured numbers
-- [ ] The team lead has chosen the provider; the "Cloud" row in AGENTS.md is updated
+- [x] The team lead has chosen the provider; the "Cloud" row in AGENTS.md is updated
 
 **Rules it touches:** cloud on request; secrets never in git; provider terms read before the first request; speed target "4 or more frames per second".
 
@@ -2701,7 +2701,7 @@ else:
 - **Built.** The brain has typed chat, voice upload, a saved cloud switch and live messages. The fixed command list, word rules, deletion confirmation and local memory replies work without a provider. See [the assistant interfaces and limits](system.md#33-the-fixed-command-list).
 - **Build and test setup.** The team lead approved starting before the provider choice and the voice command set. Both can wait while the team builds and runs the fake tests.
 - **Tested with fakes.** Tests use a fake cloud, a fake laptop speech model and generated audio. They cover command selection and fallback, memory data limits, key handling, upload limits, and audio cleanup after success, failure or cancellation. Each of the 17 deliberately broken safety checks caused a test to fail.
-- **T017 pending.** The real provider adapter waits for the team lead to choose Gemini or Groq and supply a key. `make_cloud` still returns `NoCloud`.
+- **T017 adapter built.** The Groq adapter is tested with mocked HTTP requests. Part 2 of [the cloud provider quick test](quick-tests/cloud-provider.md) will record the live results.
 - **T018 pending.** The laptop loader is in place. The faster-whisper model download and checksum check wait for the team lead's approval. The live voice check and `speed-command` measurements are pending. Safari M4A/MP4 recordings have yet to be checked.
 - **Task 206 pending.** The recorded command set and scorer will measure recognition. The current tests use the demo phrases and written examples.
 
