@@ -1,6 +1,6 @@
 # Quick test "Cloud provider"
 
-> **In short.** Part 1 compares the **data terms** of the two free tiers named in Decision 13 (cloud only on request), read on 2 December 2026, before any request was sent. **Gemini's free tier lets Google staff read what we send and use it to improve Google's products**, and Google asks people not to send personal information. **Groq keeps no request data by default and never trains on customer data.** Our requests contain the wearer's voice and the names of people they know, so the coordinator recommends **Groq**. The team lead chooses. Part 2's typed half ran on 3 December 2026: **10 of 10 demo commands right with `openai/gpt-oss-120b`, middle answer 0.55 s, slowest 0.70 s**. The spoken half (speech mistakes on the team lead's own recordings) is **not measured yet**.
+> **In short.** Part 1 compares the **data terms** of the two free tiers named in Decision 13 (cloud only on request), read on 2 December 2026, before any request was sent. **Gemini's free tier lets Google staff read what we send and use it to improve Google's products**, and Google asks people not to send personal information. **Groq keeps no request data by default and never trains on customer data.** Our requests contain the wearer's voice and the names of people they know, so the coordinator recommends **Groq**. The team lead chooses. Part 2's typed half ran on 3 December 2026: **10 of 10 demo commands right with `openai/gpt-oss-120b`, middle answer 0.55 s, slowest 0.70 s**. The spoken half ran the same day: **0 of 52 words misheard, 10 of 10 commands right, middle 0.94 s from the end of speaking to the reply**.
 >
 > **Who reads it:** the team lead, before choosing the provider for tasks 308 and 309.
 
@@ -47,8 +47,9 @@ Gemini's own advice is not to send personal information on the free tier. Groq's
 
 **Choice:** the app uses `openai/gpt-oss-120b`. It was as accurate as 20b on commands, gave better memory answers, and its slowest answer (0.70 s) leaves plenty of room under the 3-second `speed-command` target, which also has to cover speech-to-text.
 
+**Spoken half: run on 3 December 2026** in the [voice live check](voice-live-check.md). The team lead spoke the same 10 demo commands. `whisper-large-v3-turbo` **misheard 0 of 52 words**, and all 10 commands were right. From the end of speaking to the reply took **0.94 s** in the middle and 1.66 s at worst. No recording was kept.
+
 **Not measured yet:**
-- **The spoken half.** It needs the team lead's own 10 recorded demo commands sent to `whisper-large-v3-turbo`, counting the word mistakes. The recordings are deleted afterwards and never committed.
 - **The free limits.** The team lead reads them on the account's limits page.
 - **Photos for task 309.** Not part of task 308.
 

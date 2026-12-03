@@ -515,9 +515,12 @@ or cancellation. It removes any leftovers at startup.
 The brain uses the PyAV decoder, installed by `make setup`, to check the 15 s limit before every
 transcription with or without the laptop model, and refuses audio it cannot read. Speech uses the cloud first when enabled and
 usable, then tries the laptop if the call fails, times out or returns an invalid result. The
-brain loads faster-whisper from `artifacts/whisper-small` if the folder exists. The app never
-downloads the model. Its download and the live voice check wait for the team lead's approval in
-T018. `GET /api/health` reports `speech` as `ready` or `not_loaded` for the laptop model.
+brain loads faster-whisper from `artifacts/whisper-small` if the folder exists. Before loading,
+the brain checks the sizes and SHA-256 hashes of the four model files against
+`Systran/faster-whisper-small` revision `536b066` and refuses to load a model that differs. The app never
+downloads the model. The pinned revision was downloaded on 3 December 2026 with all four hashes
+checked, and the results are recorded in the [live voice check](quick-tests/voice-live-check.md).
+`GET /api/health` reports `speech` as `ready` or `not_loaded` for the laptop model.
 
 In task 308, the 5 s timeout applies to each cloud call. A memory answer uses the local
 sentence if its cloud call fails or times out.

@@ -56,7 +56,7 @@ class CloudClient(Protocol):
 
 `SpeechToText(cloud, local, settings).transcribe(path) -> (text, path_used)`:
 1. Cloud first, with a 5 s limit, if it is on and there is a key.
-2. If not, `LocalSpeech` (an interface). Its faster-whisper version comes in step 8. Until then, `LocalSpeech` without a model raises `SpeechUnavailable`, and the reply says so.
+2. If not, `LocalSpeech` (an interface). In step 8, the brain checks all four faster-whisper file sizes and SHA-256 hashes against `Systran/faster-whisper-small` revision `536b066` before loading. Until then, `LocalSpeech` without a model raises `SpeechUnavailable`, and the reply says so.
 
 The upload is checked by its type, by size (≤ 2 MB, counted while reading) and by its first bytes (WebM/Matroska, Ogg, RIFF/WAVE or MP4 `ftyp`).
 

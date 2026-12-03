@@ -1,15 +1,18 @@
 """Check, hold and transcribe a single recording."""
 
+from __future__ import annotations
+
 import asyncio
 import os
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from fractions import Fraction
+from hashlib import sha256
 from math import isfinite
 from pathlib import Path
 from shutil import rmtree
 from tempfile import TemporaryDirectory
-from typing import Literal, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
 
 from anyio import CancelScope
 from starlette.datastructures import UploadFile
@@ -18,6 +21,9 @@ from zen_glasses.assistant.cloud import CloudClient
 from zen_glasses.memory.database import prepare_data_dir
 from zen_glasses.video.uploads import _file_action
 
+if TYPE_CHECKING:
+    import numpy as np
+
 MAX_UPLOAD_BYTES = 2 * 1024 * 1024
 MAX_SECONDS = 15
 AUDIO_SIGNATURES = {
@@ -25,6 +31,14 @@ AUDIO_SIGNATURES = {
     "ogg": ((0, b"OggS"),),
     "wav": ((0, b"RIFF"), (8, b"WAVE")),
     "m4a": ((4, b"ftyp"),),
+}
+
+# Systran/faster-whisper-small, revision 536b0662742c02347bc0e980a01041f333bce120.
+WHISPER_SMALL_FILES = {
+    "config.json": (2370, "b55496ac7940a7ae47d2c01eab40edfd8701feec1229d9cce3b40014383fb828"),
+    "model.bin": (483546902, "3e305921506d8872816023e4c273e75d2419fb89b24da97b4fe7bce14170d671"),
+    "tokenizer.json": (2203239, "fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab"),
+    "vocabulary.txt": (459861, "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913"),
 }
 
 
@@ -67,17 +81,56 @@ def audio_duration(audio: Path) -> float:
     return float(elapsed)
 
 
+def decode_for_whisper(audio: Path) -> np.ndarray:
+    try:
+        import av
+        import numpy as np
+    except ImportError:
+        raise ValueError("The audio could not be read.") from None
+
+    chunks = []
+    try:
+        resampler = av.AudioResampler(format="s16", layout="mono", rate=16_000)
+        with av.open(str(audio), mode="r") as container:
+            for frame in container.decode(audio=0):
+                chunks.extend(part.to_ndarray().ravel() for part in resampler.resample(frame))
+            chunks.extend(part.to_ndarray().ravel() for part in resampler.resample(None))
+        return np.concatenate(chunks).astype(np.float32) / 32768.0
+    except (av.error.FFmpegError, OSError, ValueError, IndexError, ZeroDivisionError):
+        raise ValueError("The audio could not be read.") from None
+
+
+def check_model_files(model_dir: Path, files: Mapping[str, tuple[int, str]] = WHISPER_SMALL_FILES) -> None:
+    message = "The local speech model files do not match the pinned versions."
+    try:
+        for name, (size, _) in files.items():
+            path = model_dir / name
+            if not path.is_file() or path.stat().st_size != size:
+                raise SpeechUnavailable(message)
+
+        for name, (_, expected_hash) in files.items():
+            digest = sha256()
+            with (model_dir / name).open("rb") as file:
+                while chunk := file.read(1024 * 1024):
+                    digest.update(chunk)
+            if digest.hexdigest() != expected_hash:
+                raise SpeechUnavailable(message)
+    except OSError:
+        raise SpeechUnavailable(message) from None
+
+
 class WhisperSpeech:
-    def __init__(self, model_dir: Path):
+    def __init__(self, model_dir: Path, files: Mapping[str, tuple[int, str]] = WHISPER_SMALL_FILES):
         if not model_dir.is_dir():
             raise SpeechUnavailable("The local speech model folder is missing.")
+        check_model_files(model_dir, files)
         from faster_whisper import WhisperModel
 
-        # Verify the pinned model file hashes when the model is added in step 8.
         self.model = WhisperModel(str(model_dir), device="cpu", compute_type="int8", local_files_only=True)
 
     def transcribe(self, audio: Path) -> str:
-        segments, _ = self.model.transcribe(str(audio))
+        # Faster-whisper 1.2.1's decoder breaks with PyAV 19.
+        segments, _ = self.model.transcribe(decode_for_whisper(audio))
         return " ".join(segment.text.strip() for segment in segments).strip()
 
     @staticmethod

@@ -35,6 +35,6 @@ Tests come before the code they check, and each new test is seen failing first. 
 ## Check and finish
 
 - [X] T016 Review: 17 safety rules broken one at a time (forget yes, cloud switch, records sent, audio deletion, upload limits, key and words never logged, rules); each made a test fail
-- [ ] T017 Real provider adapter and quick test `docs/quick-tests/cloud-provider.md`, after the team lead chooses and adds a key (3 December 2026: Groq chosen; adapter built and tested with mocked requests; typed half of Part 2 done, 10 of 10; the spoken half waits for the team lead's recordings)
-- [ ] T018 faster-whisper backup and the live check `docs/quick-tests/voice-live-check.md` (`speed-command`), after the team lead approves the install and download
+- [x] T017 Real provider adapter and quick test `docs/quick-tests/cloud-provider.md`, after the team lead chooses and adds a key (3 December 2026: Groq chosen; adapter built and tested with mocked requests; Part 2 done: typed 10 of 10, spoken 10 of 10 with no misheard words)
+- [x] T018 faster-whisper backup and the live check `docs/quick-tests/voice-live-check.md` (`speed-command`), after the team lead approves the install and download (3 December 2026: model downloaded with pinned hashes; live check done; the cloud-off path misses the 1.5 s target at 1.81 s)
 - [ ] T019 Documents: assistant parts of `docs/system.md`, Phase 3.7 status, audio in `security-upload-checks`; draft pull request

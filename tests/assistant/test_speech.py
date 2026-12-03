@@ -1,9 +1,15 @@
 import asyncio
 import sys
 import wave
+from hashlib import sha256
 from io import BytesIO
+from math import sin, tau
+from pathlib import Path
 from stat import S_IMODE
+from struct import pack
+from types import SimpleNamespace
 
+import numpy as np
 import pytest
 from starlette.datastructures import Headers, UploadFile
 
@@ -131,6 +137,124 @@ def test_voice_speech_to_text_duration_of_generated_wav(tmp_path, seconds):
 def test_voice_speech_to_text_missing_model_folder_is_unavailable(tmp_path):
     with pytest.raises(SpeechUnavailable):
         WhisperSpeech(tmp_path / "missing-model")
+
+
+def _write_tone(path, sample_rate, seconds, channel_gains=(1,)):
+    samples = (
+        round(16_000 * sin(tau * 440 * index / sample_rate)) for index in range(int(sample_rate * seconds))
+    )
+    frames = b"".join(pack("<h", sample * gain) for sample in samples for gain in channel_gains)
+    with wave.open(str(path), "wb") as wav:
+        wav.setparams((len(channel_gains), 2, sample_rate, 0, "NONE", "not compressed"))
+        wav.writeframes(frames)
+
+
+def test_voice_speech_to_text_laptop_decodes_audio_itself(tmp_path, monkeypatch):
+    captured = []
+
+    class FakeWhisperModel:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def transcribe(self, audio):
+            captured.append(audio)
+            return [SimpleNamespace(text=" fake transcript ")], None
+
+    monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(WhisperModel=FakeWhisperModel))
+    model = b"fake model"
+    (tmp_path / "model.bin").write_bytes(model)
+    files = {"model.bin": (len(model), sha256(model).hexdigest())}
+    tone = tmp_path / "tone.wav"
+    _write_tone(tone, sample_rate=16_000, seconds=1)
+
+    assert WhisperSpeech(tmp_path, files=files).transcribe(tone) == "fake transcript"
+    (audio,) = captured
+    assert not isinstance(audio, (str, Path))
+    assert isinstance(audio, np.ndarray)
+    assert audio.dtype == np.float32
+    assert audio.shape == (16_000,)
+    assert -1.0 <= audio.min() < 0 < audio.max() <= 1.0
+
+
+def test_voice_speech_to_text_decode_resamples_and_mixes_stereo(tmp_path):
+    from zen_glasses.assistant.speech import decode_for_whisper
+
+    tone = tmp_path / "stereo.wav"
+    # The channels have opposite signs, so mixing them cancels the tone.
+    _write_tone(tone, sample_rate=8_000, seconds=0.5, channel_gains=(1, -1))
+    audio = decode_for_whisper(tone)
+    assert audio.dtype == np.float32
+    assert audio.shape == (8_000,)
+    assert np.max(np.abs(audio)) <= 1 / 32768
+
+
+@pytest.mark.parametrize("missing_av", [False, True])
+def test_voice_speech_to_text_decode_rejects_unreadable_audio(tmp_path, monkeypatch, missing_av):
+    from zen_glasses.assistant.speech import decode_for_whisper
+
+    audio = tmp_path / "garbage.wav"
+    audio.write_bytes(b"garbage")
+    if missing_av:
+        monkeypatch.setitem(sys.modules, "av", None)
+    with pytest.raises(ValueError, match="The audio could not be read"):
+        decode_for_whisper(audio)
+
+
+@pytest.mark.parametrize("change", [None, "missing", "same size", "wrong size", "directory"])
+def test_voice_speech_to_text_model_files_pinned(tmp_path, change):
+    from zen_glasses.assistant.speech import check_model_files
+
+    contents = {"config.json": b"fake config", "model.bin": b"fake model"}
+    files = {name: (len(content), sha256(content).hexdigest()) for name, content in contents.items()}
+    for name, content in contents.items():
+        (tmp_path / name).write_bytes(content)
+
+    if change is None:
+        check_model_files(tmp_path, files)
+        return
+
+    model = tmp_path / "model.bin"
+    if change == "missing":
+        model.unlink()
+    elif change == "same size":
+        model.write_bytes(b"Fake model")
+    elif change == "wrong size":
+        model.write_bytes(b"short")
+    elif change == "directory":
+        model.unlink()
+        model.mkdir()
+
+    with pytest.raises(SpeechUnavailable, match="do not match the pinned versions"):
+        check_model_files(tmp_path, files)
+
+
+def test_voice_speech_to_text_model_mismatch_stops_before_import(tmp_path, monkeypatch):
+    calls = []
+
+    class FakeWhisper:
+        def __getattr__(self, name):
+            if name != "WhisperModel":
+                raise AttributeError(name)
+            calls.append("import")
+            return lambda *args, **kwargs: calls.append("load")
+
+    monkeypatch.setitem(sys.modules, "faster_whisper", FakeWhisper())
+    (tmp_path / "model.bin").write_bytes(b"fake model")
+    files = {"model.bin": (10, sha256(b"Fake model").hexdigest())}
+    with pytest.raises(SpeechUnavailable, match="do not match the pinned versions"):
+        WhisperSpeech(tmp_path, files=files)
+    assert calls == []
+
+
+def test_voice_speech_to_text_whisper_small_manifest():
+    from zen_glasses.assistant.speech import WHISPER_SMALL_FILES
+
+    assert WHISPER_SMALL_FILES == {
+        "config.json": (2370, "b55496ac7940a7ae47d2c01eab40edfd8701feec1229d9cce3b40014383fb828"),
+        "model.bin": (483546902, "3e305921506d8872816023e4c273e75d2419fb89b24da97b4fe7bce14170d671"),
+        "tokenizer.json": (2203239, "fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab"),
+        "vocabulary.txt": (459861, "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913"),
+    }
 
 
 @pytest.mark.parametrize("error", [AudioTooLarge, InvalidAudio])
