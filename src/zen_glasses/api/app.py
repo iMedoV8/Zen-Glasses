@@ -24,6 +24,8 @@ from zen_glasses.api.live_reminders import LiveReminders
 from zen_glasses.api.live_video import VIDEO_STOP_SECONDS, load_video_models, start_video
 from zen_glasses.api.memory import is_memory_path, is_snapshot_path
 from zen_glasses.api.memory import router as memory_router
+from zen_glasses.api.pages import PAGE_FILES
+from zen_glasses.api.pages import router as page_router
 from zen_glasses.api.pairing import WAIT_SECONDS, Pairing
 from zen_glasses.api.people import router as people_router
 from zen_glasses.api.reminders import REMINDER_PATH
@@ -42,7 +44,9 @@ from zen_glasses.video.models import VideoModels
 
 logger = logging.getLogger(__name__)
 
-PUBLIC_REQUESTS = {("GET", "/api/health"), ("POST", "/api/pair")}
+PUBLIC_REQUESTS = {("GET", "/api/health"), ("POST", "/api/pair")} | {
+    ("GET", address) for address in PAGE_FILES
+}
 LOCAL_NETWORKS = tuple(
     ip_network(network)
     for network in (
@@ -301,11 +305,13 @@ def create_app(
             raise HTTPException(
                 401,
                 f"Too many wrong codes. Wait {WAIT_SECONDS} seconds, then use the new code on the laptop.",
+                headers={"Retry-After": str(WAIT_SECONDS)},
             )
         if token is None:
             raise HTTPException(401, "Wrong pairing code.")
         return {"token": token}
 
+    app.include_router(page_router)
     app.include_router(memory_router)
     app.include_router(people_router)
     app.include_router(reminder_router)

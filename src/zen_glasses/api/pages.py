@@ -1,0 +1,42 @@
+"""Serve the small, fixed list of browser files."""
+
+from pathlib import Path
+
+from fastapi import APIRouter
+from fastapi.responses import FileResponse
+
+STATIC = Path(__file__).resolve().parent / "static"
+PAGE_FILES = {
+    "/pair": (STATIC / "pair/index.html", "text/html"),
+    "/pair/": (STATIC / "pair/index.html", "text/html"),
+    "/pair/pair.css": (STATIC / "pair/pair.css", "text/css"),
+    "/pair/pair.js": (STATIC / "pair/pair.js", "text/javascript"),
+    "/css/glass.css": (STATIC / "css/glass.css", "text/css"),
+    "/js/api.js": (STATIC / "js/api.js", "text/javascript"),
+    "/headset": (STATIC / "headset/index.html", "text/html"),
+    "/headset/": (STATIC / "headset/index.html", "text/html"),
+    "/headset/headset.css": (STATIC / "headset/headset.css", "text/css"),
+    "/headset/headset.js": (STATIC / "headset/headset.js", "text/javascript"),
+    "/headset/manifest.webmanifest": (STATIC / "headset/manifest.webmanifest", "application/manifest+json"),
+    "/headset/maths.js": (STATIC / "headset/maths.js", "text/javascript"),
+    "/headset/camera.js": (STATIC / "headset/camera.js", "text/javascript"),
+    "/headset/cards.js": (STATIC / "headset/cards.js", "text/javascript"),
+    "/js/live.js": (STATIC / "js/live.js", "text/javascript"),
+}
+
+router = APIRouter()
+
+
+def _serve_file(file: Path, media_type: str):
+    async def serve() -> FileResponse:
+        return FileResponse(
+            file,
+            media_type=media_type,
+            headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "no-cache"},
+        )
+
+    return serve
+
+
+for address, (file, media_type) in PAGE_FILES.items():
+    router.add_api_route(address, _serve_file(file, media_type), methods=["GET"], include_in_schema=False)

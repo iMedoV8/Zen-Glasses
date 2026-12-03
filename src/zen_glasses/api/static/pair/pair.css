@@ -1,0 +1,146 @@
+.pair-page {
+  min-block-size: 100vh;
+  min-block-size: 100svh;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background:
+    linear-gradient(to bottom, transparent 85.5%, #414442 85.5% 85.8%, #292724 85.8%),
+    linear-gradient(to bottom, transparent, #192c31 86%),
+    linear-gradient(58deg, transparent 24%, #797a65 28% 39%, transparent 43% 46%,
+      #797a65 50% 61%, transparent 65%),
+    linear-gradient(145deg, #2b484d, #15262c);
+}
+
+.pair-card {
+  inline-size: min(100%, 500px);
+  min-inline-size: 0;
+  padding: 40px;
+  box-shadow: 0 16px 32px rgb(0 0 0 / 23%);
+  font-size: 1.125rem;
+  line-height: 1.35;
+}
+
+.pair-card h1 {
+  margin: 0 0 10px;
+  font-size: clamp(1.5rem, 7.4vw, 1.875rem);
+  line-height: 1.18;
+  letter-spacing: -0.02em;
+}
+
+.pair-card label {
+  display: block;
+  color: #e0e6e5;
+}
+
+.pair-code {
+  position: relative;
+  margin-block-start: 24px;
+}
+
+.pair-code input {
+  /* The real input owns typing, selection, paste and accessibility. */
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  inline-size: 100%;
+  block-size: 100%;
+  opacity: 0;
+  font: inherit;
+  cursor: text;
+}
+
+.pair-digits {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.pair-digits span {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-block-size: 72px;
+  border: 2px solid rgb(255 255 255 / 75%);
+  border-radius: 16px;
+  background: rgb(12 23 25 / 60%);
+  font-size: 2.125rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.pair-code:focus-within [data-active] {
+  border-color: currentColor;
+  outline: 1px solid currentColor;
+}
+
+.pair-code:focus-within [data-selected] {
+  background: var(--dark-text);
+  outline: 1px solid currentColor;
+}
+
+.pair-code:focus-within [data-caret]::after {
+  content: "";
+  position: absolute;
+  inset-block: 22%;
+  inset-inline-start: 50%;
+  border-inline-start: 2px solid currentColor;
+}
+
+.pair-code:focus-within [data-caret]:not(:empty)::after {
+  inset-inline-start: 12%;
+}
+
+.pair-code[data-at-end]:focus-within [data-caret]::after {
+  inset-inline-start: auto;
+  inset-inline-end: 12%;
+}
+
+#pair-form[data-state="locked"] .pair-digits span {
+  border-style: dashed;
+}
+
+.pair-feedback {
+  display: flex;
+  align-items: start;
+  gap: 12px;
+  font-weight: 600;
+}
+
+.pair-feedback[data-message] {
+  margin-block-start: 18px;
+}
+
+.pair-feedback .icon-circle {
+  flex: none;
+}
+
+.pair-feedback .icon-circle[hidden] {
+  display: none;
+}
+
+.pair-feedback p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.pair-card button {
+  inline-size: 100%;
+  margin-block-start: 24px;
+}
+
+@media (max-width: 560px) {
+  .pair-card {
+    padding: 30px 22px 28px;
+  }
+
+  .pair-digits {
+    gap: 7px;
+  }
+
+  .pair-digits span {
+    min-block-size: 60px;
+    border-radius: 13px;
+    font-size: 1.75rem;
+  }
+}

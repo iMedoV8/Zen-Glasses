@@ -1,7 +1,13 @@
 import asyncio
 import json
 import logging
+import os
+import socket
+import ssl
+import subprocess
 from base64 import b64encode
+from threading import Event, Thread
+from time import monotonic, sleep
 
 import pytest
 import uvicorn
@@ -36,6 +42,84 @@ def test_security_pairing_code_missing_tls_files_stop_startup(cert_paths, missin
     assert capsys.readouterr().out == ""
 
 
+def test_screen_reconnect_finds_dead_connections_quickly(cert_paths, monkeypatch):
+    from zen_glasses.api import __main__ as brain
+
+    monkeypatch.setenv("ZEN_HOST", "127.0.0.1")
+    monkeypatch.setenv("ZEN_DETECTIONS", "fake")
+    for path in cert_paths:
+        path.touch()
+    started = []
+    monkeypatch.setattr(uvicorn, "run", lambda app, **options: started.append(options))
+    brain.main()
+    (options,) = started
+    assert options.get("ws_ping_interval") == 2.0
+    assert options.get("ws_ping_timeout") == 2.0
+
+
+def test_screen_reconnect_frozen_headset_is_closed_without_a_tls_goodbye(cert_paths, monkeypatch):
+    """A frozen phone never answers the TLS goodbye. Python waits 30 seconds for it."""
+    from zen_glasses.api import __main__ as brain
+
+    certificate, key = cert_paths
+    make_certificate = "openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost".split()
+    subprocess.run(
+        [*make_certificate, "-keyout", str(key), "-out", str(certificate)], check=True, capture_output=True
+    )
+    monkeypatch.setenv("ZEN_DETECTIONS", "fake")
+    started = []
+    monkeypatch.setattr(uvicorn, "run", lambda app, **options: started.append(options))
+    brain.main()
+    (options,) = started
+    disconnected = Event()
+
+    async def app(scope, receive, send):
+        assert (await receive())["type"] == "websocket.connect"
+        await send({"type": "websocket.accept"})
+        while (await receive())["type"] != "websocket.disconnect":
+            pass
+        disconnected.set()
+
+    config = uvicorn.Config(
+        app,
+        host="127.0.0.1",
+        port=0,
+        ssl_certfile=str(certificate),
+        ssl_keyfile=str(key),
+        ws=options.get("ws", "auto"),
+        ws_ping_interval=0.1,
+        ws_ping_timeout=0.1,
+        lifespan="off",
+        log_config=None,
+    )
+    server = uvicorn.Server(config)
+    thread = Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        deadline = monotonic() + 5
+        while not server.started and monotonic() < deadline:
+            sleep(0.01)
+        assert server.started
+        address = server.servers[0].sockets[0].getsockname()
+        context = ssl.create_default_context(cafile=str(certificate))
+        context.check_hostname = False
+        with (
+            socket.create_connection(address, timeout=5) as plain,
+            context.wrap_socket(plain) as headset,
+        ):
+            headset.sendall(
+                b"GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                b"Sec-WebSocket-Key: " + b64encode(os.urandom(16)) + b"\r\nSec-WebSocket-Version: 13\r\n\r\n"
+            )
+            assert headset.recv(4096).startswith(b"HTTP/1.1 101")
+            # From here, the headset is frozen: it reads and sends nothing, but its socket stays open.
+            assert disconnected.wait(5)
+    finally:
+        server.should_exit = server.force_exit = True
+        thread.join(5)
+    assert not thread.is_alive()
+
+
 def test_privacy_stays_on_laptop_logs_exclude_pairing_and_picture_data(
     cert_paths, monkeypatch, capsys, caplog
 ):
@@ -52,7 +136,8 @@ def test_privacy_stays_on_laptop_logs_exclude_pairing_and_picture_data(
     async def rejected_upgrade(app, token):
         # Use Uvicorn's real logging path without opening a network socket.
         config = uvicorn.Config(app, log_config=None, access_log=False)
-        protocol = AutoWebSocketsProtocol(config, ServerState(), {})
+        assert issubclass(brain.BrainWebSocket, AutoWebSocketsProtocol)
+        protocol = brain.BrainWebSocket(config, ServerState(), {})
         protocol.scope = {
             "client": ("192.168.1.20", 50000),
             "path": "/ws/glasses",
@@ -69,6 +154,9 @@ def test_privacy_stays_on_laptop_logs_exclude_pairing_and_picture_data(
             "access_log": False,
             "log_level": "info",
             "proxy_headers": False,
+            "ws": brain.BrainWebSocket,
+            "ws_ping_interval": 2.0,
+            "ws_ping_timeout": 2.0,
         }
         code = capsys.readouterr().out.split()[-1]
         tried = f"{(int(code) + 1) % 1_000_000:06d}"

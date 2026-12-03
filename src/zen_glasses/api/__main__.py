@@ -4,6 +4,7 @@ import logging
 from pathlib import Path
 
 import uvicorn
+from uvicorn.protocols.websockets.websockets_sansio_impl import WebSocketsSansIOProtocol
 
 from zen_glasses.api.app import create_app
 from zen_glasses.api.pairing import Pairing
@@ -35,6 +36,13 @@ def _load_laptop_speech() -> WhisperSpeech | None:
         return None
     print("laptop speech: ready", flush=True)
     return speech
+
+
+class BrainWebSocket(WebSocketsSansIOProtocol):
+    def keepalive_timeout(self) -> None:
+        super().keepalive_timeout()
+        # A lost phone cannot answer the TLS goodbye. Waiting for it would hold its place for 30 more seconds.
+        self.transport.abort()
 
 
 def main() -> None:
@@ -80,6 +88,10 @@ def main() -> None:
                 access_log=False,
                 log_level="info",
                 proxy_headers=False,
+                # Notice a lost headset soon, so its one place is free when it reconnects.
+                ws=BrainWebSocket,
+                ws_ping_interval=2.0,
+                ws_ping_timeout=2.0,
             )
         finally:
             server_log.removeFilter(log_filter)

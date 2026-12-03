@@ -1,0 +1,332 @@
+import asyncio
+import json
+import re
+from html.parser import HTMLParser
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from starlette.testclient import WebSocketDenialResponse
+
+from zen_glasses.api import messages
+from zen_glasses.api.app import create_app
+from zen_glasses.config import load_settings
+
+STATIC = Path(__file__).resolve().parents[2] / "src/zen_glasses/api/static"
+PAGE_ADDRESSES = {
+    "/pair": "text/html",
+    "/pair/": "text/html",
+    "/pair/pair.css": "text/css",
+    "/pair/pair.js": "text/javascript",
+    "/css/glass.css": "text/css",
+    "/js/api.js": "text/javascript",
+    "/headset": "text/html",
+    "/headset/": "text/html",
+    "/headset/headset.css": "text/css",
+    "/headset/headset.js": "text/javascript",
+    "/headset/manifest.webmanifest": "application/manifest+json",
+    "/headset/maths.js": "text/javascript",
+    "/headset/camera.js": "text/javascript",
+    "/headset/cards.js": "text/javascript",
+    "/js/live.js": "text/javascript",
+}
+
+
+@pytest.fixture
+def page_client():
+    return TestClient(
+        create_app(load_settings()),
+        base_url="https://testserver",
+        client=("192.168.1.20", 50000),
+        follow_redirects=False,
+    )
+
+
+@pytest.mark.parametrize("address, media_type", PAGE_ADDRESSES.items())
+def test_security_pairing_code_public_files(page_client, address, media_type):
+    response = page_client.get(address)
+    assert response.status_code == 200
+    assert response.headers["content-type"].split(";")[0] == media_type
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["cache-control"] == "no-cache"
+
+
+def test_security_pairing_code_pair_addresses_show_the_same_page(page_client):
+    page = page_client.get("/pair")
+    slash = page_client.get("/pair/")
+    assert page.status_code == slash.status_code == 200
+    assert page.content == slash.content
+
+
+def test_security_pairing_code_all_static_files_are_accounted_for():
+    from zen_glasses.api.pages import PAGE_FILES
+
+    assert PAGE_FILES.keys() == PAGE_ADDRESSES.keys()
+    listed = set()
+    for file, _ in PAGE_FILES.values():
+        assert file.is_file() and not file.is_symlink()
+        assert file.resolve().is_relative_to(STATIC)
+        listed.add(file.relative_to(STATIC))
+
+    assert (STATIC / "js/messages.js").is_file()
+    assert {file.relative_to(STATIC) for file in STATIC.rglob("*") if file.is_file()} == (
+        listed | {Path("js/messages.js")}
+    )
+
+
+@pytest.mark.parametrize("address", PAGE_ADDRESSES)
+def test_security_pairing_code_files_require_local_connection(page_client, address):
+    assert page_client.get(address, headers={"Origin": "https://testserver"}).status_code == 200
+    assert page_client.get(address, headers={"Origin": "https://other.test"}).status_code == 403
+    public_client = TestClient(page_client.app, client=("192.0.2.1", 50000), follow_redirects=False)
+    assert public_client.get(address).status_code == 403
+
+
+def test_security_pairing_code_all_api_requests_except_health_and_pair_need_a_token(page_client):
+    requests = {
+        (method.upper(), path)
+        for path, methods in page_client.app.openapi()["paths"].items()
+        for method in methods
+    }
+    public = {("GET", "/api/health"), ("POST", "/api/pair")}
+    assert public < requests
+    for method, path in sorted(requests - public):
+        address = re.sub(r"\{[^}]+\}", "1", path)
+        assert page_client.request(method, address).status_code == 401, (method, path)
+    assert page_client.get("/api/health").status_code == 200
+    assert page_client.post("/api/pair", json={}).status_code == 422
+
+
+@pytest.mark.parametrize("path", ["/ws/glasses", "/ws/audience"])
+def test_security_pairing_code_live_connections_need_a_token(page_client, path):
+    with pytest.raises(WebSocketDenialResponse) as denied:
+        with page_client.websocket_connect(path, headers={"Origin": "https://testserver"}):
+            pytest.fail("Accepted an unpaired connection")
+    assert denied.value.status_code == 401
+
+
+@pytest.mark.parametrize(
+    "path", ["/docs", "/openapi.json", "/css/other.css", "/js/messages.js", "/js/%2e%2e/app.py"]
+)
+def test_security_pairing_code_unlisted_requests_need_a_token(page_client, path):
+    assert page_client.get(path).status_code == 401
+
+
+@pytest.mark.parametrize("path", PAGE_ADDRESSES)
+@pytest.mark.parametrize("method", ["HEAD", "POST"])
+def test_security_pairing_code_only_get_requests_for_page_files_are_public(page_client, path, method):
+    assert page_client.request(method, path).status_code == 401
+
+
+@pytest.mark.parametrize("path", ["/js/../app.py", "//pair"])
+def test_security_pairing_code_raw_unlisted_paths_need_a_token(page_client, path):
+    # TestClient normalises these paths before giving them to the app.
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.4"},
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "https",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "root_path": "",
+        "headers": [(b"host", b"testserver")],
+        "client": ("192.168.1.20", 50000),
+        "server": ("testserver", 443),
+    }
+    messages = []
+
+    async def receive():
+        return {"type": "http.request", "body": b""}
+
+    async def send(message):
+        messages.append(message)
+
+    asyncio.run(page_client.app(scope, receive, send))
+    assert messages[0]["status"] == 401
+
+
+def _jsdoc_type(schema):
+    if "const" in schema:
+        return json.dumps(schema["const"])
+    if "enum" in schema:
+        return "|".join(json.dumps(value) for value in schema["enum"])
+    if "$ref" in schema:
+        return schema["$ref"].rsplit("/", 1)[-1]
+    if "anyOf" in schema:
+        return "|".join(_jsdoc_type(member) for member in schema["anyOf"])
+    if schema["type"] == "array":
+        item = _jsdoc_type(schema["items"])
+        if schema.get("minItems") == schema.get("maxItems") and "minItems" in schema:
+            return "[" + ",".join([item] * schema["minItems"]) + "]"
+        return f"{item}[]"
+    return {
+        "integer": "number",
+        "number": "number",
+        "string": "string",
+        "boolean": "boolean",
+        "null": "null",
+    }[schema["type"]]
+
+
+def test_security_pairing_code_message_types_match_the_brain():
+    source = (STATIC / "js/messages.js").read_text()
+    definitions = re.findall(r"@typedef\s+\{object\}\s+(\w+)(.*?)\*/", source, re.S)
+    models = {model.__name__: model for model in messages.Message.__subclasses__()}
+    names = [name for name, _ in definitions]
+    assert sorted(names) == sorted(models)
+    for name, definition in definitions:
+        schema = models[name].model_json_schema()
+        expected = []
+        for field, shape in schema["properties"].items():
+            # A default for a message tag still appears in every outgoing message.
+            key = field if field in schema["required"] or "const" in shape else f"[{field}]"
+            expected.append((_jsdoc_type(shape), key))
+        actual = re.findall(r"@property\s+\{([^}]+)\}\s+(\[?\w+\]?)", definition)
+        assert sorted((kind.replace(" ", ""), key) for kind, key in actual) == sorted(expected), name
+    assert re.sub(r"/\*\*.*?\*/", "", source, flags=re.S).strip() == "export {};"
+
+
+def test_security_pairing_code_shared_styles_use_approved_values():
+    source = (STATIC / "css/glass.css").read_text()
+    for value in (
+        "rgb(255 255 255 / 18%)",
+        "rgb(16 24 28 / 72%)",
+        "blur(24px) saturate(1.5)",
+        "rgb(255 255 255 / 30%)",
+        "22px",
+        "#5ec8c0",
+        "#f2b84b",
+        "#9aa0a6",
+        "#c4303c",
+        "#0c1719",
+    ):
+        assert value in source
+    assert "-webkit-backdrop-filter:" in source
+
+
+def test_security_pairing_code_shared_api_exports():
+    source = (STATIC / "js/api.js").read_text()
+    exports = set(re.findall(r"\bexport\s+(?:async\s+)?(?:function|class)\s+(\w+)", source))
+    assert exports == {"BrainError", "request", "pair", "goToPair", "nextPage", "liveUrl"}
+
+
+UNSAFE_CODE = {
+    "innerHTML": r"\binnerHTML\b",
+    "outerHTML": r"\bouterHTML\b",
+    "insertAdjacentHTML": r"\binsertAdjacentHTML\b",
+    "document.write": r"\bdocument\s*\.\s*write(?:ln)?\s*\(",
+    "eval": r"\beval\s*\(",
+    "Function": r"\bnew\s+Function\b",
+    "inline script": r"<script\b[^>]*>(?!\s*</script\s*>)",
+    "inline event": r"<[^>]*\s+on[a-z]+\s*=",
+    "external link": (
+        r"(?:\b(?:src|href|action)\s*=|url\s*\(|\b(?:import|from)\s+)"
+        r"\s*['\"]?\s*(?:https?:)?//"
+    ),
+}
+
+
+def _unsafe_code(source):
+    return {rule for rule, pattern in UNSAFE_CODE.items() if re.search(pattern, source, re.I)}
+
+
+@pytest.mark.parametrize(
+    "rule, source",
+    [
+        ("innerHTML", "output.innerHTML = message"),
+        ("outerHTML", "output.outerHTML = message"),
+        ("insertAdjacentHTML", 'output.insertAdjacentHTML("beforeend", message)'),
+        ("document.write", "document . write(message)"),
+        ("eval", "eval(message)"),
+        ("Function", "new Function(message)"),
+        ("inline script", "<script>\n run()\n</script>"),
+        ("inline event", '<button onclick="run()">Pair</button>'),
+        ("external link", '<a href="https://other.test">Other site</a>'),
+        ("external link", "background: url(//other.test/image.png)"),
+        ("external link", 'import "https://other.test/module.js";'),
+    ],
+)
+def test_security_pairing_code_unsafe_example_is_caught(rule, source):
+    assert rule in _unsafe_code(source)
+
+
+def test_security_pairing_code_page_files_use_safe_code():
+    for file in STATIC.rglob("*"):
+        if file.is_file():
+            assert not _unsafe_code(file.read_text()), file
+
+
+def test_security_pairing_code_pair_page_has_accessible_form_and_status(page_client):
+    elements = []
+
+    class Page(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            elements.append((tag, dict(attrs)))
+
+    page = Page()
+    page.feed(page_client.get("/pair/").text)
+    assert [attrs.get("method") for tag, attrs in elements if tag == "form"] == ["post"]
+    (code,) = [attrs for tag, attrs in elements if tag == "input"]
+    assert code["type"] == "text"
+    assert code["inputmode"] == "numeric" and code["maxlength"] == "6"
+    assert code["pattern"] == "[0-9]{6}"
+    assert any(tag == "label" and attrs.get("for") == code["id"] for tag, attrs in elements)
+    assert any(
+        tag == "button" and attrs.get("type") == "submit" and "disabled" in attrs for tag, attrs in elements
+    )
+    assert any(attrs.get("role") == "alert" for _, attrs in elements)
+    icons = {
+        attrs.get("data-icon")
+        for tag, attrs in elements
+        if tag == "svg" and attrs.get("aria-hidden") == "true"
+    }
+    assert icons == {"warning", "lock"}
+
+
+def test_screen_stereo_view_headset_addresses_show_the_same_page(page_client):
+    page = page_client.get("/headset")
+    slash = page_client.get("/headset/")
+    assert page.status_code == slash.status_code == 200
+    assert page.content == slash.content
+
+
+def test_screen_stereo_view_home_screen_manifest(page_client):
+    response = page_client.get("/headset/manifest.webmanifest")
+    assert response.status_code == 200
+    manifest = response.json()
+    assert manifest["name"] == "Zen Glasses"
+    assert manifest["start_url"] == "/headset/"
+    assert manifest["scope"] == "/"
+    assert manifest["display"] == "standalone"
+    assert manifest["background_color"] == "#000000"
+
+
+def test_screen_stereo_view_headset_has_accessible_start_and_status(page_client):
+    elements = []
+
+    class Page(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            elements.append((tag, dict(attrs)))
+
+    response = page_client.get("/headset/")
+    assert response.status_code == 200
+    Page().feed(response.text)
+    meta = {attrs.get("name"): attrs.get("content", "") for tag, attrs in elements if tag == "meta"}
+    assert "viewport-fit=cover" in meta["viewport"]
+    assert meta["apple-mobile-web-app-capable"] == "yes"
+    assert meta["apple-mobile-web-app-status-bar-style"] == "black-translucent"
+    assert any(
+        tag == "link"
+        and attrs.get("rel") == "manifest"
+        and attrs.get("href") == "/headset/manifest.webmanifest"
+        for tag, attrs in elements
+    )
+    assert any(
+        tag == "button" and attrs.get("type") == "button" and "disabled" in attrs for tag, attrs in elements
+    )
+    assert re.search(r">\s*Start\s*</button>", response.text)
+    assert any(attrs.get("id") == "camera-sign" and "hidden" in attrs for _, attrs in elements)
+    assert re.search(r'id="camera-sign"[^>]*>\s*camera on\s*<', response.text)
+    assert any(attrs.get("role") == "status" and attrs.get("aria-atomic") == "true" for _, attrs in elements)

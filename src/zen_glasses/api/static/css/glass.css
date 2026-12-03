@@ -1,0 +1,70 @@
+:root {
+  color-scheme: dark;
+  font-family: system-ui, sans-serif;
+  --glass-tint: rgb(255 255 255 / 18%);
+  --glass-base: rgb(16 24 28 / 72%);
+  --glass-filter: blur(24px) saturate(1.5);
+  --glass-border: rgb(255 255 255 / 30%);
+  --glass-radius: 22px;
+  --confirmed: #5ec8c0;
+  --reminder: #f2b84b;
+  --unsure: #9aa0a6;
+  --delete: #c4303c;
+  --dark-text: #0c1719;
+  --light-text: #fff;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  color: var(--light-text);
+  background: var(--dark-text);
+}
+
+.glass-card {
+  background: linear-gradient(var(--glass-tint), var(--glass-tint)), var(--glass-base);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--glass-radius);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
+}
+
+.glass-button {
+  min-block-size: 50px;
+  padding: 0.6em 1em;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--light-text);
+  color: var(--dark-text);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.glass-button:enabled:hover {
+  background: #e1eceb;
+}
+
+.glass-button:disabled {
+  border: 1px dashed rgb(255 255 255 / 75%);
+  background: transparent;
+  color: var(--light-text);
+  cursor: default;
+}
+
+.icon-circle {
+  inline-size: 28px;
+  block-size: 28px;
+  padding: 5px;
+  border-radius: 50%;
+  background: var(--light-text);
+  color: var(--dark-text);
+}
+
+:focus-visible {
+  outline: 3px solid var(--light-text);
+  outline-offset: 4px;
+}

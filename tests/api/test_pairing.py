@@ -124,3 +124,33 @@ def test_security_pairing_code_http_error_uses_error_shape(pairing_client):
     assert set(response.json()) == {"error"}
     assert set(response.json()["error"]) == {"code", "message"}
     assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def test_security_pairing_code_wrong_code_has_no_retry_after(now, pairing_client):
+    client, codes = pairing_client
+    wrong_code = f"{(int(codes[0]) + 1) % 1_000_000:06d}"
+    for _ in range(4):
+        response = client.post("/api/pair", json={"code": wrong_code})
+        assert response.status_code == 401
+        assert response.json() == {"error": {"code": "NOT_PAIRED", "message": "Wrong pairing code."}}
+        assert "retry-after" not in response.headers
+
+
+@pytest.mark.parametrize("seconds", [None, 0, 30, 59], ids=["fifth", "immediately", "middle", "end"])
+def test_security_pairing_code_lockout_sends_retry_after(now, pairing_client, seconds):
+    client, codes = pairing_client
+    wrong_code = f"{(int(codes[0]) + 1) % 1_000_000:06d}"
+    for _ in range(5):
+        response = client.post("/api/pair", json={"code": wrong_code})
+    if seconds is not None:
+        now[0] += seconds
+        response = client.post("/api/pair", json={"code": codes[-1]})
+
+    assert response.status_code == 401
+    assert response.json() == {
+        "error": {
+            "code": "NOT_PAIRED",
+            "message": "Too many wrong codes. Wait 60 seconds, then use the new code on the laptop.",
+        }
+    }
+    assert response.headers.get("retry-after") == "60"
