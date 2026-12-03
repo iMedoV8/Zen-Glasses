@@ -130,7 +130,8 @@ class WhisperSpeech:
 
     def transcribe(self, audio: Path) -> str:
         # Faster-whisper 1.2.1's decoder breaks with PyAV 19.
-        segments, _ = self.model.transcribe(decode_for_whisper(audio))
+        # English skips language detection. One greedy guess instead of five is faster.
+        segments, _ = self.model.transcribe(decode_for_whisper(audio), language="en", beam_size=1)
         return " ".join(segment.text.strip() for segment in segments).strip()
 
     @staticmethod

@@ -156,8 +156,8 @@ def test_voice_speech_to_text_laptop_decodes_audio_itself(tmp_path, monkeypatch)
         def __init__(self, *args, **kwargs):
             pass
 
-        def transcribe(self, audio):
-            captured.append(audio)
+        def transcribe(self, audio, **options):
+            captured.append((audio, options))
             return [SimpleNamespace(text=" fake transcript ")], None
 
     monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(WhisperModel=FakeWhisperModel))
@@ -168,7 +168,8 @@ def test_voice_speech_to_text_laptop_decodes_audio_itself(tmp_path, monkeypatch)
     _write_tone(tone, sample_rate=16_000, seconds=1)
 
     assert WhisperSpeech(tmp_path, files=files).transcribe(tone) == "fake transcript"
-    (audio,) = captured
+    ((audio, options),) = captured
+    assert options == {"language": "en", "beam_size": 1}
     assert not isinstance(audio, (str, Path))
     assert isinstance(audio, np.ndarray)
     assert audio.dtype == np.float32

@@ -520,6 +520,7 @@ the brain checks the sizes and SHA-256 hashes of the four model files against
 `Systran/faster-whisper-small` revision `536b066` and refuses to load a model that differs. The app never
 downloads the model. The pinned revision was downloaded on 3 December 2026 with all four hashes
 checked, and the results are recorded in the [live voice check](quick-tests/voice-live-check.md).
+The laptop model runs in English with one guess per word to be faster.
 `GET /api/health` reports `speech` as `ready` or `not_loaded` for the laptop model.
 
 In task 308, the 5 s timeout applies to each cloud call. A memory answer uses the local

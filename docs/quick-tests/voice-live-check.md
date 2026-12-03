@@ -32,7 +32,7 @@ The first cloud-off round failed on **every** phrase within 0.03 s and replied "
 ## What this means
 
 - **With the cloud, `speed-command` is met with room to spare** (0.94 s against 3 s).
-- **With the cloud off, it is not met** (1.81 s against 1.5 s), and Whisper "small" misheard one word. Most of the time is Whisper running on the CPU. Ideas to try, none measured yet: a faster search setting in faster-whisper (fewer guesses per word), its experimental Apple-chip (MPS) mode, or the smaller "base" model (faster, but likely more mistakes).
+- **With the cloud off, it is not met** (1.81 s against 1.5 s), and Whisper "small" misheard one word. Most of the time is Whisper running on the CPU. Ideas to try, none measured yet: a faster search setting in faster-whisper (fewer guesses per word), its experimental Apple-chip (MPS) mode, or the smaller "base" model (faster, but likely more mistakes). On 3 December 2026 the team lead chose English only and one guess per word; the cloud-off time has not been measured again since.
 
 ## Not tested
 
