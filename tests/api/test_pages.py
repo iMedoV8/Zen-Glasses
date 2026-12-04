@@ -35,6 +35,10 @@ PAGE_ADDRESSES = {
     "/headset/cards.js": "text/javascript",
     "/headset/voice.js": "text/javascript",
     "/js/live.js": "text/javascript",
+    "/audience": "text/html",
+    "/audience/": "text/html",
+    "/audience/audience.css": "text/css",
+    "/audience/audience.js": "text/javascript",
     "/home/home.css": "text/css",
     "/home/home.js": "text/javascript",
 }
@@ -384,7 +388,8 @@ def test_screen_stereo_view_requests_ideal_camera_resolution():
     source = (STATIC / "headset/camera.js").read_text()
     request = re.search(r"\bgetUserMedia\s*\(([^)]*)\)", source)
     assert request
-    for dimension, pixels in (("width", 1280), ("height", 720)):
+    # 4:3 (Fit work, 2026-12-04): the iPhone camera's full picture, taller at the same width.
+    for dimension, pixels in (("width", 1280), ("height", 960)):
         assert re.search(
             rf"\b{dimension}\s*:\s*\{{\s*ideal\s*:\s*{pixels}\s*,?\s*\}}",
             request[1],
@@ -504,7 +509,9 @@ def test_voice_push_to_talk_headset_listens_for_hey_zen_and_taps():
     assert "fetch(" not in voice
     assert "localStorage" not in voice and "indexedDB" not in voice  # The phone keeps no audio.
     headset = (STATIC / "headset/headset.js").read_text()
-    assert re.search(r"""root\.addEventListener\(\s*"click",\s*\(\)\s*=>\s*voice\.wake\(\)\s*\)""", headset)
+    click = re.search(r'root\.addEventListener\("click", \(event\) => \{(.*?)\n\}\);', headset, re.S)
+    assert click and click[1].rstrip().endswith("voice.wake();")  # A plain tap talks.
+    assert "if (held || fitOpen) return;" in click[1]  # A long press opens Fit instead.
     assert "voice.unlock()" in headset and "voice.stop()" in headset
 
 
@@ -513,3 +520,41 @@ def test_privacy_stays_on_laptop_headset_shows_when_the_microphone_is_on():
     assert "data-mic" in page
     cards = (STATIC / "headset/cards.js").read_text()
     assert "showMic(state)" in cards and "eye.mic.hidden = !words[state]" in cards
+
+
+def test_screen_stereo_view_fits_the_vr_box():
+    """Square eyes that fill round lenses, a saved fit for eye spacing and size, and 60 fps where possible."""
+    cards = (STATIC / "headset/cards.js").read_text()
+    assert "setFit(fit)" in cards and "toEye(edges)" in cards
+    headset = (STATIC / "headset/headset.js").read_text()
+    assert '"zen.fit"' in headset and "HOLD_FOR_FIT" in headset
+    page = (STATIC / "headset/index.html").read_text()
+    for action in ("spacing-down", "spacing-up", "size-down", "size-up", "fit-done"):
+        assert f'data-action="{action}"' in page, action
+    camera = (STATIC / "headset/camera.js").read_text()
+    assert re.search(r"frameRate\s*:\s*\{\s*ideal\s*:\s*60\s*\}", camera)
+
+
+def test_screen_audience_mission_control_mirrors_the_helmet():
+    """Task 405: the laptop page mirrors the helmet with the same kinds of boxes, lists and controls."""
+    page = (STATIC / "audience/index.html").read_text()
+    for part in (
+        "data-picture",
+        "data-boxes",
+        "data-in-view",
+        "data-today",
+        "data-reminders",
+        "data-models",
+        "data-form",
+    ):
+        assert part in page, part
+    assert 'data-model-slot="trained"' in page and 'data-model-slot="untrained"' in page
+    assert 'content="no-referrer"' not in page  # The pairing POST needs a real Origin.
+    script = (STATIC / "audience/audience.js").read_text()
+    assert 'new LiveConnection("/ws/audience"' in script
+    assert '"/api/connect/status"' in script  # Laptop-only: pairs itself without typing.
+    for look in ("mine", "unsure", "everyday", "stranger"):
+        assert f'"{look}"' in script, look
+    assert "localStorage.setItem" not in script  # It keeps nothing but the pairing token (set in api.js).
+    home = (STATIC / "home/index.html").read_text()
+    assert 'href="/audience/"' in home

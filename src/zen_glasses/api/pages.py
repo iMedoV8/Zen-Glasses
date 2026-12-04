@@ -34,6 +34,10 @@ PAGE_FILES = {
     "/headset/cards.js": (STATIC / "headset/cards.js", "text/javascript"),
     "/headset/voice.js": (STATIC / "headset/voice.js", "text/javascript"),
     "/js/live.js": (STATIC / "js/live.js", "text/javascript"),
+    "/audience": (STATIC / "audience/index.html", "text/html"),
+    "/audience/": (STATIC / "audience/index.html", "text/html"),
+    "/audience/audience.css": (STATIC / "audience/audience.css", "text/css"),
+    "/audience/audience.js": (STATIC / "audience/audience.js", "text/javascript"),
 }
 
 router = APIRouter()

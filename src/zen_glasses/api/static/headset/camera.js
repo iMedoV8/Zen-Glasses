@@ -25,7 +25,9 @@ export class Camera {
     let stream;
     try {
       stream = await media.getUserMedia({
-        video: { facingMode, width: { ideal: 1280 }, height: { ideal: 720 } },
+        // 60 pictures a second where the camera allows it: smoother motion, less VR sickness.
+        // 4:3 is the iPhone camera's full picture: taller than 16:9 at the same width.
+        video: { facingMode, width: { ideal: 1280 }, height: { ideal: 960 }, frameRate: { ideal: 60 } },
         audio: false,
       });
     } catch (error) {

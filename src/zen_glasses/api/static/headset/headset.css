@@ -14,6 +14,7 @@
   --shadow: 0 1px 2px rgb(0 0 0 / 70%), 0 0 10px rgb(0 0 0 / 45%);
   --font: "Barlow Semi Condensed", "Avenir Next Condensed", "Arial Narrow", system-ui, sans-serif;
   --eye-scale: 1;
+  --rim: 3%;
   background: var(--ink);
   color: var(--text);
   font-family: var(--font);
@@ -155,16 +156,39 @@
   border-radius: 0;
 }
 
+/* Stereo eyes are square and sit behind round lenses: keep text inside the part the lens shows. */
+#headset-view:not(.headset-mono) .headset-eye {
+  --rim: 8%;
+}
+
+#headset-view:not(.headset-mono) .helmet-strip {
+  padding-top: calc(var(--rim) + 2cqi);
+  padding-inline: calc(var(--rim) + 3cqi);
+  background: linear-gradient(rgb(7 9 12 / 82%) 0, rgb(7 9 12 / 82%) calc(var(--rim) + 2cqi + 2.9em), rgb(7 9 12 / 0%));
+}
+
+#headset-view:not(.headset-mono) .helmet-bar {
+  bottom: calc(var(--rim) + 1cqi);
+  inset-inline: calc(var(--rim) + 2cqi);
+  max-inline-size: calc(100% - 2 * var(--rim) - 4cqi);
+}
+
+#headset-view:not(.headset-mono) .helmet-teach {
+  top: calc(var(--rim) + 2cqi + 1.9em);
+  right: calc(var(--rim) + 3cqi);
+}
+
 /* Some parts use flex or grid; the hidden attribute must still win. */
 .headset-eye [hidden] {
   display: none !important;
 }
 
 .headset-eye video {
+  position: absolute; /* cards.js sets its size and place: true size, centred, cut only above 100%. */
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: fill;
   background: #0d1116;
 }
 
@@ -182,10 +206,11 @@
   pointer-events: none;
 }
 
-.helmet-frame i:nth-child(1) { top: 3%; left: 2%; border-width: 2px 0 0 2px; }
-.helmet-frame i:nth-child(2) { top: 3%; right: 2%; border-width: 2px 2px 0 0; }
-.helmet-frame i:nth-child(3) { bottom: 3%; left: 2%; border-width: 0 0 2px 2px; }
-.helmet-frame i:nth-child(4) { bottom: 3%; right: 2%; border-width: 0 2px 2px 0; }
+/* Inset from the edges: the lens rim hides the outer part of each eye. */
+.helmet-frame i:nth-child(1) { top: var(--rim); left: var(--rim); border-width: 2px 0 0 2px; }
+.helmet-frame i:nth-child(2) { top: var(--rim); right: var(--rim); border-width: 2px 2px 0 0; }
+.helmet-frame i:nth-child(3) { bottom: var(--rim); left: var(--rim); border-width: 0 0 2px 2px; }
+.helmet-frame i:nth-child(4) { bottom: var(--rim); right: var(--rim); border-width: 0 2px 2px 0; }
 
 /* Status strip: link, speed, delay, model, cloud, over a soft top fade. No box, no pink. */
 .helmet-strip {
@@ -640,6 +665,78 @@
 .helmet-alert:not([hidden]) ~ .helmet-bar,
 .headset-eye:has(.helmet-alert:not([hidden])) video {
   filter: brightness(0.55);
+}
+
+/* Fit to the VR box: big buttons, readable inside the box. */
+.helmet-fit {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 6;
+  display: grid;
+  gap: 0.55em;
+  inline-size: min(88%, 22em);
+  padding: 0.8em 0.9em;
+  transform: translate(-50%, -50%);
+  border-radius: 12px;
+  font-size: max(13px, 1em);
+  pointer-events: auto;
+}
+
+.helmet-fit p {
+  margin: 0;
+}
+
+.helmet-fit-title {
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-align: center;
+}
+
+.helmet-fit-row {
+  display: grid;
+  grid-template-columns: 1fr auto 4.2em auto;
+  align-items: center;
+  gap: 0.45em;
+  font-weight: 600;
+}
+
+.helmet-fit-value {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.helmet-fit button {
+  min-inline-size: 2.6em;
+  min-block-size: 2.6em;
+  border: 1px solid var(--glass-edge);
+  border-radius: 8px;
+  background: rgb(255 255 255 / 12%);
+  color: var(--text);
+  font: inherit;
+  font-size: 1.2em;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.helmet-fit button:focus-visible {
+  outline: 2px solid var(--sure);
+  outline-offset: 2px;
+}
+
+.helmet-fit-hint {
+  color: var(--text-dim);
+  text-align: center;
+  line-height: 1.2;
+}
+
+.helmet-fit .helmet-fit-done {
+  border-color: var(--sure);
+  background: var(--sure);
+  color: var(--ink);
+  font-size: 1.05em;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 
 /* Turning fast. */
