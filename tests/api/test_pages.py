@@ -429,3 +429,9 @@ def test_screen_stereo_view_text_never_below_13px():
     css = (STATIC / "headset/headset.css").read_text()
     for size in re.findall(r"font-size:\s*([0-9.]+)px", css):
         assert float(size) >= 13, size
+
+
+def test_screen_connect_page_typed_code_opens_the_headset_view():
+    source = (STATIC / "pair/pair.js").read_text()
+    assert 'window.location.replace(nextPage() ?? "/headset/")' in source
+    assert 'showMessage("Paired.")' not in source
