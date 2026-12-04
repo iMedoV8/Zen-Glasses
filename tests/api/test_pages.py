@@ -357,3 +357,24 @@ def test_screen_stereo_view_requests_ideal_camera_resolution():
             rf"\b{dimension}\s*:\s*\{{\s*ideal\s*:\s*{pixels}\s*,?\s*\}}",
             request[1],
         ), f"getUserMedia should request an ideal {dimension} of {pixels}"
+
+
+def test_screen_stereo_view_draws_the_helmet_look():
+    """Decision 22: each colour has one meaning, and every kind of card is drawn."""
+    css = (STATIC / "headset/headset.css").read_text().lower()
+    for colour in ("#07090c", "#ff3b6b", "#ffb020", "#ff453a", "#2ee6a8"):
+        assert colour in css, colour
+    for look in ("mine", "unsure", "everyday", "stranger"):
+        assert f'[data-look="{look}"]' in css, look
+    assert "dashed" in css
+    maths = (STATIC / "headset/maths.js").read_text()
+    for look in ("mine", "unsure", "everyday", "stranger"):
+        assert f'"{look}"' in maths, look
+    cards = (STATIC / "headset/cards.js").read_text()
+    assert "nothing saved" in cards  # A stranger gets no name, no score and no record.
+
+
+def test_screen_stereo_view_text_never_below_13px():
+    css = (STATIC / "headset/headset.css").read_text()
+    for size in re.findall(r"font-size:\s*([0-9.]+)px", css):
+        assert float(size) >= 13, size
