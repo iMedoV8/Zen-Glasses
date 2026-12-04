@@ -551,6 +551,31 @@ def test_voice_push_to_talk_headset_listens_for_hey_zen_and_taps():
     assert "voice.unlock()" in headset and "voice.stop()" in headset
 
 
+def test_voice_wake_phrase_headset_gate_and_queue_limits():
+    voice = (STATIC / "headset/voice.js").read_text()
+    assert re.search(r"\bconst MIN_LEVEL = 0\.008;", voice)
+    assert re.search(r"\bconst MAX_QUEUE = 3;", voice)
+
+
+def test_voice_wake_phrase_headset_updates_each_fit_panel():
+    headset = (STATIC / "headset/headset.js").read_text()
+    assert 'querySelectorAll("[data-fit-voice]")' in headset
+
+
+def test_voice_wake_phrase_headset_behaviour_in_node():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node is not installed")
+    result = subprocess.run(
+        [node, "--experimental-vm-modules", "--test", str(Path(__file__).with_name("voice.test.mjs"))],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_privacy_stays_on_laptop_headset_shows_when_the_microphone_is_on():
     page = (STATIC / "headset/index.html").read_text()
     assert "data-mic" in page

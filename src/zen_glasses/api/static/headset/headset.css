@@ -624,6 +624,16 @@
   line-height: 1.2;
 }
 
+/* A skipped picture: say what to do, in the "unsure" amber, bright enough to read in the box. */
+.helmet-teach[data-hint] {
+  background: rgb(10 13 18 / 80%); /* Amber text keeps 4.5:1 even over a white wall. */
+}
+
+.helmet-teach[data-hint] .helmet-teach-note {
+  color: var(--unsure-line);
+  font-weight: 600;
+}
+
 /* Connection lost: one calm panel in the middle; labels are already gone. */
 .helmet-alert {
   position: absolute;
@@ -728,6 +738,45 @@
   color: var(--text-dim);
   text-align: center;
   line-height: 1.2;
+}
+
+/* Voice counts for this session only: helps check "Hey Zen" in the box. */
+.helmet-fit-voice {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 0.78em;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  text-align: center;
+}
+
+/* A very narrow eye (small eye spacing and picture): put each label above its buttons. */
+@container (max-width: 300px) {
+  .helmet-fit-row {
+    grid-template-columns: auto 1fr auto;
+  }
+
+  .helmet-fit-row > span:first-child {
+    grid-column: 1 / -1;
+  }
+}
+
+/* A phone on its side is short (about 390 px): keep the whole panel inside the eye. */
+@media (max-height: 500px) {
+  .helmet-fit {
+    gap: 0.35em;
+    padding: 0.6em 0.8em;
+    max-block-size: calc(100% - 16px);
+    overflow-y: auto;
+  }
+
+  .helmet-fit button {
+    min-block-size: 2.2em;
+  }
+
+  .helmet-fit-hint {
+    font-size: 0.8em;
+  }
 }
 
 .helmet-fit .helmet-fit-done {
@@ -905,7 +954,7 @@
     font-size: 1.05em;
   }
 
-  .helmet-teach:not([data-status="failed"]) .helmet-teach-note {
+  .helmet-teach:not([data-status="failed"]):not([data-hint]) .helmet-teach-note {
     display: none;
   }
 

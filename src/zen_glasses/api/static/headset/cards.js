@@ -282,11 +282,13 @@ export class HeadsetView {
     }
   }
 
-  /** status: { status, message, collected?, wanted? } from an enrolment message, or null. */
+  /** status: { status, message, collected?, wanted?, hint? } from an enrolment message, or null. */
   showTeaching(status) {
     const words = { collecting: "TEACHING", saving: "SAVING", learned: "LEARNED", failed: "NOT LEARNED" };
     for (const eye of this.eyes) {
       eye.teaching.hidden = !status;
+      if (status?.status === "collecting" && status.hint) eye.teaching.dataset.hint = status.hint;
+      else delete eye.teaching.dataset.hint;
       if (!status) continue;
       eye.teaching.dataset.status = status.status;
       setText(eye.teachingTitle, words[status.status] ?? "TEACHING");
