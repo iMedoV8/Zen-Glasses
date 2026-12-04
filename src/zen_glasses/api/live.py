@@ -105,8 +105,13 @@ class _FrameWorker:
                 entity_id=item.entity_id,
                 label=item.label,
                 type="item",
+                kind=item.kind,
                 confidence=item.confidence,
-                state="confirmed" if item.entity_id is not None else "unsure",
+                state="everyday"
+                if item.everyday
+                else "confirmed"
+                if item.entity_id is not None
+                else "unsure",
                 box=list(item.box),
             )
             for item in result.items
@@ -114,7 +119,7 @@ class _FrameWorker:
         confirmed = [
             (item.entity_id, item.confirmed_since)
             for item in result.items
-            if item.entity_id is not None and item.confirmed_since is not None
+            if not item.everyday and item.entity_id is not None and item.confirmed_since is not None
         ]
         for person in result.people:
             entity_id, since = person.entity_id, person.confirmed_since

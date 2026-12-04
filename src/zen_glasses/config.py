@@ -3,7 +3,7 @@
 import os
 from ipaddress import IPv6Address, ip_address, ip_network
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -34,6 +34,9 @@ def is_lan_address(host: str) -> bool:
     return any(address in network for network in LOCAL_NETWORKS)
 
 
+EverydayKind = Annotated[str, Field(min_length=1, max_length=40, pattern=r"^[\p{L} -]+$")]
+
+
 class BrainSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True, frozen=True)
 
@@ -59,6 +62,23 @@ class BrainSettings(BaseModel):
         if not is_lan_address(value):
             raise ValueError("use a local-network IP address without a port")
         return value
+
+    everyday_kinds: tuple[EverydayKind, ...] = Field(default=(), max_length=30)
+    everyday_min_confidence: float = Field(default=0.3, gt=0, le=1, allow_inf_nan=False)
+
+    @field_validator("everyday_kinds", mode="before")
+    @classmethod
+    def normalize_everyday_kinds(cls, kinds: object) -> object:
+        if isinstance(kinds, (list, tuple)):
+            return tuple(kind.strip().lower() if isinstance(kind, str) else kind for kind in kinds)
+        return kinds
+
+    @field_validator("everyday_kinds")
+    @classmethod
+    def unique_everyday_kinds(cls, kinds: tuple[str, ...]) -> tuple[str, ...]:
+        if len(kinds) != len(set(kinds)):
+            raise ValueError("everyday kinds must be unique")
+        return kinds
 
     @field_validator("host")
     @classmethod

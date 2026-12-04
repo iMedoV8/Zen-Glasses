@@ -13,7 +13,9 @@ from zen_glasses.perception.teaching import decode_closeup, make_fingerprint, re
 PACKAGES: dict[ModelSlot, str] = {"trained": "zen-ft", "untrained": "dinov3-frozen"}
 
 
-def load_recognition() -> PerceptionPipeline:
+def load_recognition(
+    *, everyday_kinds: tuple[str, ...] = (), everyday_min_confidence: float = 0.3
+) -> PerceptionPipeline:
     device = pick_device()
     models = {}
     # Show each reason only in the laptop's terminal: it can hold local paths, so /api/health leaves it out.
@@ -27,7 +29,9 @@ def load_recognition() -> PerceptionPipeline:
         detector = Detector([])
     except Exception as error:
         print(f"object detector not loaded: {error}", flush=True)
-    return PerceptionPipeline(detector, models)
+    return PerceptionPipeline(
+        detector, models, everyday_kinds=everyday_kinds, everyday_min_confidence=everyday_min_confidence
+    )
 
 
 def load_faces(pipeline: PerceptionPipeline, threshold: float) -> None:

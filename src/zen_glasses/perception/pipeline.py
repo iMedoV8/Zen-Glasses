@@ -1,6 +1,7 @@
 """Find items and faces and track them across pictures. No storage or HTTP."""
 
 import logging
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from itertools import count
 from math import ceil, floor
@@ -45,6 +46,8 @@ class ItemDetection:
     confidence: float
     box: Box
     confirmed_since: float | None = None
+    kind: str = ""
+    everyday: bool = False
 
 
 @dataclass(frozen=True)
@@ -84,10 +87,19 @@ def _crop(frame: np.ndarray, box: Box) -> np.ndarray:
 
 
 class PerceptionPipeline:
-    def __init__(self, detector: Detector | None, models: dict[ModelSlot, ObjectMatcher]):
+    def __init__(
+        self,
+        detector: Detector | None,
+        models: dict[ModelSlot, ObjectMatcher],
+        *,
+        everyday_kinds: Iterable[str] = (),
+        everyday_min_confidence: float = 0.3,
+    ):
         self.detector = detector
         self.models = models.copy()
         self.active_slot = "trained" if "trained" in models else "untrained" if models else None
+        self._everyday_kinds = frozenset(everyday_kinds)
+        self._everyday_min_confidence = everyday_min_confidence
         self._items: dict[int, TaughtItem] = {}
         self._prompts: list[str] | None = []
         self._track_ids = count(1)
@@ -143,12 +155,14 @@ class PerceptionPipeline:
         with self._lock:
             if self.detector is None:
                 return
-            words = {item.kind for item in self._items.values()}
             capture = self._active_capture()
-            if capture is not None and not isinstance(capture, FaceCapture):
-                words.add(capture.kind)
+            capture_kind = (
+                capture.kind if capture is not None and not isinstance(capture, FaceCapture) else None
+            )
             try:
-                self._set_prompts(sorted(words))
+                self._set_prompts(
+                    self._prompt_words((item.kind for item in self._items.values()), capture_kind)
+                )
             except Exception as exc:
                 logger.error("Detector prompt refresh failed: %s", type(exc).__name__)
 
@@ -246,7 +260,7 @@ class PerceptionPipeline:
             if self._capture is capture:
                 self._capture = None
                 if refresh and not isinstance(capture, FaceCapture):
-                    self._set_prompts(sorted({item.kind for item in self._items.values()}))
+                    self._set_prompts(self._prompt_words(item.kind for item in self._items.values()))
 
     def _active_capture(self) -> Capture | None:
         capture = self._capture
@@ -281,6 +295,12 @@ class PerceptionPipeline:
                     teaching = face_teaching
             return FrameResult(items, model.name, model.trained_by, teaching, people)
 
+    def _prompt_words(self, taught_kinds: Iterable[str], capture_kind: str | None = None) -> list[str]:
+        words = set(taught_kinds) | self._everyday_kinds
+        if capture_kind is not None:
+            words.add(capture_kind)
+        return sorted(words)
+
     def _set_prompts(self, prompts: list[str]) -> None:
         if prompts != self._prompts:
             self._prompts = None  # Retry if the model fails while changing its words.
@@ -293,10 +313,10 @@ class PerceptionPipeline:
         by_kind: dict[str, set[int]] = {}
         for entity_id, item in self._items.items():
             by_kind.setdefault(item.kind, set()).add(entity_id)
-        if capture is not None:
-            by_kind.setdefault(capture.kind, set())
-        self._set_prompts(sorted(by_kind))
-        if not by_kind:
+        capture_kind = capture.kind if capture is not None else None
+        prompts = self._prompt_words(by_kind, capture_kind)
+        self._set_prompts(prompts)
+        if not prompts:
             self._latest.clear()
             self._tracker.update([], [], arrived_at=arrived_at)
             return [], None
@@ -304,29 +324,31 @@ class PerceptionPipeline:
             capture.after_prompts()
 
         height, width = frame.shape[:2]
-        boxes, kinds = [], []
+        visible: list[tuple[Box, str, float | None]] = []
         for detection in self.detector.detect(frame):
             box = visible_box(detection["box"], width, height)
             kind = detection["prompt"]
-            if box is not None and kind in by_kind:
-                boxes.append(box)
-                kinds.append(kind)
+            if box is None or kind not in prompts:
+                continue
+            everyday_score = detection["conf"] if kind not in by_kind and kind != capture_kind else None
+            if everyday_score is None or everyday_score >= self._everyday_min_confidence:
+                visible.append((box, kind, everyday_score))
 
         if capture is not None and not capture.complete.is_set():
             # The detector can give the same physical box two words. Prefer the teaching word
             # only when the two boxes are almost identical, before assigning track IDs.
-            target_boxes = [box for box, kind in zip(boxes, kinds, strict=True) if kind == capture.kind]
-            detections = [
-                (box, kind)
-                for box, kind in zip(boxes, kinds, strict=True)
-                if kind == capture.kind
+            target_boxes = [box for box, kind, _ in visible if kind == capture_kind]
+            visible = [
+                (box, kind, everyday_score)
+                for box, kind, everyday_score in visible
+                if kind == capture_kind
                 or all(iou(box, target) < DUPLICATE_OVERLAP for target in target_boxes)
             ]
-            boxes = [box for box, _ in detections]
-            kinds = [kind for _, kind in detections]
 
+        boxes = [box for box, _, _ in visible]
+        kinds = [kind for _, kind, _ in visible]
         matches = [(None, 0.0)] * len(boxes)
-        recognizable = [i for i, kind in enumerate(kinds) if by_kind[kind]]
+        recognizable = [i for i, kind in enumerate(kinds) if kind in by_kind]
         if recognizable:
             fingerprints = model.embedder.embed([_crop(frame, boxes[i]) for i in recognizable])
             for i, vector in zip(recognizable, fingerprints, strict=True):
@@ -347,11 +369,15 @@ class PerceptionPipeline:
                 track_id,
                 entity_id,
                 self._items[entity_id].name if entity_id is not None else None,
-                float(min(1, max(0, score))),
+                everyday_score if everyday_score is not None else float(min(1, max(0, score))),
                 (box[0] / width, box[1] / height, box[2] / width, box[3] / height),
                 self._tracker.confirmed_since(track_id),
+                kind=kind,
+                everyday=everyday_score is not None,
             )
-            for box, (_, score), (track_id, entity_id) in zip(boxes, matches, tracks, strict=True)
+            for (box, kind, everyday_score), (_, score), (track_id, entity_id) in zip(
+                visible, matches, tracks, strict=True
+            )
         ]
         return items, self._collect(capture, frame, boxes, kinds, ids, width, height)
 

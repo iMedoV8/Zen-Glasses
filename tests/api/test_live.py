@@ -70,15 +70,28 @@ def test_security_pairing_code_headset_and_audience_message_shapes(paired_client
         assert detections["type"] == "detections"
         assert detections["frame_id"] == 1042
         assert detections["latency_ms"] >= 0
-        assert {item["state"] for item in detections["items"]} == {"confirmed", "unsure"}
+        assert {item["state"] for item in detections["items"]} == {"confirmed", "unsure", "everyday"}
         for item in detections["items"]:
-            assert set(item) == {"track_id", "entity_id", "label", "type", "confidence", "state", "box"}
+            assert set(item) == {
+                "track_id",
+                "entity_id",
+                "label",
+                "type",
+                "confidence",
+                "state",
+                "box",
+                "kind",
+            }
             assert item["type"] == "item" and 0 <= item["confidence"] <= 1
             assert len(item["box"]) == 4 and all(isinstance(x, float) and 0 <= x <= 1 for x in item["box"])
-            if item["state"] == "unsure":
-                assert item["label"] is None and item["entity_id"] is None
-            else:
+            if item["state"] == "confirmed":
                 assert item["label"] == "Example item" and isinstance(item["entity_id"], int)
+            else:
+                assert item["label"] is None and item["entity_id"] is None
+            if item["state"] == "everyday":
+                assert (item["kind"], item["confidence"]) == ("cup", 0.8)
+            else:
+                assert item["kind"] == "bottle"
 
         assert audience.receive_json() == detections
         assert audience.receive_json() == {"type": "frame_preview", "frame_id": 1042, "jpeg_b64": JPEG}

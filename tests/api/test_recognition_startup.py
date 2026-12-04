@@ -4,6 +4,33 @@ from types import SimpleNamespace
 import pytest
 
 
+def test_mine_find_objects_startup_uses_configured_words_and_cutoff(monkeypatch):
+    import numpy as np
+
+    from zen_glasses.api import startup
+
+    class Detector:
+        def __init__(self, prompts):
+            self.prompts = prompts
+
+        def set_prompts(self, prompts):
+            self.prompts = prompts
+
+        def detect(self, frame):
+            return [{"box": (0, 0, 8, 8), "prompt": kind, "conf": 0.6} for kind in self.prompts]
+
+    monkeypatch.setattr(startup, "pick_device", lambda: "cpu")
+    monkeypatch.setattr(
+        startup.ObjectMatcher, "load", lambda *_: SimpleNamespace(name="fake", trained_by="us")
+    )
+    monkeypatch.setattr(startup, "Detector", Detector)
+
+    pipeline = startup.load_recognition(everyday_kinds=("cup",), everyday_min_confidence=0.7)
+
+    assert pipeline.process(np.zeros((8, 8, 3), dtype=np.uint8)).items == []
+    assert pipeline.detector.prompts == ["cup"]
+
+
 @pytest.mark.parametrize("detector_ready", [False, True])
 def test_reliable_demo_twice_startup_uses_independent_local_model_slots(monkeypatch, detector_ready, capsys):
     from zen_glasses.api import startup

@@ -41,8 +41,9 @@ class DetectionItem(Message):
     label: str | None
     type: Literal["item", "person"]
     confidence: UnitFloat
-    state: Literal["confirmed", "unsure", "unknown"]
+    state: Literal["confirmed", "unsure", "unknown", "everyday"]
     box: list[UnitFloat] = Field(min_length=4, max_length=4)
+    kind: str | None = Field(default=None, max_length=60)
 
 
 class Detections(Message):

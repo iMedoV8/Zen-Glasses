@@ -403,6 +403,9 @@ Brain → page:
   `configs/app.yaml`). The starting cutoff has only been checked live with one taught person.
   A confirmed person has a `label`, an `entity_id` and a confidence score. An unknown face
   has `label` and `entity_id` set to `null` and `confidence` set to 0.
+- The `kind` field gives the detector word for an item and is `null` for a person.
+  An item with state `everyday` comes from the pretrained detector and has its detector confidence,
+  no label or entity ID, and no fingerprint, sighting or reminder.
 - Teaching goes from `collecting` to `saving` after 10 clear close-ups for an item or 10 face
   fingerprints for a person. It becomes `learned` after the save succeeds and recognition is
   updated. A timeout, a lost subject or a save error results in `failed`.

@@ -69,7 +69,10 @@ def main() -> None:
         if settings.detections == "real":
             from zen_glasses.api.startup import load_faces, load_recognition
 
-            pipeline = load_recognition()
+            pipeline = load_recognition(
+                everyday_kinds=settings.everyday_kinds,
+                everyday_min_confidence=settings.everyday_min_confidence,
+            )
             if pipeline is not None:
                 load_faces(pipeline, settings.face_threshold)
         app = create_app(

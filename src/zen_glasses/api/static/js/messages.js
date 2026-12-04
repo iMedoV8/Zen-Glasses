@@ -26,8 +26,9 @@
  * @property {string | null} label
  * @property {"item" | "person"} type
  * @property {number} confidence - From 0 to 1.
- * @property {"confirmed" | "unsure" | "unknown"} state
+ * @property {"confirmed" | "unsure" | "unknown" | "everyday"} state - "everyday": found by the pretrained detector, never named.
  * @property {[number, number, number, number]} box - [x1, y1, x2, y2], each from 0 to 1.
+ * @property {string | null} [kind] - The detector's word, such as "cup"; null for people.
  */
 
 /**
