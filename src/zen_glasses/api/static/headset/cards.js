@@ -170,24 +170,35 @@ export class HeadsetView {
     if (this.mono) {
       this.pictureWidth = Math.min(width, height * this.aspect);
       this.pictureHeight = this.pictureWidth / this.aspect;
+      this.videoWidth = this.pictureWidth;
+      this.videoHeight = this.pictureHeight;
     } else {
-      // VR lenses see a round area: a square picture centred on each lens fills it,
-      // where a wide 16:9 strip left most of the lens empty. Eyes never cross the middle.
+      // At size 100% the whole camera picture spans the eye at about true size, so the world
+      // moves as the head turns (magnifying it causes sickness, system §5). The camera's taller
+      // 4:3 picture uses more of the round lens without magnifying. Above 100% it is magnified
+      // and cut at the edges, by the wearer's choice. Eyes never cross the middle.
       const roomAcross = Math.min(stereo.spacing, width - stereo.spacing);
-      this.pictureWidth = Math.max(160, roomAcross * size);
-      this.pictureHeight = Math.min(height - 8, this.pictureWidth);
+      this.videoWidth = Math.max(160, roomAcross * size);
+      this.videoHeight = this.videoWidth / this.aspect;
+      this.pictureWidth = Math.min(roomAcross, this.videoWidth);
+      this.pictureHeight = Math.min(height - 8, this.videoHeight);
     }
-    // The video fills the eye and is cut at the sides (object-fit: cover); boxes follow the cut.
-    const viewAspect = this.pictureWidth / this.pictureHeight;
-    const shownWide = Math.min(1, viewAspect / this.aspect);
-    const shownTall = Math.min(1, this.aspect / viewAspect);
-    this.crop = { x0: (1 - shownWide) / 2, y0: (1 - shownTall) / 2, fx: shownWide, fy: shownTall };
+    // Boxes follow the part of the picture that is shown.
+    const fx = this.pictureWidth / this.videoWidth;
+    const fy = this.pictureHeight / this.videoHeight;
+    this.crop = { x0: (1 - fx) / 2, y0: (1 - fy) / 2, fx, fy };
 
     this.eyes.forEach((eye, index) => {
       const centre = this.mono ? width / 2 : stereo.centres[index];
       const { style } = eye.element;
       style.left = `${centre}px`;
       style.width = `${this.pictureWidth}px`;
+      Object.assign(eye.video.style, {
+        width: `${this.videoWidth}px`,
+        height: `${this.videoHeight}px`,
+        left: `${(this.pictureWidth - this.videoWidth) / 2}px`,
+        top: `${(this.pictureHeight - this.videoHeight) / 2}px`,
+      });
       style.height = `${this.pictureHeight}px`;
       // Small eyes get smaller type, never below 13 px (Decision 22).
       style.setProperty("--eye-scale", Math.max(0.62, Math.min(1, this.pictureWidth / 520)).toFixed(3));

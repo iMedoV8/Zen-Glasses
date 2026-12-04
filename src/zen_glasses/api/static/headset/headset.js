@@ -55,7 +55,7 @@ function loadFit() {
   try {
     const saved = JSON.parse(window.localStorage.getItem(FIT_KEY) ?? "null");
     if (saved && Number.isFinite(saved.mm) && Number.isFinite(saved.size)) {
-      return { mm: Math.min(75, Math.max(50, Math.round(saved.mm))), size: Math.min(1, Math.max(0.7, saved.size)), saved: true };
+      return { mm: Math.min(75, Math.max(50, Math.round(saved.mm))), size: Math.min(1.4, Math.max(0.7, saved.size)), saved: true };
     }
   } catch {
     // A private window may refuse storage; the defaults still work.
@@ -350,7 +350,7 @@ root.addEventListener("click", (event) => {
       "spacing-down": () => (fit.mm = Math.max(50, fit.mm - 1)),
       "spacing-up": () => (fit.mm = Math.min(75, fit.mm + 1)),
       "size-down": () => (fit.size = Math.max(0.7, Math.round((fit.size - 0.05) * 100) / 100)),
-      "size-up": () => (fit.size = Math.min(1, Math.round((fit.size + 0.05) * 100) / 100)),
+      "size-up": () => (fit.size = Math.min(1.4, Math.round((fit.size + 0.05) * 100) / 100)),
       "fit-done": () => {
         fitOpen = false;
         fit.saved = true;
