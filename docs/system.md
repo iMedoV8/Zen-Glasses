@@ -615,15 +615,15 @@ gets one database log row and one terminal line with the stage durations in mill
 
 ##### Local voice models
 
-All are pretrained. The model paths are in `configs/app.yaml`. Verify the revision, licence
-and file hashes before first use. The brain loads local files. The table marks the pins that
-still need recording.
+All are pretrained. The model paths are in `configs/app.yaml`. Revisions, licences and file hashes were checked when downloaded (2026-12-04). The brain
+loads local files only. The sherpa-onnx keyword-spotter model was downloaded and measured but is
+not used (see the 409 spec, FR-003).
 
 | Folder or file | Source | Revision | Licence | File SHA-256 |
 |---|---|---|---|---|
-| `artifacts/parakeet-tdt-0.6b-v2` | [mlx-community/parakeet-tdt-0.6b-v2](https://huggingface.co/mlx-community/parakeet-tdt-0.6b-v2), converted from [NVIDIA Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) | `<REVISION>` | CC-BY-4.0 | `<SHA256>` |
-| `artifacts/qwen3-4b-instruct-2507-4bit` | [mlx-community/Qwen3-4B-Instruct-2507-4bit](https://huggingface.co/mlx-community/Qwen3-4B-Instruct-2507-4bit) | `<REVISION>` | Apache-2.0 | `<SHA256>` |
-| `artifacts/silero-vad/silero_vad.onnx` | [sherpa-onnx ASR model release](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models) | `<REVISION>` | MIT | `<SHA256>` |
+| `artifacts/parakeet-tdt-0.6b-v2` | [mlx-community/parakeet-tdt-0.6b-v2](https://huggingface.co/mlx-community/parakeet-tdt-0.6b-v2), converted from [NVIDIA Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) | `8ae155301e23d820d82aa60d24817c900e69e487` | CC-BY-4.0 (attribution: NVIDIA, Parakeet TDT 0.6B v2) | `model.safetensors` b958c37a6baa6874a279108755c8f2818e27bf647d72d54800a234a421341dfe (2,471,559,904 bytes) |
+| `artifacts/qwen3-4b-instruct-2507-4bit` | [mlx-community/Qwen3-4B-Instruct-2507-4bit](https://huggingface.co/mlx-community/Qwen3-4B-Instruct-2507-4bit) | `50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b` | Apache-2.0 | `model.safetensors` 2a73c6c248601ab904e035548abd8e6abb65ea27dcb5f342fb0a8910eb44173f (2,263,022,417 bytes; matches the Hub's LFS hash) |
+| `artifacts/silero-vad/silero_vad.onnx` | [sherpa-onnx ASR model release](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models) | release asset `silero_vad.onnx` (2025-07-11) | MIT | 9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6 (643,854 bytes; matches the release's published digest) |
 | `artifacts/whisper-small` | [Systran/faster-whisper-small](https://huggingface.co/Systran/faster-whisper-small) | `536b0662742c02347bc0e980a01041f333bce120` | MIT | `WHISPER_SMALL_FILES` in `assistant/speech.py` |
 
 ### 3.5 Hand-overs between the training side and the brain
