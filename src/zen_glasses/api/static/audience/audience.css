@@ -7,7 +7,7 @@
   --edge-strong: #ffffff2e;
   --glass: rgb(10 13 18 / 78%);
   /* Over the moving picture: no blur (it repaints on every frame), so a little more ink keeps text readable. */
-  --glass-still: rgb(10 13 18 / 88%);
+  --glass-still: rgb(10 13 18 / 92%);
   --mine: #ff3b6b;
   --unsure: #ffb020;
   --tally: #ff453a;
