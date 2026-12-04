@@ -416,7 +416,8 @@ def test_faces_learn_on_naming_app_saves_only_fingerprints_and_names_after_resta
                 await asyncio.wait_for(worker.job, 3)
             learned = await until(headset, "enrolment", status="learned")
             assert learned["message"] == "The person is learned." and name not in repr(learned)
-            assert set(learned) == {"type", "id", "status", "message"}
+            # 408 adds the picture count; the name still never appears (checked above).
+            assert set(learned) == {"type", "id", "status", "message", "collected", "wanted"}
             latest = await session.get(status["id"])
             assert latest.status_code == 200 and latest.headers["cache-control"] == "no-store"
             state = latest.json()
