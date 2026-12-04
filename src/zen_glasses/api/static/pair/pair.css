@@ -6,6 +6,7 @@
   --muted: rgb(242 245 248 / 64%);
   --faint: rgb(242 245 248 / 16%);
   --frame: rgb(242 245 248 / 78%);
+  --cell-edge: rgb(242 245 248 / 42%); /* at least 3:1 on the ink ground */
   --ok: #2ee6a8;
   --unsure: #ffb020;
   --tally: #ff453a;
@@ -136,7 +137,7 @@ h1 {
   display: grid;
   place-items: center;
   min-block-size: 64px;
-  border: 1.5px solid var(--faint);
+  border: 1.5px solid var(--cell-edge);
   border-radius: 12px;
   background: rgb(242 245 248 / 5%);
   font-size: 32px;

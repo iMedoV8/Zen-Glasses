@@ -224,6 +224,8 @@ class ItemEnrolments:
                 teaching.status = replace(teaching.status, status="saving", message="Saving the item.")
                 self.notify(teaching.status)
                 self._save_task = asyncio.create_task(self._save(teaching))
+            else:
+                self.notify(teaching.status)
 
     def recognition_failed(self, connection: Event) -> None:
         if self._connection is connection:

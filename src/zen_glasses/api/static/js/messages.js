@@ -59,6 +59,8 @@
  * @property {string} id
  * @property {string} status
  * @property {string} message
+ * @property {number} collected
+ * @property {number} wanted
  */
 
 /**

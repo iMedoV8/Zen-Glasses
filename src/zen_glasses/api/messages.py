@@ -70,6 +70,8 @@ class Enrolment(Message):
     id: str
     status: str
     message: str
+    collected: int
+    wanted: int
 
 
 class Evidence(Message):

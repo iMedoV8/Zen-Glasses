@@ -123,6 +123,40 @@ async def until(socket, type, *, status=None, limit=30):
     pytest.fail(f"Did not receive {type} {status}")
 
 
+def test_teach_live_message_includes_picture_counts(tmp_path):
+    now = [0]
+
+    async def run(store):
+        session = EnrolmentSession(store, clock=lambda: now[0])
+        async with (
+            session.app.router.lifespan_context(session.app),
+            session.client,
+            session.socket() as headset,
+        ):
+            response = await session.post()
+            assert response.status_code == 202
+            identifier = response.json()["id"]
+            collecting = await until(headset, "enrolment", status="collecting")
+
+            headset.frame(0, picture())
+            frame_messages = [await headset.receive() for _ in range(2)]
+            by_type = {message["type"]: message for message in frame_messages}
+            assert by_type["detections"]["frame_id"] == 0
+            progress = by_type["enrolment"]
+            assert (progress["id"], progress["status"]) == (identifier, "collecting")
+            assert (progress["collected"], progress["wanted"]) == (1, 10)
+
+            now[0] = 10
+            assert (await session.get(identifier)).json()["status"] == "failed"
+            failed = await until(headset, "enrolment", status="failed")
+
+            assert (collecting["collected"], collecting["wanted"]) == (0, 10)
+            assert (failed["collected"], failed["wanted"]) == (1, 10)
+
+    with MemoryStore(tmp_path) as store:
+        asyncio.run(run(store))
+
+
 def test_teach_start_timeout_reaches_both_sockets_without_a_picture(tmp_path):
     now = [0]
 

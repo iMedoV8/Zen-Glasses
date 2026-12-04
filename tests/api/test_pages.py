@@ -416,6 +416,31 @@ def test_screen_connect_page_typed_code_opens_the_headset_view():
     assert 'showMessage("Paired.")' not in source
 
 
+@pytest.mark.parametrize("view", ["typing", "scanning", "paired", "failed"])
+def test_screen_connect_page_sets_pairing_view(view):
+    source = (STATIC / "pair/pair.js").read_text()
+    assert f'document.body.dataset.view = "{view}"' in source
+
+
+def test_security_pairing_code_scan_displays_code_as_text_after_clearing_fragment():
+    source = (STATIC / "pair/pair.js").read_text()
+    (display,) = re.finditer(r'document\.querySelector\("#scan-code"\)\.textContent\s*=', source)
+    assert source.index("history.replaceState(") < display.start() < source.index("await pair(scannedCode)")
+
+
+def test_screen_connect_page_scan_offers_manual_typing_and_a_headset_link(page_client):
+    page = page_client.get("/pair/").text
+    assert re.search(r'<button\b[^>]*\bid="show-form"[^>]*\btype="button"', page)
+    assert re.search(r'<a\b[^>]*\bid="start-link"[^>]*\bhref="/headset/"', page)
+
+    source = (STATIC / "pair/pair.js").read_text()
+    assert re.search(
+        r'document\.querySelector\("#show-form"\)\.addEventListener\("click"[^}]*'
+        r'document\.body\.dataset\.view = "typing";\s*updateForm\("ready"\);\s*code\.focus\(\);',
+        source,
+    )
+
+
 def test_screen_stereo_view_draws_the_helmet_look():
     """Decision 22: each colour has one meaning, and every kind of card is drawn."""
     css = (STATIC / "headset/headset.css").read_text().lower()
