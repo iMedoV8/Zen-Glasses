@@ -355,7 +355,8 @@ def test_screen_stereo_view_requests_ideal_camera_resolution():
     source = (STATIC / "headset/camera.js").read_text()
     request = re.search(r"\bgetUserMedia\s*\(([^)]*)\)", source)
     assert request
-    for dimension, pixels in (("width", 1280), ("height", 720)):
+    # 4:3 (Fit work, 2026-12-04): the iPhone camera's full picture, taller at the same width.
+    for dimension, pixels in (("width", 1280), ("height", 960)):
         assert re.search(
             rf"\b{dimension}\s*:\s*\{{\s*ideal\s*:\s*{pixels}\s*,?\s*\}}",
             request[1],
