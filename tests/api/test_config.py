@@ -163,3 +163,24 @@ def test_ask_cloud_switch_rejects_bad_environment_value(monkeypatch):
     monkeypatch.setenv("ZEN_CLOUD_ENABLED", "sometimes")
     with pytest.raises(ValueError, match="ZEN_CLOUD_ENABLED: expected true or false"):
         load_settings()
+
+
+def test_voice_speech_to_text_settings_validate_the_stack_and_model_paths(monkeypatch):
+    from zen_glasses.config import load_settings
+
+    monkeypatch.delenv("ZEN_VOICE_STACK", raising=False)
+    settings = load_settings()
+    assert settings.voice_stack == "local"
+    assert settings.voice_parakeet_dir == "artifacts/parakeet-tdt-0.6b-v2"
+    assert settings.voice_qwen_dir == "artifacts/qwen3-4b-instruct-2507-4bit"
+    assert settings.voice_vad_path == "artifacts/silero-vad/silero_vad.onnx"
+    assert settings.voice_whisper_dir == "artifacts/whisper-small"
+    monkeypatch.setenv("ZEN_VOICE_STACK", "clips")
+    assert load_settings().voice_stack == "clips"
+    monkeypatch.setenv("ZEN_VOICE_STACK", "cloud")
+    with pytest.raises(ValueError, match="ZEN_VOICE_STACK"):
+        load_settings()
+    monkeypatch.setenv("ZEN_VOICE_STACK", "local")
+    monkeypatch.setenv("ZEN_VOICE_VAD_PATH", "   ")
+    with pytest.raises(ValueError, match="ZEN_VOICE_VAD_PATH"):
+        load_settings()

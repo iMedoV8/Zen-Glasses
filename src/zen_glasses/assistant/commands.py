@@ -90,6 +90,12 @@ class AskAboutView(_CommandModel):
     question: str = Field(min_length=1, max_length=300)
 
 
+class CancelTeaching(_CommandModel):
+    """Cancel the item teaching in progress when the wearer asks to stop it."""
+
+    tool: Literal["cancel_teaching"]
+
+
 _CommandModels = (
     NameThis | AddReminder | WhereLastSeen | WhoDidISee | DidI | ListReminders | Forget | AskAboutView
 )
@@ -97,11 +103,15 @@ Command = Annotated[_CommandModels, Field(discriminator="tool")]
 _COMMAND_ADAPTER = TypeAdapter(Command)
 
 
-def parse_command(raw: object) -> Command | None:
+LocalCommand = Annotated[_CommandModels | CancelTeaching, Field(discriminator="tool")]
+_LOCAL_COMMAND_ADAPTER = TypeAdapter(LocalCommand)
+
+
+def parse_command(raw: object, *, local_voice: bool = False) -> LocalCommand | None:
     if not isinstance(raw, dict):
         return None
     try:
-        return _COMMAND_ADAPTER.validate_python(raw)
+        return (_LOCAL_COMMAND_ADAPTER if local_voice else _COMMAND_ADAPTER).validate_python(raw)
     except Exception:
         # Arbitrary Python objects in a dict can raise during validation.
         return None
@@ -116,4 +126,5 @@ def _tool_schema(model: type[_CommandModel]) -> dict:
 
 
 TOOL_SCHEMAS = [_tool_schema(model) for model in get_args(_CommandModels)]
+CANCEL_TEACHING_SCHEMA = _tool_schema(CancelTeaching)
 COMMAND_NAMES = tuple(schema["name"] for schema in TOOL_SCHEMAS)

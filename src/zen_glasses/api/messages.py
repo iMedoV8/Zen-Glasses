@@ -35,6 +35,17 @@ class Tap(Message):
 HEADSET_MESSAGE = TypeAdapter(Annotated[Hello | Frame | Tap, Field(discriminator="type")])
 
 
+class AudioHello(Message):
+    type: Literal["hello"]
+    rate: int = Field(ge=16000, le=16000)
+    format: Literal["pcm16le"]
+    frame_ms: int = Field(ge=20, le=20)
+
+
+class AudioControl(Message):
+    type: Literal["talk", "speaking", "quiet"]
+
+
 class DetectionItem(Message):
     track_id: int
     entity_id: int | None
@@ -86,9 +97,18 @@ class Assistant(Message):
     type: Literal["assistant"] = "assistant"
     reply: str
     speak: bool
+    heard: str | None = None
     evidence: list[Evidence] | None = None
     source: Literal["cloud_language", "cloud_vision"] | None = None
     trained_by: Literal["pretrained"] | None = None
+
+
+VoiceState = Literal["listening", "thinking", "idle", "restarting", "unavailable"]
+
+
+class Voice(Message):
+    type: Literal["voice"] = "voice"
+    state: VoiceState
 
 
 class Cloud(Message):

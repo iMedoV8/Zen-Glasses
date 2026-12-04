@@ -12,6 +12,7 @@ from math import isfinite
 from pathlib import Path
 from shutil import rmtree
 from tempfile import TemporaryDirectory
+from threading import Lock
 from typing import TYPE_CHECKING, Literal, Protocol
 
 from anyio import CancelScope
@@ -124,26 +125,46 @@ def check_model_files(model_dir: Path, files: Mapping[str, tuple[int, str]] = WH
 
 
 class WhisperSpeech:
-    def __init__(self, model_dir: Path, files: Mapping[str, tuple[int, str]] = WHISPER_SMALL_FILES):
+    def __init__(
+        self,
+        model_dir: Path,
+        files: Mapping[str, tuple[int, str]] = WHISPER_SMALL_FILES,
+        *,
+        eager: bool = True,
+    ):
         if not model_dir.is_dir():
             raise SpeechUnavailable("The local speech model folder is missing.")
-        check_model_files(model_dir, files)
+        self._model_dir = model_dir
+        self._files = files
+        self._load_lock = Lock()
+        self.model = self._load() if eager else None
+
+    def _load(self):
+        check_model_files(self._model_dir, self._files)
         from faster_whisper import WhisperModel
 
-        self.model = WhisperModel(str(model_dir), device="cpu", compute_type="int8", local_files_only=True)
+        return WhisperModel(str(self._model_dir), device="cpu", compute_type="int8", local_files_only=True)
 
     def transcribe(self, audio: Path) -> str:
         # Faster-whisper 1.2.1's decoder breaks with PyAV 19.
         # English skips language detection. One greedy guess instead of five is faster.
-        segments, _ = self.model.transcribe(decode_for_whisper(audio), language="en", beam_size=1)
-        return " ".join(segment.text.strip() for segment in segments).strip()
+        return self.transcribe_samples(decode_for_whisper(audio))
 
     def transcribe_wake(self, audio: Path) -> str:
-        import numpy as np
+        return self.transcribe_samples(decode_for_whisper(audio), wake=True)
 
-        pad_samples = int(WAKE_PAD_SECONDS * WHISPER_SAMPLE_RATE)
-        samples = np.pad(decode_for_whisper(audio), pad_samples)
-        segments, _ = self.model.transcribe(samples, language="en", beam_size=1, hotwords=WAKE_HOTWORDS)
+    def transcribe_samples(self, samples: np.ndarray, *, wake: bool = False) -> str:
+        options = {}
+        if wake:
+            import numpy as np
+
+            samples = np.pad(samples, int(WAKE_PAD_SECONDS * WHISPER_SAMPLE_RATE))
+            options["hotwords"] = WAKE_HOTWORDS
+        if self.model is None:
+            with self._load_lock:
+                if self.model is None:
+                    self.model = self._load()
+        segments, _ = self.model.transcribe(samples, language="en", beam_size=1, **options)
         return " ".join(segment.text.strip() for segment in segments).strip()
 
     @staticmethod

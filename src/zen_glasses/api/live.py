@@ -37,6 +37,7 @@ from zen_glasses.api.messages import (
 )
 from zen_glasses.api.pictures import PictureError, decode_frame, frame_bytes
 from zen_glasses.assistant.service import Assistant
+from zen_glasses.assistant.voice_link import VoiceLink
 from zen_glasses.config import BrainSettings
 from zen_glasses.enrolment.items import ItemEnrolments, Status
 from zen_glasses.perception.pipeline import ModelNotReady, PerceptionPipeline
@@ -189,6 +190,7 @@ def create_live_router(
     reminders: LiveReminders | None = None,
     forget: LiveForget | None = None,
     assistant: Assistant | None = None,
+    voice: VoiceLink | None = None,
 ) -> APIRouter:
     headsets = 0
     audience: dict[WebSocket, _Audience] = {}
@@ -238,6 +240,13 @@ def create_live_router(
 
     if assistant is not None:
         assistant.push = push
+
+    def push_voice(payload: dict) -> None:
+        if headset_writer is not None:
+            headset_writer.voice(payload)
+
+    if voice is not None:
+        voice.push = push_voice
 
     def remove_audience_copy(reminder_id: int) -> None:
         for page in audience.values():
@@ -294,6 +303,8 @@ def create_live_router(
             writer = headset_writer = _HeadsetWriter()
             if snapshot is not None:
                 writer.status(status_payload(snapshot))
+            if voice is not None and voice.stream_started:
+                voice.announce()
             sender = asyncio.create_task(_write_until_closed(websocket, writer.run))
             headset_writers.add(sender)
             sender.add_done_callback(headset_writers.discard)
@@ -362,6 +373,7 @@ class _HeadsetWriter:
         self._changed = asyncio.Event()
         self._statuses: deque[dict] = deque(maxlen=WRITER_QUEUE_SIZE)
         self._cloud: deque[dict] = deque(maxlen=20)
+        self._voice: deque[dict] = deque(maxlen=WRITER_QUEUE_SIZE)
         self._current: _PendingWrite | None = None
         self._stopped = False
 
@@ -379,6 +391,10 @@ class _HeadsetWriter:
 
     def cloud(self, payload: dict) -> None:
         self._cloud.append(payload)
+        self._changed.set()
+
+    def voice(self, payload: dict) -> None:
+        self._voice.append(payload)
         self._changed.set()
 
     async def send(
@@ -423,6 +439,8 @@ class _HeadsetWriter:
                             if pending.finished is not None:
                                 pending.finished(sent)
                     self._current = None
+                elif self._voice:
+                    await _write(websocket, self._voice.popleft())
                 elif self._cloud:
                     await _write(websocket, self._cloud.popleft())
                 else:

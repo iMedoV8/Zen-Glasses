@@ -21,6 +21,7 @@ from zen_glasses.assistant.commands import (
     TOOL_SCHEMAS,
     AddReminder,
     AskAboutView,
+    CancelTeaching,
     Command,
     DidI,
     Forget,
@@ -49,7 +50,7 @@ NOT_UNDERSTOOD = (
     "check if you did something, list reminders, forget, or answer a question about what you see."
 )
 _TYPE_INSTEAD = "I can't understand speech right now. You can type instead."
-CommandPath = Literal["rules", "cloud"]
+CommandPath = Literal["rules", "cloud", "local"]
 CloudState = Literal["sending", "idle", "unavailable"]
 
 
@@ -170,24 +171,43 @@ class Assistant:
             return Reply("Sorry, I didn't catch that.")
         return replace(await self._dispatch(text, attempts), heard=text)
 
-    async def _dispatch(self, text: str, attempts: tuple[str | None, str | None]) -> Reply:
+    async def handle_voice_command(self, text: str, proposal: object) -> Reply:
+        attempts = self._attempt_ids()
+        return await self._dispatch(text, attempts, local_voice=True, proposal=proposal)
+
+    async def _dispatch(
+        self,
+        text: str,
+        attempts: tuple[str | None, str | None],
+        *,
+        local_voice: bool = False,
+        proposal: object = None,
+    ) -> Reply:
         explicit = rules.cancels_teaching(text)
         waiting = self._waiting is not None and self.clock() < self._waiting.deadline
         bare = attempts[1] is not None and not waiting and rules.cancels_teaching(text, bare=True)
-        if explicit or bare:
-            identifier = attempts[0] if explicit else attempts[1]
+        # A spoken yes/no takes precedence over a model proposal for a pending delete.
+        command = (
+            parse_command(proposal, local_voice=True)
+            if local_voice and not (explicit or bare or (waiting and rules.yes_or_no(text) is not None))
+            else None
+        )
+        proposed_cancel = isinstance(command, CancelTeaching)
+        if explicit or bare or proposed_cancel:
+            identifier = attempts[1] if bare else attempts[0]
+            path = "local" if proposed_cancel else "rules"
             self._waiting = None
             allowed = (
                 self.teaching is not None
                 and identifier is not None
-                and (explicit or self.teaching.cancellable_item_id(collecting_only=True) == identifier)
+                and (not bare or self.teaching.cancellable_item_id(collecting_only=True) == identifier)
             )
             ok = allowed and self.teaching.cancel(identifier)
-            await asyncio.to_thread(self.store.log_command, "cancel_teaching", "rules", ok)
+            await asyncio.to_thread(self.store.log_command, "cancel_teaching", path, ok)
             reply = Reply(CANCELLED if ok else "Nothing is being taught.")
-            return self._publish_reply(reply, "cancel_teaching", "rules")
+            return self._publish_reply(reply, "cancel_teaching", path)
         async with self._turn:
-            return await self._handle_text(text)
+            return await self._handle_text(text, local_voice=local_voice, proposed=command)
 
     async def handle_wake_audio(self, audio: Path) -> Reply | None:
         local = self.speech.local
@@ -216,7 +236,9 @@ class Assistant:
             return Reply("", speak=False, heard=text)
         return replace(await self.handle_text(command), heard=command)
 
-    async def _handle_text(self, text: str) -> Reply:
+    async def _handle_text(
+        self, text: str, *, local_voice: bool = False, proposed: Command | None = None
+    ) -> Reply:
         waiting = self._waiting
         self._waiting = None
         name, path, ok = None, None, False
@@ -226,12 +248,17 @@ class Assistant:
                 name, path = "forget", "rules"
                 reply, ok = await self._confirm_forget(waiting, answer)
             else:
-                command, path = await self._understand(text)
+                if local_voice:
+                    command, path = (
+                        (proposed, "local") if proposed is not None else (rules.parse(text), "rules")
+                    )
+                else:
+                    command, path = await self._understand(text)
                 if command is None:
                     reply = Reply(NOT_UNDERSTOOD)
                 else:
                     name = command.tool
-                    reply, ok = await self._run(command, text)
+                    reply, ok = await self._run(command, text, local_voice=local_voice)
         finally:
             await asyncio.to_thread(self.store.log_command, name, path, ok)
         return self._publish_reply(reply, name, path)
@@ -254,12 +281,12 @@ class Assistant:
             return self.store.get_entity_by_name(rest)
         return entity
 
-    async def _run(self, command: Command, question: str) -> tuple[Reply, bool]:
+    async def _run(self, command: Command, question: str, *, local_voice: bool = False) -> tuple[Reply, bool]:
         if isinstance(command, NameThis):
             return await self._teach(command)
         if isinstance(command, WhoDidISee):
             local, records = await asyncio.to_thread(self._people_seen, command)
-            return await self._answer_memory(question, records, local), True
+            return (local if local_voice else await self._answer_memory(question, records, local)), True
         if isinstance(command, ListReminders):
             return await asyncio.to_thread(self._list_reminders, command), True
         if isinstance(command, DidI):
@@ -303,7 +330,7 @@ class Assistant:
                     "last_seen_date_local": seen_at.date().isoformat(),
                 }
             ]
-            return await self._answer_memory(question, records, local), True
+            return (local if local_voice else await self._answer_memory(question, records, local)), True
 
         preview = await asyncio.to_thread(self.store.forget_preview, entity.id)
         if preview is None or preview.name is None:

@@ -40,6 +40,12 @@ class ReminderPipeline:
         return FrameResult(items, "synthetic", "us")
 
 
+@pytest.fixture(autouse=True)
+def use_clip_mode_without_a_fake_voice_worker(monkeypatch):
+    # Existing API tests should never start the models even on a laptop that has them.
+    monkeypatch.setenv("ZEN_VOICE_STACK", "clips")
+
+
 @pytest.fixture
 def reminder_brain(tmp_path, monkeypatch):
     class Brain:

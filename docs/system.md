@@ -386,6 +386,8 @@ Brain → page:
 { "type": "heartbeat", "t": 1794048000123 }
 { "type": "enrolment", "id": "en_8f2", "version": 1, "status": "collecting", "collected": 0, "wanted": 10, "message": "Getting ready…", "hint": "preparing" }
 { "type": "assistant", "reply": "Last seen at 08:12 near the laptop.", "speak": true, "evidence": [{ "snapshot_url": "/api/snapshots/2026-11-23/8c1e.jpg" }] }
+{ "type": "voice", "state": "listening" }
+{ "type": "assistant", "reply": "You have no reminders.", "heard": "show reminders", "speak": true }
 { "type": "cloud", "state": "sending" }
 { "type": "assistant", "reply": "It looks like a digital multimeter.", "speak": true, "source": "cloud_vision", "trained_by": "pretrained" }
 { "type": "cloud", "state": "idle" }
@@ -400,8 +402,12 @@ Brain → page:
 - Each socket has one writer with bounded queues. A write still waiting after five seconds
   closes the socket. Waiting teaching updates can be replaced by a newer status.
 - `cloud` messages drive the "sending to cloud" sign; `state` is `sending`, `idle` or `unavailable`.
-- Task 308 sends `cloud` states to the headset and audience and skips repeated states. It sends
-  live `assistant` replies only to audience pages. The wearer gets the HTTP reply.
+- Clip and typed commands return an HTTP reply to the wearer. Their live `assistant` copies go to
+  audience pages. A streamed command sends an `assistant` reply to the headset over this socket
+  and an audience copy with the usual reply and evidence fields. Only the headset copy includes
+  `heard`, the words the speech model recognised for the command.
+- Local voice states are `listening`, `thinking`, `idle`, `restarting` and `unavailable`.
+  The headset can stop reading its current reply when it receives `listening`.
 - The `items` list holds items first, then faces with `type: "person"`. When at least one person
   is taught, recognition makes fingerprints for at most the 5 largest faces in a picture.
   A name needs 3 matching pictures in a row at or above `face_threshold` (0.363 in
@@ -439,6 +445,28 @@ Brain → page:
   between confirmed pictures. On restart the clock for that gap starts when the brain
   starts. Each delivery save checks the reminder's revision, which changes with each edit.
   A failed save is tried again with a later picture and on close.
+
+**`/ws/audio?token=…`** (the headset microphone). This socket uses the same pairing token and
+HTTPS origin check as `/ws/glasses`. The phone sends a text message first.
+
+```json
+{ "type": "hello", "rate": 16000, "format": "pcm16le", "frame_ms": 20 }
+```
+
+Each binary message carries 320 samples of mono, signed 16-bit little-endian PCM at 16 kHz.
+That is 640 bytes for 20 ms. The phone can also send these text messages.
+
+```json
+{ "type": "talk" }
+{ "type": "speaking" }
+{ "type": "quiet" }
+```
+
+`talk` opens the next command. `speaking` and `quiet` track when the phone reads a reply.
+The brain closes a second audio socket with code 4409. It closes an invalid hello, frame or
+control with code 1003. If local voice is unavailable, it announces `unavailable` and closes
+the audio socket with code 1013 so the page can use the clip routes. Voice states and replies
+travel on `/ws/glasses`.
 
 **`/ws/audience?token=…`** (the audience page) gets the same messages, plus:
 
@@ -513,18 +541,21 @@ its answer fails the checks. Sending snapshots waits for the team lead's answer 
 [Decision 19, question 1](design.md#decisions).
 
 Both command routes return `reply`, `speak`, `command`, `path`, `confirm` and `evidence`.
-`path` is `cloud` or `rules` for command selection. `command` can be `null` when no command
-was found, and `path` can be `null` if speech ends before command selection. `evidence` can hold a
-snapshot URL for the page. A cloud-written memory reply adds `source: "cloud_language"` and
-`trained_by: "pretrained"`. The voice HTTP reply also includes `heard`, the recognised text or
-`null` if there was none. The `heard` field stays out of live messages and logs.
+`path` records whether a command came from the cloud, the local language model or the rules.
+`command` can be `null` when no command was found. `path` can be `null` if speech ends before
+command selection. `evidence` can hold a snapshot URL for the page. A cloud-written memory reply
+adds `source: "cloud_language"` and `trained_by: "pretrained"`. The voice HTTP reply includes
+`heard`, the recognised text or `null` if there was none. Streamed replies carry the recognised
+command in `heard` on the headset socket. Logs contain no transcript text.
 
 ### 3.4 Limits
 
 | What | Limit |
 |---|---|
 | Pictures from the headset | ≤ 4 per second, one in flight, ≤ 2 MB and ≤ 12 megapixels each |
-| Audio | ≤ 15 s, ≤ 2 MB |
+| Clip audio | ≤ 15 s, ≤ 2 MB |
+| Streamed audio | One paired socket, 640 bytes per frame, about 1 s waiting in the brain, 12 s of speech per segment |
+| Local command model | Timeout 2 s, then the simple rules |
 | Typed message | ≤ 500 characters |
 | Video upload | ≤ 200 MB, ≤ 2 minutes |
 | Ask about what I see | ≤ 1 every 3 s; question ≤ 300 characters; picture ≤ 1024 px; answer timeout 8 s |
@@ -546,16 +577,54 @@ or cancellation. It removes any leftovers at startup.
 The brain uses the PyAV decoder, installed by `make setup`, to check the 15 s limit before every
 transcription with or without the laptop model, and refuses audio it cannot read. Speech uses the cloud first when enabled and
 usable, then tries the laptop if the call fails, times out or returns an invalid result. The
-brain loads faster-whisper from `artifacts/whisper-small` if the folder exists. Before loading,
-the brain checks the sizes and SHA-256 hashes of the four model files against
+brain uses faster-whisper from `voice_whisper_dir` if the folder exists. With `voice_stack: local`,
+the clip backup loads when a clip needs it. Before loading, the brain checks the sizes and
+SHA-256 hashes of the four model files against
 `Systran/faster-whisper-small` revision `536b066` and refuses to load a model that differs. The app never
 downloads the model. The pinned revision was downloaded on 3 December 2026 with all four hashes
 checked, and the results are recorded in the [live voice check](quick-tests/voice-live-check.md).
 The laptop model runs in English with one guess per word to be faster.
-`GET /api/health` reports `speech` as `ready` or `not_loaded` for the laptop model.
+`GET /api/health` reports whether the laptop clip model is configured. The live worker reports
+its readiness over `/ws/glasses`.
 
 In task 308, the 5 s timeout applies to each cloud call. A memory answer uses the local
 sentence if its cloud call fails or times out.
+
+#### Local voice worker
+
+With `voice_stack: local` (the default), the brain starts a separate process after startup
+when the local model files are present. Use `voice_stack: clips` to keep the clip routes.
+The brain keeps about one second of waiting frames and counts dropped frames when it has
+to make room. A failed worker is restarted with fresh queues after 1, 2, 4 seconds and so on,
+up to 30 seconds. It sends a heartbeat each second. The brain restarts it after five seconds
+without one. A result must match the current worker, connection and command, and arrive
+before the command expires.
+
+Silero finds stretches of speech. It keeps up to a second of audio before speech, ends a stretch
+after 0.6 seconds of silence, and caps speech at 12 seconds. Parakeet transcribes the stretch.
+If the opening only sounds close to the wake phrase, faster-whisper checks the same audio with
+the “Hey Zen” hint and half a second of silence on each side. The wearer can say a command with
+the wake phrase or start the next stretch of speech within seven seconds. A tap opens the next
+command without a wake phrase. While the phone speaks, the worker still checks for wake phrases.
+A wake or tap sends `listening` so the phone can interrupt its own speech.
+
+The worker discards background speech and keeps audio in memory. Qwen proposes one fixed
+command from the text. The brain checks the proposal and uses the rules if needed. Memory
+answers use the existing local templates. Deleting still requires a spoken yes. Each command
+gets one database log row and one terminal line with the stage durations in milliseconds.
+
+##### Local voice models
+
+All are pretrained. The model paths are in `configs/app.yaml`. Verify the revision, licence
+and file hashes before first use. The brain loads local files. The table marks the pins that
+still need recording.
+
+| Folder or file | Source | Revision | Licence | File SHA-256 |
+|---|---|---|---|---|
+| `artifacts/parakeet-tdt-0.6b-v2` | [mlx-community/parakeet-tdt-0.6b-v2](https://huggingface.co/mlx-community/parakeet-tdt-0.6b-v2), converted from [NVIDIA Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) | `<REVISION>` | CC-BY-4.0 | `<SHA256>` |
+| `artifacts/qwen3-4b-instruct-2507-4bit` | [mlx-community/Qwen3-4B-Instruct-2507-4bit](https://huggingface.co/mlx-community/Qwen3-4B-Instruct-2507-4bit) | `<REVISION>` | Apache-2.0 | `<SHA256>` |
+| `artifacts/silero-vad/silero_vad.onnx` | [sherpa-onnx ASR model release](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models) | `<REVISION>` | MIT | `<SHA256>` |
+| `artifacts/whisper-small` | [Systran/faster-whisper-small](https://huggingface.co/Systran/faster-whisper-small) | `536b0662742c02347bc0e980a01041f333bce120` | MIT | `WHISPER_SMALL_FILES` in `assistant/speech.py` |
 
 ### 3.5 Hand-overs between the training side and the brain
 
@@ -772,6 +841,7 @@ What leaves the laptop, and what never does:
 | Camera pictures | The live stream: no. One picture (not blurred) on an explicit ask | Secure WebSocket, pairing; event snapshots kept 7 days; teaching close-ups kept until the item is forgotten ([Decision 20](design.md#decisions)) |
 | Camera pictures in task 308 | Sending one picture to the cloud on an explicit ask waits for task 309. | |
 | Audio | To cloud speech-to-text, only when cloud is on | Deleted on the laptop right after it becomes text; faster-whisper when cloud is off |
+| Task 409 stream and command text | No | The worker keeps audio in memory and discards background speech. The headset gets the recognised command. Terminal output gives timings. |
 | Audio in task 308 | Only to Groq's `whisper-large-v3-turbo` when the switch is on and the client is usable. | Temporary audio is deleted after the request, even on failure. The laptop backup needs its local faster-whisper model. |
 | Command text | To the cloud language model, only when cloud is on | The text and the command list; provider terms read first |
 | Command text in task 308 | The switch must be on and the language model must be usable. | Transcripts stay out of logs. |
@@ -794,7 +864,7 @@ What leaves the laptop, and what never does:
 | Forget deletes what Decision 22 lists, and says what may remain | `forget-delete-all` | One full test: database, files, live results, model switch and restart |
 | 7-day keep | `privacy-no-video-stored` | Test with a fake clock |
 | Audio deleted on the laptop, even on failure; faster-whisper when cloud is off | `voice-speech-to-text` | Test |
-| In task 308 the `heard` field appears only in the voice HTTP reply. | `privacy-stays-on-laptop` | Tests with fake speech and generated audio. The live voice check waits for T018. |
+| `heard` goes only to the wearer. Stream audio and background speech stay in memory. | `privacy-stays-on-laptop` | Fake-worker and clip tests |
 | Fixed command list; text is data | `voice-fixed-commands` | Test with 20 hostile phrases |
 | HTTPS, pairing, origin check | `security-pairing-code` | Test |
 | Upload limits; generated file names; model checksums | `security-upload-checks` | Test |

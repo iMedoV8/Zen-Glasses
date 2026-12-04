@@ -306,3 +306,24 @@ def test_voice_speech_to_text_duration_without_pyav(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "av", None)
     with pytest.raises(ValueError, match="The audio could not be read"):
         audio_duration(tmp_path / "audio.wav")
+
+
+def test_voice_speech_to_text_streaming_startup_defers_loading_the_clip_backup(tmp_path, monkeypatch):
+    loaded = []
+
+    class FakeWhisperModel:
+        def __init__(self, path, **kwargs):
+            loaded.append(path)
+
+        def transcribe(self, samples, **options):
+            return [SimpleNamespace(text=" synthetic transcript ")], None
+
+    monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(WhisperModel=FakeWhisperModel))
+    model = b"fake model"
+    (tmp_path / "model.bin").write_bytes(model)
+    files = {"model.bin": (len(model), sha256(model).hexdigest())}
+    speech = WhisperSpeech(tmp_path, files=files, eager=False)
+    assert loaded == []
+    assert speech.transcribe_samples(np.zeros(16000, dtype=np.float32)) == "synthetic transcript"
+    assert speech.transcribe_samples(np.zeros(16000, dtype=np.float32)) == "synthetic transcript"
+    assert loaded == [str(tmp_path)]
