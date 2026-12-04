@@ -12,3 +12,11 @@ Tests come before the code they check; each is shown failing first.
 - [x] T008 Tests, then the routes and live messages: token, every error, answers while a save is held up, shutdown waits for a save, nothing private in logs (FR-002, FR-006).
 - [x] T009 Documents: `docs/system.md` (§3.1 shapes, §3.2 statuses, §4 tables and files) and `docs/README.md` (how to teach an item).
 - [x] T010 Gate: `make check`, `make smoke`, `make security`.
+
+## Follow-up: teach well (2026-12-04)
+
+- [ ] T011 Tests, then pause and re-find: a gap with a new track number continues after 2 matching pictures; a lookalike is never used; two possible boxes give the `two_items` hint.
+- [ ] T012 Tests, then timing for items only: steady progress goes past 10 seconds and finishes; 30 seconds without a close-up fails; the 3-minute cap fails; face teaching is unchanged.
+- [ ] T013 Tests, then different views and hints: an almost identical close-up is skipped with `same_view`; small and blurry give their hints; the hint is sent only when it changes.
+- [ ] T014 Tests, then cancel: the phrase and the service; a late picture after cancel saves nothing.
+- [ ] T015 Teaching log line with counts only; `docs/system.md` §3.2 `hint`; `docs/requirements.md` `teach-no-retraining`.
