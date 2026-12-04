@@ -39,7 +39,7 @@ from zen_glasses.assistant.speech import (
     audio_duration,
 )
 from zen_glasses.assistant.wake import WAKE_SECONDS, split_wake
-from zen_glasses.enrolment.items import ItemEnrolments, MissingItem, TeachingBusy
+from zen_glasses.enrolment.items import CANCELLED, ItemEnrolments, MissingItem, TeachingBusy
 from zen_glasses.memory.store import Entity, MemoryStore, NameTaken, _named
 from zen_glasses.perception.pipeline import ModelNotReady
 from zen_glasses.video.jobs import VideoJobs
@@ -152,19 +152,42 @@ class Assistant:
                 return replace(local, reply=answer, source="cloud_language", trained_by="pretrained")
         return local
 
+    def _attempt_ids(self) -> tuple[str | None, str | None]:
+        if self.teaching is None:
+            return None, None
+        return self.teaching.cancellable_item_id(), self.teaching.cancellable_item_id(collecting_only=True)
+
     async def handle_text(self, text: str) -> Reply:
-        async with self._turn:
-            return await self._handle_text(text)
+        return await self._dispatch(text, self._attempt_ids())
 
     async def handle_audio(self, audio: Path) -> Reply:
+        attempts = self._attempt_ids()
+        try:
+            text, _ = await self.speech.transcribe(audio)
+        except SpeechUnavailable:
+            return Reply("I can't understand speech right now. You can type instead.")
+        if not text:
+            return Reply("Sorry, I didn't catch that.")
+        return replace(await self._dispatch(text, attempts), heard=text)
+
+    async def _dispatch(self, text: str, attempts: tuple[str | None, str | None]) -> Reply:
+        explicit = rules.cancels_teaching(text)
+        waiting = self._waiting is not None and self.clock() < self._waiting.deadline
+        bare = attempts[1] is not None and not waiting and rules.cancels_teaching(text, bare=True)
+        if explicit or bare:
+            identifier = attempts[0] if explicit else attempts[1]
+            self._waiting = None
+            allowed = (
+                self.teaching is not None
+                and identifier is not None
+                and (explicit or self.teaching.cancellable_item_id(collecting_only=True) == identifier)
+            )
+            ok = allowed and self.teaching.cancel(identifier)
+            await asyncio.to_thread(self.store.log_command, "cancel_teaching", "rules", ok)
+            reply = Reply(CANCELLED if ok else "Nothing is being taught.")
+            return self._publish_reply(reply, "cancel_teaching", "rules")
         async with self._turn:
-            try:
-                text, _ = await self.speech.transcribe(audio)
-            except SpeechUnavailable:
-                return Reply(_TYPE_INSTEAD)
-            if not text:
-                return Reply("Sorry, I didn't catch that.")
-            return replace(await self._handle_text(text), heard=text)
+            return await self._handle_text(text)
 
     async def handle_wake_audio(self, audio: Path) -> Reply | None:
         local = self.speech.local
@@ -211,6 +234,9 @@ class Assistant:
                     reply, ok = await self._run(command, text)
         finally:
             await asyncio.to_thread(self.store.log_command, name, path, ok)
+        return self._publish_reply(reply, name, path)
+
+    def _publish_reply(self, reply: Reply, name: str | None, path: CommandPath | None) -> Reply:
         message = AssistantMessage(
             reply=reply.reply,
             speak=reply.speak,

@@ -2,10 +2,10 @@
 
 import logging
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import count
 from math import ceil, floor
-from threading import Event, Lock
+from threading import Event, Lock, Thread
 from time import monotonic
 
 import numpy as np
@@ -18,16 +18,19 @@ from zen_glasses.perception.faces import (
     PersonDetection,
     PreparedPerson,
 )
+from zen_glasses.perception.fingerprints import read_fingerprint
 from zen_glasses.perception.gallery import Gallery
 from zen_glasses.perception.matcher import ModelSlot, ObjectMatcher, TrainedBy
 from zen_glasses.perception.teaching import (
     DUPLICATE_OVERLAP,
     MIN_SIDE,
     MODEL_FAILURE,
-    TIMEOUT,
+    SAME_VIEW_SIMILARITY,
     Capture,
     CaptureUpdate,
-    make_example,
+    GlassesConnection,
+    make_closeup,
+    make_fingerprint,
 )
 from zen_glasses.perception.tracker import Box, Tracker, iou, visible_box
 
@@ -101,7 +104,11 @@ class PerceptionPipeline:
         self._everyday_kinds = frozenset(everyday_kinds)
         self._everyday_min_confidence = everyday_min_confidence
         self._items: dict[int, TaughtItem] = {}
-        self._prompts: list[str] | None = []
+        self._encoded_detector = isinstance(detector, Detector)
+        self._prompts: list[str] | None = detector.prompts if self._encoded_detector else []
+        self._prompt_request: tuple[list[str], Capture | None] | None = None
+        self._prompt_thread = False
+        self._prompt_failure: list[str] | None = None
         self._track_ids = count(1)
         self._tracker = Tracker(self._track_ids)
         self.faces: FaceRecognition | None = None
@@ -156,15 +163,75 @@ class PerceptionPipeline:
             if self.detector is None:
                 return
             capture = self._active_capture()
-            capture_kind = (
-                capture.kind if capture is not None and not isinstance(capture, FaceCapture) else None
-            )
+            if isinstance(capture, FaceCapture):
+                capture = None
             try:
-                self._set_prompts(
-                    self._prompt_words((item.kind for item in self._items.values()), capture_kind)
-                )
+                self._request_prompts(self._wanted_prompts(capture), capture)
             except Exception as exc:
                 logger.error("Detector prompt refresh failed: %s", type(exc).__name__)
+
+    def _wanted_prompts(self, capture: Capture | None = None) -> list[str]:
+        return self._prompt_words(
+            (item.kind for item in self._items.values()), capture.kind if capture is not None else None
+        )
+
+    def _request_prompts(
+        self, words: list[str], capture: Capture | None = None, *, cached_only: bool = False
+    ) -> None:
+        if not self._encoded_detector:
+            self._set_prompts(words)
+            return
+        if self.detector.install_prompts(words):
+            self._prompts = words
+            self._prompt_request = None
+            self._prompt_failure = None
+        elif not cached_only and words != self._prompt_failure:
+            request = (words, capture)
+            if request != self._prompt_request:
+                self._prompt_request = request
+            if not self._prompt_thread:
+                self._prompt_thread = True
+                Thread(target=self._encode_prompts, name="detector-words", daemon=True).start()
+        elif cached_only:
+            self._prompt_request = None
+            self._prompt_failure = None
+
+    def _encode_prompts(self) -> None:
+        while True:
+            with self._lock:
+                request = self._prompt_request
+                if request is None:
+                    self._prompt_thread = False
+                    return
+            words, capture = request
+            try:
+                prepared = self.detector.prepare_prompts(words)
+                with self._lock:
+                    if request is not self._prompt_request:
+                        continue
+                    if words != self._wanted_prompts(capture):
+                        self._prompt_request = None
+                        continue
+
+                    def install(words=words, prepared=prepared) -> bool:
+                        if self.detector.install_prompts(words, prepared):
+                            self._prompts = words
+                            return True
+                        return False
+
+                    if capture is None:
+                        install()
+                    elif capture is self._capture:
+                        capture.install_prepared(install)
+                    self._prompt_request = None
+            except Exception as exc:
+                logger.error("Detector word encoding failed: %s", type(exc).__name__)
+                with self._lock:
+                    if request is self._prompt_request:
+                        self._prompt_failure = words
+                        self._prompt_request = None
+                        if capture is not None and capture.kind not in self._prompts:
+                            capture.preparation_failed.set()
 
     def add_item(self, entity_id: int, name: str, kind: str, crops: list[np.ndarray]) -> None:
         """Add RGB examples to every loaded model before exposing the new item."""
@@ -219,7 +286,9 @@ class PerceptionPipeline:
         self, capture: Capture, connection: Event | None, kind: str | None, track_id: int | None
     ) -> None:
         with self._lock:
-            if capture.cancelled.is_set() or (connection is not None and connection.is_set()):
+            if capture.cancelled.is_set() or (
+                connection is not None and connection.is_set() and track_id is not None
+            ):
                 raise ValueError("The headset disconnected. Try again.")
             if track_id is not None:
                 track = self._latest.get(track_id)
@@ -233,8 +302,14 @@ class PerceptionPipeline:
             if kind is None:
                 raise ValueError("Enter a kind for the item.")
             capture.kind = kind
-            capture.registered()
+            capture.matcher_key = self.models[self.active_slot].model_key
+            capture.registered_item()
             self._capture = capture
+            if self._encoded_detector:
+                self._prompt_failure = None
+                self._request_prompts(self._wanted_prompts(capture), capture)
+                if kind not in self._prompts:
+                    capture.before_prompts()
 
     def start_face_capture(
         self, capture: FaceCapture, connection: Event | None, track_id: int | None
@@ -260,7 +335,7 @@ class PerceptionPipeline:
             if self._capture is capture:
                 self._capture = None
                 if refresh and not isinstance(capture, FaceCapture):
-                    self._set_prompts(self._prompt_words(item.kind for item in self._items.values()))
+                    self._request_prompts(self._wanted_prompts(), cached_only=True)
 
     def _active_capture(self) -> Capture | None:
         capture = self._capture
@@ -273,8 +348,9 @@ class PerceptionPipeline:
 
     def process(self, frame: np.ndarray, *, arrived_at: float | None = None) -> FrameResult:
         """Process a BGR picture and return normalized boxes and confirmed names."""
+        started_at = monotonic()
         if arrived_at is None:
-            arrived_at = monotonic()
+            arrived_at = started_at
         with self._lock:
             if self.detector is None or self.active_slot is None:
                 raise ModelNotReady
@@ -282,18 +358,41 @@ class PerceptionPipeline:
             capture = self._active_capture()
             face_capture = capture if isinstance(capture, FaceCapture) else None
             item_capture = capture if face_capture is None else None
+            connection = self._track_connection
             collecting = item_capture is not None and not item_capture.complete.is_set()
+            words = self._wanted_prompts(item_capture)
+            update = None
             if collecting and not item_capture.before_prompts():
-                items = self._recognize(frame, model, None, arrived_at)[0]
-                teaching = CaptureUpdate(item_capture, error=TIMEOUT)
-            else:
-                items, teaching = self._recognize(frame, model, item_capture, arrived_at)
+                update = CaptureUpdate(item_capture, error=item_capture.timeout_message())
+            self._request_prompts(
+                words if update is None else self._wanted_prompts(),
+                item_capture if update is None else None,
+                cached_only=update is not None,
+            )
+            if collecting and update is None:
+                if words == self._prompt_failure and item_capture.kind not in self._prompts:
+                    update = CaptureUpdate(item_capture, error=MODEL_FAILURE)
+                elif item_capture.kind not in self._prompts:
+                    update = CaptureUpdate(item_capture, hint="preparing")
+                else:
+                    item_capture.after_prompts()
+            usable = item_capture if update is None else None
+            items, teaching = self._recognize(frame, model, usable, arrived_at)
+            teaching = update or teaching
             people = []
             if self.faces is not None:
                 people, face_teaching = self.faces.recognize(frame, arrived_at, face_capture)
                 if face_capture is not None:
                     teaching = face_teaching
-            return FrameResult(items, model.name, model.trained_by, teaching, people)
+            if teaching is not None and item_capture is not None:
+                teaching = replace(teaching, frame_ms=(monotonic() - started_at) * 1000)
+                if isinstance(connection, GlassesConnection):
+                    teaching = replace(teaching, connection=connection)
+                else:
+                    teaching = item_capture.record(teaching)
+                    if teaching is not None and teaching.previous_kind is not None:
+                        self._request_prompts(self._wanted_prompts(item_capture), item_capture)
+        return FrameResult(items, model.name, model.trained_by, teaching, people)
 
     def _prompt_words(self, taught_kinds: Iterable[str], capture_kind: str | None = None) -> list[str]:
         words = set(taught_kinds) | self._everyday_kinds
@@ -315,20 +414,17 @@ class PerceptionPipeline:
             by_kind.setdefault(item.kind, set()).add(entity_id)
         capture_kind = capture.kind if capture is not None else None
         prompts = self._prompt_words(by_kind, capture_kind)
-        self._set_prompts(prompts)
-        if not prompts:
+        if not self._prompts and capture is None:
             self._latest.clear()
             self._tracker.update([], [], arrived_at=arrived_at)
             return [], None
-        if capture is not None and not capture.complete.is_set():
-            capture.after_prompts()
 
         height, width = frame.shape[:2]
         visible: list[tuple[Box, str, float | None]] = []
-        for detection in self.detector.detect(frame):
+        for detection in self.detector.detect(frame) if self._prompts else ():
             box = visible_box(detection["box"], width, height)
             kind = detection["prompt"]
-            if box is None or kind not in prompts:
+            if box is None or kind not in self._prompts or kind not in prompts:
                 continue
             everyday_score = detection["conf"] if kind not in by_kind and kind != capture_kind else None
             if everyday_score is None or everyday_score >= self._everyday_min_confidence:
@@ -384,15 +480,66 @@ class PerceptionPipeline:
     def _collect(self, capture, frame, boxes, kinds, ids, width, height) -> CaptureUpdate | None:
         if capture is None or capture.complete.is_set() or capture.cancelled.is_set():
             return None
-        if capture.seconds_left() <= 0:
-            return CaptureUpdate(capture, error=TIMEOUT)
-        box, error = capture.follow(boxes, kinds, ids, width, height)
-        if error is not None:
-            return CaptureUpdate(capture, error=error)
-        if box is None or min(box[2] - box[0], box[3] - box[1]) < MIN_SIDE:
-            return None
+        left = capture.seconds_left()
+        if left <= 0:
+            return CaptureUpdate(capture, error=capture.timeout_message())
+        work = capture.frame_state()
+        kind = work.kind
+        models = self.models_by_key()
+        crops: dict[int, np.ndarray] = {}
+        closeups: dict[int, tuple[bytes, np.ndarray, dict[str, tuple[str, bytes]], np.ndarray]] = {}
+
+        def crop(index: int) -> np.ndarray:
+            if index not in crops:
+                crops[index] = _crop(frame, boxes[index])
+            return crops[index]
+
+        def fingerprint(index: int) -> tuple[bytes, np.ndarray, dict[str, tuple[str, bytes]], np.ndarray]:
+            if index not in closeups:
+                jpeg, rgb = make_closeup(crop(index))
+                # Use one stable model for comparing views even if the live model is switched.
+                key = work.matcher_key
+                model = models[key]
+                blob = make_fingerprint(model, rgb)
+                vector = read_fingerprint(blob, model.gallery.dim)
+                closeups[index] = jpeg, rgb, {key: (model.name, blob)}, vector
+            return closeups[index]
+
+        vector = None
         try:
-            result = make_example(capture, _crop(frame, box), self.models_by_key())
+            index, hint = work.follow(
+                boxes,
+                kinds,
+                ids,
+                width,
+                height,
+                left,
+                lambda candidate: work.identity(fingerprint(candidate)[3]),
+            )
+            if index is None:
+                update = CaptureUpdate(capture, hint=hint)
+            else:
+                x1, y1, x2, y2 = boxes[index]
+                if min(x2 - x1, y2 - y1) < MIN_SIDE:
+                    update = CaptureUpdate(capture, hint="too_small")
+                elif not work.sharp(np.asarray(square_crop(frame, boxes[index], out_size=None)), ids[index]):
+                    update = CaptureUpdate(capture, hint="blurry")
+                else:
+                    jpeg, rgb, fingerprints, candidate = fingerprint(index)
+                    if work.similarity(candidate) >= SAME_VIEW_SIMILARITY:
+                        update = CaptureUpdate(capture, hint="same_view")
+                    else:
+                        for key, model in models.items():
+                            if key not in fingerprints:
+                                fingerprints[key] = (model.name, make_fingerprint(model, rgb))
+                        update = CaptureUpdate(capture, (jpeg, fingerprints))
+                        vector = candidate
         except Exception:
-            return CaptureUpdate(capture, error=MODEL_FAILURE)
-        return result if capture.seconds_left() > 0 else CaptureUpdate(capture, error=TIMEOUT)
+            update = CaptureUpdate(capture, error=MODEL_FAILURE)
+        return replace(
+            update,
+            previous_kind=kind if work.kind != kind else None,
+            following=work,
+            vector=vector,
+            revision=work._revision,
+        )

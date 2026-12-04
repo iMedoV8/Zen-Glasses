@@ -155,8 +155,10 @@ For page work without weights or packages, run `ZEN_DETECTIONS=fake make brain`.
 2. Send `{"name":"My charger","type":"item"}` to `POST /api/enrolments` with the pairing token.
    Add `"kind":"phone charger"` to tell the detector what to look for. If you have a track ID
    from the latest picture, add `track_id` to pick that box.
-3. Keep the same item in view and turn it slowly. Keep lookalikes away. The brain needs
-   10 large, sharp close-ups within 10 seconds of the first processed picture.
+3. Keep the same item on the centre dot and turn it slowly. Keep lookalikes away. The brain
+   needs 10 large, sharp close-ups from different views. It waits while the item is out of
+   view, shows a hint when a picture is skipped, and gives up after 30 seconds without a new
+   close-up or 3 minutes in total. Say "cancel teaching" to stop.
 4. Check `GET /api/enrolments/{id}` with the same token. Once it says `learned`, the name appears
    on the third matching picture in a row. Use `"add_to_existing":true` to add more examples.
 
