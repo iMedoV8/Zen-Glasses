@@ -6,6 +6,9 @@ import { HeadsetView } from "/headset/cards.js";
 const PAIRING_RETRY = 2000;
 const BREAK_AFTER = 10 * 60 * 1000;
 const NOTICE_TIME = 8000;
+const REPLY_TIME = 10000;
+const TEACHING_DONE_TIME = 4000;
+const TEACH_HINT = "Hold an item on the dot · say “this is my …”";
 const CAMERA_ERRORS = {
   NotAllowedError: "Allow the camera in your browser, then press Start.",
   NotFoundError: "No camera was found.",
@@ -27,9 +30,15 @@ let runNumber = 0; // Work that finishes after a newer start or stop is dropped.
 let motionAllowed = false;
 let motionNoticeShown = false;
 let connection = { state: "connecting", reason: "" };
+let wasLive = false;
 let problem = "";
 let notice = "";
 let noticeTimer;
+let latency = NaN;
+let seenMine = false;
+let spoken = null; // The latest reply or reminder: { lead, text, until }.
+let teaching = null;
+let teachingTimer;
 let breakTimer;
 let statusTimer;
 let wakeLock = null;
@@ -62,7 +71,18 @@ function sendPicture(picture) {
 }
 
 function showAnswer(message) {
-  if (message.type !== "detections" && message.type !== "error") return; // Task 404 shows the others.
+  if (message.type === "enrolment") return showTeaching(message);
+  if (message.type === "cloud") return view.showCloud(message.state);
+  if (message.type === "reminder") {
+    view.showReminder(message.trigger?.id, message.text);
+    spoken = { lead: { icon: "bell", text: message.trigger?.name ?? "Reminder" }, text: message.text, until: performance.now() + NOTICE_TIME };
+    return showStatus();
+  }
+  if (message.type === "assistant") {
+    spoken = { lead: { icon: "speech", text: "Zen" }, text: message.reply, until: performance.now() + REPLY_TIME };
+    return showStatus();
+  }
+  if (message.type !== "detections" && message.type !== "error") return;
   const picture = sender.answer(message);
   if (picture) live.answered();
   if (message.type === "error") {
@@ -70,9 +90,33 @@ function showAnswer(message) {
     problem = message.code === "MODEL_NOT_READY" ? "Getting ready…" : message.message;
   } else if (picture) {
     problem = "";
-    view.showDetections(message.items, picture);
+    latency = message.latency_ms;
+    if (view.showDetections(message.items, picture)) seenMine = true;
   }
   showStatus();
+}
+
+function showTeaching(message) {
+  window.clearTimeout(teachingTimer);
+  teaching = message;
+  view.showTeaching(message);
+  if (message.status === "learned" || message.status === "failed") {
+    if (message.status === "learned") seenMine = true;
+    teachingTimer = window.setTimeout(() => {
+      teaching = null;
+      view.showTeaching(null);
+    }, TEACHING_DONE_TIME);
+  }
+}
+
+async function showModel() {
+  try {
+    const answer = await (await request("/api/models")).json();
+    const active = answer.models?.find((model) => model.slot === answer.object_model);
+    view.showModel(active?.trained_by ?? null);
+  } catch {
+    view.showModel(null);
+  }
 }
 
 function cameraChanged(isOn) {
@@ -83,13 +127,29 @@ function cameraChanged(isOn) {
 
 function showStatus() {
   if (!running) return;
-  const names = { connecting: "Connecting…", reconnecting: "Reconnecting…" };
-  view.showConnection(names[connection.state] ?? `Connected · ${sender.fps().toFixed(1)} fps`);
+  const open = connection.state === "open";
+  if (open) wasLive = true;
+  view.showLink(open ? "live" : wasLive ? "off" : "connecting", sender.fps(), latency);
+  // Labels disappear at once when the laptop is lost, so nothing out of date stays (Decision 22).
+  const lost = !open && wasLive;
+  view.showAlert(lost ? "Connection lost" : "", lost ? connection.reason || "Reconnecting… labels paused" : "");
+
+  const now = performance.now();
+  if (spoken && spoken.until < now) spoken = null;
   const portrait = !mono && window.innerHeight > window.innerWidth;
-  const text = portrait ? "Turn the phone sideways." : connection.reason || problem || notice;
-  view.showMessage(text);
+  let text = "";
+  let lead = null;
+  if (portrait) text = "Turn the phone sideways.";
+  else if (lost) text = "";
+  else if (!open) text = connection.reason || "Connecting to the laptop…";
+  else if (problem) text = problem;
+  else if (spoken) ({ text, lead } = spoken);
+  else if (notice) text = notice;
+  else if (!seenMine && !teaching) text = TEACH_HINT;
+  view.showMessage(text, lead);
   // Screen readers read this one. The two pictures cover it.
-  if (pageMessage.textContent !== text) pageMessage.textContent = text;
+  const said = lost ? "Connection lost. Reconnecting." : lead ? `${lead.text}: ${text}` : text;
+  if (pageMessage.textContent !== said) pageMessage.textContent = said;
 }
 
 function showNotice(text) {
@@ -154,6 +214,7 @@ async function begin() {
   breakTimer = window.setTimeout(() => showNotice("10 minutes so far. Take a short break."), BREAK_AFTER);
   statusTimer = window.setInterval(showStatus, 500);
   keepAwake(number);
+  showModel();
   live.start();
 }
 
@@ -164,8 +225,15 @@ function stop() {
   window.clearTimeout(breakTimer);
   window.clearInterval(statusTimer);
   window.removeEventListener("devicemotion", noteMotion);
+  window.clearTimeout(teachingTimer);
   notice = "";
   problem = "";
+  wasLive = false;
+  latency = NaN;
+  spoken = null;
+  teaching = null;
+  view.showTeaching(null);
+  view.showAlert("");
   live.stop();
   sender.stop();
   view.clear();
