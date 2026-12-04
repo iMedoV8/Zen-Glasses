@@ -10,6 +10,7 @@ const NOTICE_TIME = 8000;
 const REPLY_TIME = 10000;
 const TEACHING_DONE_TIME = 4000;
 const TEACH_HINT = "Hold an item on the dot · say “Hey Zen, this is my …”";
+const SPEECH_UNAVAILABLE = "Voice: laptop speech model not ready";
 const CAMERA_ERRORS = {
   NotAllowedError: "Allow the camera in your browser, then press Start.",
   NotFoundError: "No camera was found.",
@@ -39,7 +40,7 @@ let latency = NaN;
 let seenMine = false;
 let spoken = null; // The latest reply or reminder: { lead, text, until }.
 let micState = "off";
-let heardText = "";
+let warnedSpeechUnavailable = false;
 let teaching = null;
 let teachingTimer;
 let breakTimer;
@@ -72,6 +73,7 @@ function saveFit(fit) {
 }
 
 const view = new HeadsetView(root, document.querySelector("#headset-eye"), mono);
+const fitVoice = root.querySelectorAll("[data-fit-voice]");
 let fit = loadFit();
 let fitOpen = false;
 view.setFit(fit);
@@ -100,14 +102,23 @@ const voice = new Voice({
     view.showMic(state);
     showStatus();
   },
-  heard(text) {
-    heardText = text;
-  },
   reply(answer) {
-    const said = heardText ? `\u201c${heardText}\u201d` : "Zen";
-    spoken = { lead: { icon: heardText ? "mic" : "speech", text: said }, text: answer.reply, until: performance.now() + REPLY_TIME };
-    heardText = "";
+    const said = answer.heard ? `\u201c${answer.heard}\u201d` : "Zen";
+    spoken = { lead: { icon: answer.heard ? "mic" : "speech", text: said }, text: answer.reply, until: performance.now() + REPLY_TIME };
     showStatus();
+  },
+  diagnostics({ heard, wakes, uploadErrors, dropped }, speechUnavailable) {
+    const wakeCount = `${wakes} ${wakes === 1 ? "wake" : "wakes"}`;
+    const errorCount = `${uploadErrors} ${uploadErrors === 1 ? "error" : "errors"}`;
+    const text = speechUnavailable ? SPEECH_UNAVAILABLE :
+      `Voice: ${heard} heard · ${wakeCount} · ${errorCount} · ${dropped} dropped`;
+    for (const eye of fitVoice) {
+      if (eye.textContent !== text) eye.textContent = text;
+    }
+    if (speechUnavailable && !warnedSpeechUnavailable) {
+      warnedSpeechUnavailable = true;
+      showNotice(SPEECH_UNAVAILABLE);
+    }
   },
   problem: (text) => showNotice(text),
 });
@@ -190,10 +201,11 @@ function showStatus() {
   let lead = null;
   if (portrait) text = "Turn the phone sideways.";
   else if (lost) text = "";
+  else if (micState === "needs-tap") text = "Tap to turn the mic back on";
   else if (!open) text = connection.reason || "Connecting to the laptop…";
+  else if (notice === SPEECH_UNAVAILABLE) text = notice;
   else if (problem) text = problem;
-  else if (micState === "awake") ({ text, lead } = { text: "Listening\u2026", lead: { icon: "mic", text: heardText ? `\u201c${heardText}\u201d` : "Say a command" } });
-  else if (micState === "sending" && heardText) ({ text, lead } = { text: "\u2026", lead: { icon: "mic", text: `\u201c${heardText}\u201d` } });
+  else if (micState === "awake") ({ text, lead } = { text: "Listening\u2026", lead: { icon: "mic", text: "Say a command" } });
   else if (spoken) ({ text, lead } = spoken);
   else if (notice) text = notice;
   else if (!seenMine && !teaching) text = TEACH_HINT;
@@ -295,7 +307,6 @@ function stop() {
   view.showMessage("");
   camera.stop();
   voice.stop();
-  heardText = "";
   wakeLock?.release().catch(() => {});
   wakeLock = null;
 }
@@ -345,6 +356,7 @@ for (const name of ["pointerup", "pointercancel", "pointerleave"]) {
 }
 root.addEventListener("click", (event) => {
   const action = event.target.closest?.("[data-action]")?.dataset.action;
+  if (micState === "needs-tap" && (action || held || fitOpen)) voice.unlock();
   if (action) {
     const steps = {
       "spacing-down": () => (fit.mm = Math.max(50, fit.mm - 1)),
