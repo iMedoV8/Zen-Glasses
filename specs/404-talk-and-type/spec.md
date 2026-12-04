@@ -43,3 +43,20 @@ The wearer talks to the glasses without touching anything: they say **"Hey Zen, 
 
 - Typing on the headset page, the memory page's talk button, and a Bluetooth clicker (rest of task 404).
 - Measuring "spoken command → reply" against the 3-second speed target on the demo laptop; reported when measured.
+
+## Follow-up: hear "Hey Zen" every time (team lead, 2026-12-04)
+
+**Why.** In the live test "Hey Zen" was often not heard. Research found four causes: the page throws away speech while a clip is uploading or Zen is speaking; quiet speech never becomes a clip (fixed loudness floor 0.02, 0.12 s of loud sound in a row); the laptop's speech model gets no hint to expect "Zen"; after the screen locks the microphone can stay off while the page still says it listens. A miss also looks the same as a failed upload or a missing model.
+
+**Brain (this branch).**
+1. Wake clips use their own transcription call with a hint for "Hey Zen" (`hotwords` or `initial_prompt`, whichever does better on the test clips) and voice-activity filtering. Commands keep the current call.
+2. The wake phrase list grows only with mishearings seen in those clips, each with a test of a near miss that must not wake.
+3. When the local speech model is not ready, `/api/assistant/listen` says so (`"speech": "unavailable"`) instead of looking like a miss.
+
+**Headset page (`task/404-talk-page`).**
+4. Speech is never dropped: up to 3 clips wait in memory and are sent in order. A clip that starts within 7 seconds of a wake-only answer goes to the command route. The queue is emptied on stop or when the page is hidden.
+5. The loudness cutoff follows the measured background noise, with a lower floor, and one quiet moment inside a word does not end it.
+6. The microphone recovers after a lock or interruption; if Safari needs a tap, the strip says "Tap to turn the mic back on".
+7. The Fit panel shows counts for this session only: clips heard, wakes found, upload errors and dropped clips. No audio or words are kept.
+
+Privacy is unchanged: the wake check stays on the laptop; speech without the wake phrase is still dropped, never sent to the cloud, logged or kept.
