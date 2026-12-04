@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="same-origin">
+  <title>Zen Glasses · Mission control</title>
+  <link rel="stylesheet" href="/css/fonts.css">
+  <link rel="stylesheet" href="/audience/audience.css">
+  <script type="module" src="/audience/audience.js"></script>
+</head>
+<body class="mission">
+  <header class="mc-bar">
+    <p class="mc-wordmark">Zen Glasses</p>
+    <p class="mc-tally" data-tally data-state="off"><span class="mc-dot" aria-hidden="true"></span><span data-tally-text>Waiting for the phone</span></p>
+    <p class="mc-phone" data-phone>
+      <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="6" y="2.5" width="8" height="15" rx="1.8"/></svg>
+      <span data-phone-text>No phone yet</span>
+    </p>
+    <div class="mc-switch" role="group" aria-label="Which item model names your things">
+      <button type="button" data-model-slot="trained" aria-pressed="false">A · OURS <span>(trained by us)</span></button>
+      <button type="button" data-model-slot="untrained" aria-pressed="false">B · PRETRAINED</button>
+    </div>
+    <button type="button" class="mc-cloud" data-cloud aria-pressed="false">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 15.5h8.5a3.5 3.5 0 0 0 .4-7A5 5 0 0 0 5.2 9.6 3 3 0 0 0 6 15.5Z"/></svg>
+      <span data-cloud-text>Cloud on</span>
+    </button>
+  </header>
+
+  <main class="mc-grid">
+    <section class="mc-left">
+      <div class="mc-view" data-view>
+        <img class="mc-picture" data-picture alt="What the helmet camera sees now">
+        <div class="mc-boxes" data-boxes aria-hidden="true"></div>
+        <p class="mc-chip"><strong>HELMET VIEW · MIRROR</strong> <span data-frame>no picture yet</span></p>
+        <div class="mc-empty" data-empty>
+          <p class="mc-empty-title">Waiting for the helmet</p>
+          <p>Open the headset page on the phone and press Start. The camera picture and its boxes appear here.</p>
+        </div>
+        <div class="mc-teach" data-teaching hidden>
+          <p class="mc-teach-title" data-teaching-title>TEACHING</p>
+          <p class="mc-teach-count"><span class="mc-ticks" data-teaching-ticks></span><span data-teaching-number></span></p>
+          <p class="mc-teach-note" data-teaching-note></p>
+        </div>
+      </div>
+
+      <div class="mc-talk">
+        <div class="mc-said" data-said aria-live="polite">
+          <p class="mc-said-lead">Try typing a command below, or say “Hey Zen …” to the phone.</p>
+        </div>
+        <form class="mc-form" data-form>
+          <label class="mc-visually-hidden" for="mc-input">Command</label>
+          <input id="mc-input" name="text" maxlength="500" autocomplete="off" placeholder="Type a command, e.g. “this is my bottle”" data-input>
+          <button type="submit" aria-label="Send">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10h13M11 5l5 5-5 5"/></svg>
+          </button>
+        </form>
+      </div>
+    </section>
+
+    <aside class="mc-side">
+      <section class="mc-panel">
+        <h2>In view now</h2>
+        <ul class="mc-list" data-in-view><li class="mc-muted">Nothing yet</li></ul>
+      </section>
+      <section class="mc-panel">
+        <h2>Today</h2>
+        <ul class="mc-list mc-today" data-today><li class="mc-muted">No sightings yet today</li></ul>
+      </section>
+      <section class="mc-panel">
+        <h2>Reminders</h2>
+        <ul class="mc-list" data-reminders><li class="mc-muted">No reminders</li></ul>
+      </section>
+      <section class="mc-panel">
+        <h2>Models</h2>
+        <ul class="mc-models" data-models>
+          <li data-trained-by="us"><strong>Our item model</strong><span data-model-ours>trained by us</span></li>
+          <li><strong>Object detector</strong><span>YOLO-World · pretrained</span></li>
+          <li><strong>Faces</strong><span>YuNet + SFace · pretrained</span></li>
+        </ul>
+      </section>
+    </aside>
+  </main>
+  <p class="mc-visually-hidden" role="status" aria-live="polite" data-status></p>
+</body>
+</html>
