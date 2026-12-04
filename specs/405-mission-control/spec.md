@@ -2,7 +2,7 @@
 
 > **In short.** `/audience/` on the laptop mirrors the helmet camera with its boxes, lists what is in view, today's sightings, reminders and models, and has the A/B model switch, the cloud switch and a command box. This spec records the page and its first follow-up: making the mirror smooth.
 
-Requirements: `audience-mirror` and the screens in [docs/design.md](../../docs/design.md) (approved still for mission control). Privacy: the mirror stays on the laptop (`privacy-stays-on-laptop`).
+Requirements: `screen-audience-mirror` and the screens in [docs/design.md](../../docs/design.md) (approved still for mission control). Privacy: the mirror stays on the laptop (`privacy-stays-on-laptop`).
 
 ## Follow-up: smooth mirror (team lead, 2026-12-04)
 
