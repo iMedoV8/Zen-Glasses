@@ -29,7 +29,10 @@ dependencies = [
 voice = [
     "faster-whisper>=1.2.1",
     "httpx>=0.29.0",
+    "mlx-lm>=0.28 ; sys_platform == 'darwin'",
+    "parakeet-mlx>=0.4 ; sys_platform == 'darwin'",
     "python-dotenv>=1.2.4",
+    "sherpa-onnx>=1.12 ; sys_platform == 'darwin'",
 ]
 
 [build-system]
