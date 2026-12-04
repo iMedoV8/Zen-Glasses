@@ -730,6 +730,16 @@
   line-height: 1.2;
 }
 
+/* Voice counts for this session only: helps check "Hey Zen" in the box. */
+.helmet-fit-voice {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 0.78em;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  text-align: center;
+}
+
 .helmet-fit .helmet-fit-done {
   border-color: var(--sure);
   background: var(--sure);
