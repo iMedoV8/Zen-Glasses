@@ -331,6 +331,7 @@ def test_faces_name_if_sure_mixed_saves_share_the_full_near_list_and_continue_af
                     "entity_id": None,
                     "label": None,
                     "type": "person",
+                    "kind": None,
                     "confidence": 0,
                     "state": "unknown",
                     "box": [0.8, 0.5, 1, 1],

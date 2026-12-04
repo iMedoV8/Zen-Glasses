@@ -254,6 +254,7 @@ def test_faces_learn_on_naming_people_read_failure_keeps_starting_services(tmp_p
 @pytest.mark.parametrize("state", ["ready", "YuNet", "SFace", "no pipeline"])
 def test_faces_startup_main_keeps_other_services_available(tmp_path, monkeypatch, capsys, state):
     data = tmp_path / "memory"
+    monkeypatch.chdir(tmp_path)
     for file, variable in (("cert.pem", "ZEN_SSL_CERTFILE"), ("key.pem", "ZEN_SSL_KEYFILE")):
         path = tmp_path / file
         path.touch()
@@ -271,7 +272,9 @@ def test_faces_startup_main_keeps_other_services_available(tmp_path, monkeypatch
     pipeline = None if state == "no pipeline" else _pipeline(faces=False)
     calls = []
 
-    def load_objects():
+    def load_objects(*, everyday_kinds, everyday_min_confidence):
+        assert "cup" in everyday_kinds
+        assert everyday_min_confidence == 0.3
         return pipeline
 
     def load_face_assets(folder):
@@ -552,6 +555,7 @@ def test_faces_strangers_unknown_saves_nothing(tmp_path, monkeypatch, caplog, be
                     "entity_id": None,
                     "label": None,
                     "type": "person",
+                    "kind": None,
                     "confidence": 0,
                     "state": "unknown",
                     "box": [0.5, 0.5, 1, 1],

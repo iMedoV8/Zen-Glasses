@@ -30,11 +30,14 @@ class Embedder:
 
 
 class Detector:
+    def __init__(self, kind="bottle"):
+        self.kind = kind
+
     def set_prompts(self, prompts):
-        assert prompts == ["bottle"]
+        assert prompts == [self.kind]
 
     def detect(self, frame):
-        return [{"box": (0, 0, 8, 8), "prompt": "bottle", "conf": 0.9}]
+        return [{"box": (0, 0, 8, 8), "prompt": self.kind, "conf": 0.9}]
 
 
 @pytest.fixture
@@ -100,6 +103,61 @@ class Session:
 
     def socket(self, role="glasses"):
         return Socket(self.app, self.token, role)
+
+
+def test_mine_find_objects_live_everyday_has_no_sighting_or_reminder(tmp_path, monkeypatch, pipeline):
+    from zen_glasses.memory.store import MemoryStore
+
+    everyday = PerceptionPipeline(Detector("cup"), pipeline.models, everyday_kinds=("cup",))
+    worker = live._FrameWorker(everyday)
+    monkeypatch.setattr(live, "_FrameWorker", lambda _: worker)
+    now = [0.0]
+    monkeypatch.setattr(live, "monotonic", lambda: now[0])
+
+    async def run():
+        with MemoryStore(tmp_path) as store:
+            cup = store.add_entity("My cup", "item", kind="cup")
+            reminder = store.create_reminder(cup.id, "Bring the cup")
+            codes = []
+            pairing = Pairing(announce=codes.append)
+            settings = load_settings().model_copy(update={"detections": "real"})
+            app = create_app(settings, pairing, pipeline=everyday, store=store, reminder_clock=lambda: 0)
+            token = pairing.pair(codes[0])
+            async with app.router.lifespan_context(app), Socket(app, token, "glasses") as headset:
+                for frame_id in range(3):
+                    now[0] = float(frame_id)
+                    headset.frame(frame_id)
+                    message = await headset.receive()
+                    assert (message["type"], message["frame_id"]) == ("detections", frame_id)
+                    (item,) = message["items"]
+                    assert (item["state"], item["kind"], item["confidence"]) == ("everyday", "cup", 0.9)
+                    assert item["entity_id"] is None and item["label"] is None
+                    await asyncio.wait_for(worker.job, 3)
+                assert headset.outgoing.empty()
+                reminders = app.state.reminders
+                await asyncio.wait_for(asyncio.wrap_future(reminders.memory.submit(lambda: None)), 3)
+                assert not reminders.engine._last_confirmed
+                assert store.list_sightings() == []
+                assert store.list_reminders("pending") == [reminder]
+
+    asyncio.run(run())
+
+
+def test_mine_find_objects_live_preserves_a_sixty_character_taught_kind(pipeline):
+    kind = "a" * 60
+    long_kind_pipeline = PerceptionPipeline(Detector(kind), pipeline.models)
+    long_kind_pipeline.add_item(2, "My item", kind, [np.zeros((8, 8, 3), dtype=np.uint8)])
+
+    async def run():
+        session = Session(long_kind_pipeline)
+        async with session.client, session.socket() as headset:
+            headset.frame(1)
+            message = await headset.receive()
+            assert message["type"] == "detections"
+            (item,) = message["items"]
+            assert item["kind"] == kind
+
+    asyncio.run(run())
 
 
 def test_mine_model_switch_routes_require_token_and_list_loaded_models(pipeline):

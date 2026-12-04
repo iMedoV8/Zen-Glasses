@@ -57,6 +57,134 @@ def teach(pipeline, frame, entity=1, name="Ahmed's bottle", kind="bottle"):
     pipeline.add_item(entity, name, kind, [crop])
 
 
+def everyday_pipeline():
+    from zen_glasses.perception.matcher import ObjectMatcher
+    from zen_glasses.perception.pipeline import PerceptionPipeline
+
+    class EverydayDetector:
+        prompts = ()
+        detections = ()
+
+        def set_prompts(self, prompts):
+            self.prompts = prompts
+
+        def detect(self, frame):
+            return [
+                {"box": box, "prompt": kind, "conf": score}
+                for kind, box, score in self.detections
+                if kind in self.prompts
+            ]
+
+    class CountingEmbedder(ColourEmbedder):
+        calls = 0
+
+        def embed(self, crops):
+            self.calls += 1
+            return super().embed(crops)
+
+    detector = EverydayDetector()
+    embedder = CountingEmbedder("zen-ft")
+    model = ObjectMatcher(embedder, 0.8, "us", "cpu", "item-key")
+    pipeline = PerceptionPipeline(detector, {"trained": model}, everyday_kinds=("cup", "bottle"))
+    return pipeline, detector, embedder
+
+
+def test_mine_find_objects_everyday_kind_without_teaching_keeps_its_track(frame):
+    pipeline, detector, _ = everyday_pipeline()
+    detector.detections = [("cup", (0, 0, 10, 10), 0.8)]
+
+    (first,) = pipeline.process(frame).items
+    (second,) = pipeline.process(frame).items
+
+    assert detector.prompts == ["bottle", "cup"]
+    assert (first.kind, first.everyday, first.entity_id, first.label) == ("cup", True, None, None)
+    assert first.confidence == 0.8
+    assert first.track_id == second.track_id
+
+
+def test_mine_find_objects_everyday_cutoff_includes_equal_score(frame):
+    pipeline, detector, _ = everyday_pipeline()
+    detector.detections = [("cup", (0, 0, 10, 10), 0.29), ("bottle", (10, 0, 20, 10), 0.3)]
+
+    (item,) = pipeline.process(frame).items
+
+    assert (item.kind, item.everyday, item.confidence) == ("bottle", True, 0.3)
+
+
+def test_mine_find_objects_everyday_detections_skip_the_embedder(frame):
+    pipeline, detector, embedder = everyday_pipeline()
+    detector.detections = [("cup", (0, 0, 10, 10), 0.8), ("bottle", (10, 0, 20, 10), 0.9)]
+
+    assert len(pipeline.process(frame).items) == 2
+    assert embedder.calls == 0
+
+
+def test_mine_find_objects_taught_kind_matches_in_merged_prompts(frame):
+    pipeline, detector, _ = everyday_pipeline()
+    teach(pipeline, frame)
+    teach(pipeline, frame, 2, "My bag", "bag")
+    detector.detections = [("bottle", (0, 0, 10, 10), 0.2), ("cup", (10, 0, 20, 10), 0.9)]
+
+    results = [pipeline.process(frame).items for _ in range(3)]
+
+    assert detector.prompts == ["bag", "bottle", "cup"]
+    assert [items[0].entity_id for items in results] == [None, None, 1]
+    bottle, cup = results[-1]
+    assert (bottle.kind, bottle.everyday, bottle.label, bottle.confidence) == (
+        "bottle",
+        False,
+        "Ahmed's bottle",
+        1.0,
+    )
+    assert cup.everyday and cup.entity_id is None
+
+
+def test_mine_find_objects_capture_prefers_its_everyday_kind(sharp_picture):
+    from zen_glasses.perception.teaching import Capture
+
+    pipeline, detector, embedder = everyday_pipeline()
+    capture = Capture(lambda: 0)
+    pipeline.start_capture(capture, None, "cup", None)
+    target = (20, 20, 120, 120)
+    detector.detections = [
+        ("bottle", target, 0.9),
+        ("cup", target, 0.2),
+        ("bottle", (130, 20, 230, 120), 0.8),
+    ]
+
+    result = pipeline.process(sharp_picture)
+
+    assert detector.prompts == ["bottle", "cup"]
+    assert [(item.kind, item.everyday) for item in result.items] == [("cup", False), ("bottle", True)]
+    assert result.teaching.example is not None and result.teaching.error is None
+    assert capture.box == target and embedder.calls == 1
+    detector.detections = [("bottle", target, 0.9)]
+    assert pipeline.process(sharp_picture).teaching is None
+    assert embedder.calls == 1
+
+
+def test_mine_find_objects_everyday_prompts_survive_forget_and_clear_capture(frame):
+    from zen_glasses.perception.teaching import Capture
+
+    pipeline, detector, _ = everyday_pipeline()
+    teach(pipeline, frame)
+    teach(pipeline, frame, 2, "My bag", "bag")
+    capture = Capture(lambda: 0)
+    pipeline.start_capture(capture, None, "keys", None)
+    pipeline.refresh_prompts()
+    assert detector.prompts == ["bag", "bottle", "cup", "keys"]
+
+    pipeline.forget(None)
+    pipeline.refresh_prompts()
+    assert detector.prompts == ["bottle", "cup", "keys"]
+
+    pipeline.clear_capture(capture)
+    assert detector.prompts == ["bottle", "cup"]
+    detector.detections = [("bottle", (0, 0, 10, 10), 0.8)]
+    (item,) = pipeline.process(frame).items
+    assert item.everyday and item.label is None and item.entity_id is None
+
+
 def test_mine_find_objects_only_taught_kinds_and_prompt_changes(pipeline_setup, frame):
     pipeline, detector, _ = pipeline_setup
     assert pipeline.process(frame).items == []

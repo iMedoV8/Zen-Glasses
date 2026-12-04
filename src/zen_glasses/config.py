@@ -3,7 +3,7 @@
 import os
 from ipaddress import IPv6Address
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 # Other parts of the project read these; they are not brain settings.
 NOT_SETTINGS = {"ZEN_DEVICE", "ZEN_CLOUD_API_KEY"}
 APP_CONFIG = Path(__file__).resolve().parents[2] / "configs" / "app.yaml"
+EverydayKind = Annotated[str, Field(min_length=1, max_length=40, pattern=r"^[\p{L} -]+$")]
 
 
 class BrainSettings(BaseModel):
@@ -28,6 +29,22 @@ class BrainSettings(BaseModel):
     data_dir: str = Field(default="data", min_length=1)
     face_threshold: float = Field(default=0.363, gt=0, le=1, allow_inf_nan=False)
     cloud_enabled: bool = True
+    everyday_kinds: tuple[EverydayKind, ...] = Field(default=(), max_length=30)
+    everyday_min_confidence: float = Field(default=0.3, gt=0, le=1, allow_inf_nan=False)
+
+    @field_validator("everyday_kinds", mode="before")
+    @classmethod
+    def normalize_everyday_kinds(cls, kinds: object) -> object:
+        if isinstance(kinds, (list, tuple)):
+            return tuple(kind.strip().lower() if isinstance(kind, str) else kind for kind in kinds)
+        return kinds
+
+    @field_validator("everyday_kinds")
+    @classmethod
+    def unique_everyday_kinds(cls, kinds: tuple[str, ...]) -> tuple[str, ...]:
+        if len(kinds) != len(set(kinds)):
+            raise ValueError("everyday kinds must be unique")
+        return kinds
 
     @field_validator("host")
     @classmethod

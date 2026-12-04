@@ -5,6 +5,59 @@ import pytest
 from zen_glasses.config import load_settings
 
 
+def test_mine_find_objects_loads_everyday_settings_from_app_yaml():
+    settings = load_settings()
+    assert settings.everyday_kinds == tuple(
+        "bottle, cup, phone, laptop, keyboard, computer mouse, keys, wallet, book, backpack, "
+        "glasses, headphones, remote control, pen, watch, scissors, chair, plant".split(", ")
+    )
+    assert settings.everyday_min_confidence == 0.3
+
+
+def test_mine_find_objects_normalizes_everyday_kinds(tmp_path):
+    import yaml
+
+    from zen_glasses.config import APP_CONFIG
+
+    values = yaml.safe_load(APP_CONFIG.read_text(encoding="utf-8"))
+    values["everyday_kinds"] = ["  CUP ", "Remote-Control"]
+    config = tmp_path / "app.yaml"
+    config.write_text(yaml.safe_dump(values), encoding="utf-8")
+    assert load_settings(config).everyday_kinds == ("cup", "remote-control")
+
+
+@pytest.mark.parametrize(
+    "kinds",
+    [["cup;rm"], [""], ["a" * 41], ["cup", " CUP "], ["a" * n for n in range(1, 32)], [3]],
+    ids=["punctuation", "empty", "too-long", "duplicate", "too-many", "non-string"],
+)
+def test_mine_find_objects_rejects_invalid_everyday_kinds(tmp_path, kinds):
+    import yaml
+
+    from zen_glasses.config import APP_CONFIG
+
+    values = yaml.safe_load(APP_CONFIG.read_text(encoding="utf-8"))
+    values["everyday_kinds"] = kinds
+    config = tmp_path / "app.yaml"
+    config.write_text(yaml.safe_dump(values), encoding="utf-8")
+    with pytest.raises(ValueError, match=r"everyday_kinds: (?!Extra inputs)"):
+        load_settings(config)
+
+
+@pytest.mark.parametrize("value", [0, 1.01, "0.3", True], ids=["zero", "above-one", "string", "bool"])
+def test_mine_find_objects_rejects_invalid_everyday_confidence(tmp_path, value):
+    import yaml
+
+    from zen_glasses.config import APP_CONFIG
+
+    values = yaml.safe_load(APP_CONFIG.read_text(encoding="utf-8"))
+    values["everyday_min_confidence"] = value
+    config = tmp_path / "app.yaml"
+    config.write_text(yaml.safe_dump(values), encoding="utf-8")
+    with pytest.raises(ValueError, match=r"everyday_min_confidence: (?!Extra inputs)"):
+        load_settings(config)
+
+
 def test_reliable_demo_twice_app_yaml_loads():
     settings = load_settings()
     assert IPv4Address(settings.host).is_unspecified

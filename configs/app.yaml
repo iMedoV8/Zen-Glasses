@@ -10,3 +10,5 @@ detections: real  # fake: example detections for building the pages without mode
 data_dir: data  # private local memory; ignored by git
 face_threshold: 0.363  # starting cosine similarity cutoff; unmeasured with our camera
 cloud_enabled: true  # allow cloud use when the wearer asks and a client is available
+everyday_kinds: [bottle, cup, phone, laptop, keyboard, computer mouse, keys, wallet, book, backpack, glasses, headphones, remote control, pen, watch, scissors, chair, plant]
+everyday_min_confidence: 0.3  # detector score needed to show an everyday object
