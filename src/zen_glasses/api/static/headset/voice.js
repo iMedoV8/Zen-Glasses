@@ -357,6 +357,10 @@ export class Voice {
     }
   }
 
+  get isSpeaking() {
+    return Boolean(this.speech);
+  }
+
   stopSpeech() {
     if (!this.speech) return;
     window.clearTimeout(this.speechTimer);

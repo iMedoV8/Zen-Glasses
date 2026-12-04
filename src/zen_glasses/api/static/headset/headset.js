@@ -9,6 +9,8 @@ const BREAK_AFTER = 10 * 60 * 1000;
 const NOTICE_TIME = 8000;
 const REPLY_TIME = 10000;
 const TEACHING_DONE_TIME = 4000;
+const TEACH_HINT_STEADY = 800;
+const TEACH_HINT_COOLDOWN = 4000;
 const TEACH_HINT = "Hold an item on the dot · say “Hey Zen, this is my …”";
 const SPEECH_UNAVAILABLE = "Voice: laptop speech model not ready";
 const CAMERA_ERRORS = {
@@ -43,6 +45,10 @@ let micState = "off";
 let warnedSpeechUnavailable = false;
 let teaching = null;
 let teachingTimer;
+let teachingHintTimer;
+let lastSpokenHint;
+let lastSpokenHintAt = -Infinity;
+let teachingResultId = null;
 let breakTimer;
 let statusTimer;
 let modelTimer;
@@ -157,16 +163,49 @@ function showAnswer(message) {
 }
 
 function showTeaching(message) {
+  const previous = teaching;
+  const sameEnrolment = previous && previous.id === message.id;
+  if (!sameEnrolment) resetTeachingHints();
+  if (teachingResultId !== message.id) teachingResultId = null;
+
   window.clearTimeout(teachingTimer);
   teaching = message;
   view.showTeaching(message);
   if (message.status === "learned" || message.status === "failed") {
+    resetTeachingHints();
+    // Keep the result ID after the panel hides so a late copy stays silent.
+    if (teachingResultId !== message.id) {
+      teachingResultId = message.id;
+      if (message.message && !voice.isSpeaking) voice.speak(message.message);
+    }
     if (message.status === "learned") seenMine = true;
     teachingTimer = window.setTimeout(() => {
       teaching = null;
       view.showTeaching(null);
     }, TEACHING_DONE_TIME);
+    return;
   }
+
+  const hint = message.status === "collecting" ? message.hint : null;
+  // Repeated progress messages for the same hint leave its timer in place.
+  if (hint && sameEnrolment && previous.status === "collecting" && hint === previous.hint) return;
+  window.clearTimeout(teachingHintTimer);
+  if (!hint || hint === lastSpokenHint) return;
+
+  const delay = Math.max(TEACH_HINT_STEADY, lastSpokenHintAt + TEACH_HINT_COOLDOWN - performance.now());
+  teachingHintTimer = window.setTimeout(() => {
+    const text = teaching.message;
+    if (!text || voice.isSpeaking) return;
+    lastSpokenHint = hint;
+    lastSpokenHintAt = performance.now();
+    voice.speak(text);
+  }, delay);
+}
+
+function resetTeachingHints() {
+  window.clearTimeout(teachingHintTimer);
+  lastSpokenHint = undefined;
+  lastSpokenHintAt = -Infinity;
 }
 
 async function showModel() {
@@ -293,6 +332,8 @@ function stop() {
   window.clearInterval(modelTimer);
   window.removeEventListener("devicemotion", noteMotion);
   window.clearTimeout(teachingTimer);
+  resetTeachingHints();
+  teachingResultId = null;
   notice = "";
   problem = "";
   wasLive = false;

@@ -23,6 +23,7 @@ async function headset({ sampleRate = 48000, blocked = false, page = false } = {
   const messages = [];
   let processor;
   let audio;
+  let receive;
   let now = 1000;
 
   class Track extends EventTarget {
@@ -137,7 +138,10 @@ async function headset({ sampleRate = 48000, blocked = false, page = false } = {
       "/headset/voice.js": voiceModule,
       "/js/live.js": fake({
         LiveConnection: class {
-          constructor(_path, handlers) { this.handlers = handlers; }
+          constructor(_path, handlers) {
+            this.handlers = handlers;
+            receive = handlers.message;
+          }
           start() { this.handlers.changed("open", ""); }
           stop() {}
         },
@@ -199,6 +203,7 @@ async function headset({ sampleRate = 48000, blocked = false, page = false } = {
 
   return {
     voice, requests, states, diagnostics, replies, spoken, tracks, fit, messages,
+    receive,
     audio: () => audio,
     blockResume: (value) => { blocked = value; },
     time: () => now,
@@ -215,6 +220,154 @@ async function headset({ sampleRate = 48000, blocked = false, page = false } = {
     tap: () => root.dispatchEvent(new Event("click")),
   };
 }
+
+const collecting = (hint, message) => ({
+  type: "enrolment", id: "en_8f2", status: "collecting", collected: 3, wanted: 10, hint, message,
+});
+
+const closer = collecting("too_small", "Hold it closer.");
+const still = collecting("blurry", "Hold it still.");
+const turn = collecting("same_view", "Turn it a little.");
+const clearView = collecting(undefined, "Keep the item in view and turn it slowly.");
+const heard = (h) => h.spoken.map(({ text }) => text).filter(Boolean);
+
+test("the teaching note marks hints in both eyes only while collecting", async () => {
+  const cards = new vm.SourceTextModule(source("cards"));
+  const maths = new vm.SourceTextModule(source("maths"));
+  await cards.link(() => maths);
+  await cards.evaluate();
+  const eyes = Array.from({ length: 2 }, () => ({
+    teaching: { dataset: {} },
+    teachingTitle: {},
+    teachingNote: {},
+    teachingCount: {},
+    teachingTicks: { children: [] },
+    teachingNumber: {},
+  }));
+  const showTeaching = (message) => cards.namespace.HeadsetView.prototype.showTeaching.call({ eyes }, message);
+  const assertHints = (hint) => {
+    for (const eye of eyes) {
+      assert.equal(eye.teaching.dataset.hint, hint);
+      assert.equal(Object.hasOwn(eye.teaching.dataset, "hint"), hint !== undefined);
+    }
+  };
+
+  showTeaching(turn);
+  assertHints("same_view");
+  assert.equal(eyes[0].teachingNote.textContent, "Turn it a little.");
+  assert.equal(eyes[0].teachingNumber.textContent, "3/10");
+  showTeaching({ status: "collecting", message: clearView.message });
+  assertHints(undefined);
+  assert.equal(eyes[0].teachingCount.hidden, true);
+  showTeaching(still);
+  showTeaching({ ...still, status: "saving" });
+  assertHints(undefined);
+  showTeaching(closer);
+  showTeaching(null);
+  assertHints(undefined);
+});
+
+test("a flicker under 800 ms is dropped and the returning hint starts fresh", async () => {
+  const h = await headset({ page: true });
+  h.receive(turn);
+  h.advance(400);
+  h.receive(still);
+  h.advance(399);
+  h.receive(turn);
+  h.advance(799);
+  assert.deepEqual(heard(h), []);
+  h.advance(1);
+  assert.deepEqual(heard(h), ["Turn it a little."]);
+});
+
+test("a steady hint is spoken once even when kept pictures repeat it", async () => {
+  const h = await headset({ page: true });
+  h.receive(turn);
+  h.advance(799);
+  h.receive({ ...turn, collected: 4 });
+  assert.deepEqual(heard(h), []);
+  h.advance(1);
+  assert.deepEqual(heard(h), ["Turn it a little."]);
+  h.spoken.at(-1).onend();
+  h.advance(4000);
+  h.receive({ ...turn, collected: 5 });
+  h.advance(800);
+  assert.deepEqual(heard(h), ["Turn it a little."]);
+});
+
+test("a different hint stays silent until four seconds after the last spoken hint", async () => {
+  const h = await headset({ page: true });
+  h.receive(closer);
+  h.advance(800);
+  assert.deepEqual(heard(h), ["Hold it closer."]);
+  h.spoken.at(-1).onend();
+  h.receive(still);
+  h.advance(3999);
+  assert.deepEqual(heard(h), ["Hold it closer."]);
+  h.advance(1);
+  assert.deepEqual(heard(h), ["Hold it closer.", "Hold it still."]);
+});
+
+for (const [status, message] of [["learned", "Got it."], ["failed", "Please try again."]]) {
+  test(`the ${status} message is spoken once and cancels pending hints`, async () => {
+    const h = await headset({ page: true });
+    h.receive(turn);
+    h.advance(400);
+    const final = { ...turn, status, message };
+    h.receive(final);
+    assert.deepEqual(heard(h), [message]);
+    h.spoken.at(-1).onend();
+    h.advance(4000);
+    h.receive(final);
+    h.advance(800);
+    assert.deepEqual(heard(h), [message]);
+  });
+}
+
+test("teaching speech is dropped while a voice reply is playing", async () => {
+  const h = await headset({ page: true });
+  h.utterance();
+  h.requests[0].answer({ wake: true, reply: "Here is your answer." });
+  await settle();
+  assert.deepEqual(heard(h), ["Here is your answer."]);
+  h.receive(closer);
+  h.advance(800);
+  h.receive({ ...closer, status: "failed", message: "Please try again." });
+  assert.deepEqual(heard(h), ["Here is your answer."]);
+  h.spoken.at(-1).onend();
+  h.advance(4000);
+  assert.deepEqual(heard(h), ["Here is your answer."]);
+  h.receive({ ...still, id: "en_new" });
+  h.advance(800);
+  assert.deepEqual(heard(h), ["Here is your answer.", "Hold it still."]);
+});
+
+test("a new enrolment id resets the spoken hint and its cooldown", async () => {
+  const h = await headset({ page: true });
+  h.receive(turn);
+  h.advance(800);
+  assert.deepEqual(heard(h), ["Turn it a little."]);
+  h.spoken.at(-1).onend();
+  h.receive(still);
+  h.receive({ ...turn, id: "en_new" });
+  h.advance(800);
+  assert.deepEqual(heard(h), ["Turn it a little.", "Turn it a little."]);
+  h.spoken.at(-1).onend();
+  h.advance(4000);
+  assert.deepEqual(heard(h), ["Turn it a little.", "Turn it a little."]);
+});
+
+test("an enrolment message without a hint clears pending speech", async () => {
+  const h = await headset({ page: true });
+  h.receive(closer);
+  h.advance(799);
+  h.receive(clearView);
+  h.advance(1);
+  assert.deepEqual(heard(h), []);
+  h.receive(closer);
+  h.advance(800);
+  assert.deepEqual(heard(h), ["Hold it closer."]);
+});
 
 async function clipData(request) {
   return new DataView(await request.clip.arrayBuffer());
