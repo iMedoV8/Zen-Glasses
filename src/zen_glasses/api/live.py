@@ -105,7 +105,7 @@ class _FrameWorker:
                 entity_id=item.entity_id,
                 label=item.label,
                 type="item",
-                kind=item.kind,
+                kind=item.kind[:60],  # Lowercasing can make an accepted kind longer.
                 confidence=item.confidence,
                 state="everyday"
                 if item.everyday
