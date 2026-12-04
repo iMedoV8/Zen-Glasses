@@ -624,6 +624,12 @@
   line-height: 1.2;
 }
 
+/* A skipped picture: say what to do, in the "unsure" amber, bright enough to read in the box. */
+.helmet-teach[data-hint] .helmet-teach-note {
+  color: var(--unsure-line);
+  font-weight: 600;
+}
+
 /* Connection lost: one calm panel in the middle; labels are already gone. */
 .helmet-alert {
   position: absolute;
@@ -933,7 +939,7 @@
     font-size: 1.05em;
   }
 
-  .helmet-teach:not([data-status="failed"]) .helmet-teach-note {
+  .helmet-teach:not([data-status="failed"]):not([data-hint]) .helmet-teach-note {
     display: none;
   }
 
