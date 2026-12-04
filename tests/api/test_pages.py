@@ -1,6 +1,8 @@
 import asyncio
 import json
 import re
+import shutil
+import subprocess
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -592,3 +594,36 @@ def test_screen_audience_mission_control_mirrors_the_helmet():
     assert "localStorage.setItem" not in script  # It keeps nothing but the pairing token (set in api.js).
     home = (STATIC / "home/index.html").read_text()
     assert 'href="/audience/"' in home
+
+
+def test_screen_audience_mirror_waits_for_decode_and_paint():
+    script = (STATIC / "audience/audience.js").read_text()
+    assert ".decode()" in script
+    assert "requestAnimationFrame(" in script
+
+
+def test_screen_audience_mirror_reuses_boxes_by_track():
+    script = (STATIC / "audience/audience.js").read_text()
+    assert re.search(r"\.get\(item\.track_id\)", script)
+    assert re.search(r"\.set\(item\.track_id,", script)
+
+
+def test_screen_audience_mirror_serializes_memory_refreshes():
+    script = (STATIC / "audience/audience.js").read_text()
+    assert re.search(r"\bREFRESH\s*=\s*30_?000\b", script)
+    assert "if (memoryRefreshing)" in script
+    assert "while (memoryAgain)" in script
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node is not installed")
+def test_screen_audience_mirror_behaviour_in_node():
+    # Runs the real page script with controlled decodes, paints and API replies (tests/api/audience.test.mjs).
+    test_file = Path(__file__).with_name("audience.test.mjs")
+    result = subprocess.run(
+        ["node", "--experimental-vm-modules", "--test", str(test_file)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]

@@ -5,9 +5,10 @@ import { LiveConnection } from "/js/live.js";
  * It mirrors the camera picture with the same boxes as the helmet, lists what is in view,
  * today's sightings, reminders and models, and lets you type commands. It saves nothing. */
 
-const REFRESH = 15000;
+const REFRESH = 30000;
 const LIVE_FOR = 2500; // No picture for this long: the phone is not streaming.
 const MAX_EVERYDAY = 12;
+const MAX_PENDING_DETECTIONS = 8;
 const TICKS = 5;
 
 const $ = (name) => document.querySelector(`[data-${name}]`);
@@ -22,13 +23,21 @@ const ui = {
 const slotButtons = [...document.querySelectorAll("[data-model-slot]")];
 
 const names = new Map(); // entity id -> name, learned from what the brain sends.
+const trackBoxes = new Map();
+const detectionsByFrame = new Map();
+// The Today and Reminders lists already have their empty rows in the page.
+const listKeys = new WeakMap([[ui.today, "[]"], [ui.reminders, "[]"]]);
 let models = { object_model: null, models: [] };
 let trainedBy = null;
-let lastPicture = 0;
+let lastPicture = -Infinity;
 let fps = 0;
 let latency = NaN;
 let cloudOn = null;
-let pending = null; // The newest detections, waiting for their picture.
+let newestPreview = null;
+let shownFrameId = null;
+let paintQueued = false;
+let memoryRefreshing = false;
+let memoryAgain = false;
 let teachingTimer;
 
 function el(tag, className, text) {
@@ -36,6 +45,17 @@ function el(tag, className, text) {
   if (className) node.className = className;
   if (text !== undefined) node.textContent = text;
   return node;
+}
+
+function setText(node, text) {
+  if (node.textContent !== text) node.textContent = text;
+}
+
+function updateList(list, rows, emptyText, makeRow) {
+  const key = JSON.stringify(rows);
+  if (listKeys.get(list) === key) return;
+  list.replaceChildren(...(rows.length ? rows.map(makeRow) : [el("li", "mc-muted", emptyText)]));
+  listKeys.set(list, key);
 }
 
 function ticks(count, filled) {
@@ -98,40 +118,79 @@ async function ensurePaired() {
 /* ---------- Live picture and boxes ---------- */
 
 function drawBoxes(items) {
-  ui.boxes.replaceChildren();
+  const visible = new Set();
+  let nextBox = ui.boxes.firstElementChild;
   let everyday = 0;
   for (const item of items) {
     const kind = look(item);
     if (!kind || (kind === "everyday" && ++everyday > MAX_EVERYDAY)) continue;
+    visible.add(item.track_id);
+    let entry = trackBoxes.get(item.track_id);
+    if (!entry) {
+      const box = el("div", "mc-box");
+      const label = el("div", "mc-label");
+      const name = el("p", "mc-label-name");
+      box.append(label);
+      entry = { box, label, name };
+      trackBoxes.set(item.track_id, entry);
+    }
+    const { box } = entry;
+    // Keep the detection order for overlapping boxes, moving elements only if needed.
+    if (box === nextBox) nextBox = box.nextElementSibling;
+    else ui.boxes.insertBefore(box, nextBox);
     const [x1, y1, x2, y2] = item.box;
-    const box = el("div", "mc-box");
-    box.dataset.look = kind;
     Object.assign(box.style, {
       left: `${x1 * 100}%`, top: `${y1 * 100}%`, width: `${(x2 - x1) * 100}%`, height: `${(y2 - y1) * 100}%`,
     });
-    const label = el("div", "mc-label");
-    const score = Math.min(1, Math.max(0, item.confidence));
-    if (kind === "mine") {
-      label.append(el("p", "mc-label-name", item.label));
-      const row = el("p", "mc-label-score");
-      row.append(ticks(TICKS, Math.round(score * TICKS)), el("span", "", score.toFixed(2)));
-      label.append(row);
-      const who = item.type === "person" ? "face model · pretrained" : trainedBy === "us" ? "OURS · trained by us" : "pretrained model";
-      label.append(el("p", "mc-label-who", who));
-    } else if (kind === "unsure") {
-      label.append(el("p", "mc-label-name", `unknown ${item.kind || "item"}`));
-      const row = el("p", "mc-label-score");
-      row.append(ticks(TICKS, Math.round(score * TICKS)), el("span", "", score.toFixed(2)));
-      label.append(row, el("p", "mc-label-note", "below the cutoff · not named"));
-    } else if (kind === "everyday") {
-      label.append(el("p", "mc-label-name", `${item.kind} · detector`));
-    } else {
-      label.append(el("p", "mc-label-name", "unknown person"), el("p", "mc-label-note", "nothing saved"));
-    }
     // Labels go below the box, or above it near the bottom of the picture.
-    if (y2 > 0.72) box.dataset.labelAbove = "";
-    box.append(label);
-    ui.boxes.append(box);
+    box.toggleAttribute("data-label-above", y2 > 0.72);
+    updateBoxLabel(entry, item, kind);
+  }
+  for (const [trackId, { box }] of trackBoxes) {
+    if (visible.has(trackId)) continue;
+    box.remove();
+    trackBoxes.delete(trackId);
+  }
+}
+
+function updateBoxLabel(entry, item, kind) {
+  const { box, label, name } = entry;
+  const scored = kind === "mine" || kind === "unsure";
+  if (box.dataset.look !== kind) {
+    box.dataset.look = kind;
+    label.replaceChildren(name);
+    if (scored) {
+      entry.ticks = ticks(TICKS, 0);
+      entry.score = el("span");
+      const row = el("p", "mc-label-score");
+      row.append(entry.ticks, entry.score);
+      label.append(row);
+    }
+    if (kind !== "everyday") {
+      entry.detail = el("p", kind === "mine" ? "mc-label-who" : "mc-label-note");
+      label.append(entry.detail);
+    }
+  }
+  if (scored) {
+    const score = Math.min(1, Math.max(0, item.confidence));
+    const filled = Math.round(score * TICKS);
+    for (let i = 0; i < TICKS; i += 1) {
+      entry.ticks.children[i].toggleAttribute("data-on", i < filled);
+    }
+    setText(entry.score, score.toFixed(2));
+  }
+  if (kind === "mine") {
+    setText(name, item.label);
+    const who = item.type === "person" ? "face model · pretrained" : trainedBy === "us" ? "OURS · trained by us" : "pretrained model";
+    setText(entry.detail, who);
+  } else if (kind === "unsure") {
+    setText(name, `unknown ${item.kind || "item"}`);
+    setText(entry.detail, "below the cutoff · not named");
+  } else if (kind === "everyday") {
+    setText(name, `${item.kind} · detector`);
+  } else {
+    setText(name, "unknown person");
+    setText(entry.detail, "nothing saved");
   }
 }
 
@@ -141,42 +200,94 @@ function listInView(items) {
     const kind = look(item);
     if (!kind) continue;
     if (item.entity_id && item.label) names.set(item.entity_id, item.label);
-    const li = el("li");
-    li.dataset.look = kind;
-    const text = el("div");
     const score = Math.min(1, Math.max(0, item.confidence)).toFixed(2);
     if (kind === "mine") {
-      text.append(el("strong", "", item.label), el("span", "", item.type === "person" ? "face model · pretrained" : trainedBy === "us" ? "ours" : "pretrained"));
-      li.append(el("span", "mc-dot", ""), text, el("b", "mc-score", score));
+      const detail = item.type === "person" ? "face model · pretrained" : trainedBy === "us" ? "ours" : "pretrained";
+      rows.push({ kind, name: item.label, detail, score });
     } else if (kind === "unsure") {
-      text.append(el("strong", "", `unknown ${item.kind || "item"}`), el("span", "", "below the cutoff"));
-      li.append(el("span", "mc-dot", ""), text, el("b", "mc-score", score));
+      rows.push({ kind, name: `unknown ${item.kind || "item"}`, detail: "below the cutoff", score });
     } else if (kind === "everyday") {
-      text.append(el("strong", "", cap(item.kind)), el("span", "", "detector"));
-      li.append(el("span", "mc-dot", ""), text);
+      rows.push({ kind, name: cap(item.kind), detail: "detector" });
     } else {
-      text.append(el("strong", "", "unknown person"), el("span", "", "nothing saved"));
-      li.append(el("span", "mc-dot", ""), text);
+      rows.push({ kind, name: "unknown person", detail: "nothing saved" });
     }
-    rows.push(li);
   }
   // Your own things first, then guesses, then everyday objects.
   const order = { mine: 0, unsure: 1, stranger: 2, everyday: 3 };
-  rows.sort((a, b) => order[a.dataset.look] - order[b.dataset.look]);
-  ui.inView.replaceChildren(...(rows.length ? rows.slice(0, 8) : [el("li", "mc-muted", "Nothing in view")]));
+  rows.sort((a, b) => order[a.kind] - order[b.kind]);
+  updateList(ui.inView, rows.slice(0, 8), "Nothing in view", ({ kind, name, detail, score }) => {
+    const li = el("li");
+    li.dataset.look = kind;
+    const text = el("div");
+    text.append(el("strong", "", name), el("span", "", detail));
+    li.append(el("span", "mc-dot", ""), text);
+    if (score !== undefined) li.append(el("b", "mc-score", score));
+    return li;
+  });
 }
 
-function showPicture(message) {
-  if (!/^[A-Za-z0-9+/=]+$/.test(message.jpeg_b64)) return;
-  ui.picture.src = `data:image/jpeg;base64,${message.jpeg_b64}`;
-  ui.frame.textContent = `frame ${message.frame_id.toLocaleString()}`;
-  ui.view.dataset.live = "";
-  lastPicture = performance.now();
-  if (pending && pending.frame_id === message.frame_id) {
-    drawBoxes(pending.items);
-    listInView(pending.items);
+function queueMirrorPaint() {
+  if (paintQueued) return;
+  paintQueued = true;
+  requestAnimationFrame(() => {
+    paintQueued = false;
+    const preview = newestPreview;
+    if (preview?.decoded && detectionsByFrame.has(preview.frameId)) {
+      // Insert the decoded image itself so the browser can paint it with its boxes.
+      for (const { name, value } of ui.picture.attributes) {
+        if (name !== "src") preview.image.setAttribute(name, value);
+      }
+      ui.picture.replaceWith(preview.image);
+      ui.picture = preview.image;
+      shownFrameId = preview.frameId;
+      newestPreview = null;
+      setText(ui.frame, `frame ${shownFrameId.toLocaleString()}`);
+      lastPicture = performance.now();
+    } else if (preview?.frameId === shownFrameId) {
+      return; // That ID already has a new picture on the way.
+    }
+    const items = detectionsByFrame.get(shownFrameId);
+    if (!items) return;
+    detectionsByFrame.delete(shownFrameId);
+    drawBoxes(items);
+    listInView(items);
+    showStatus();
+  });
+}
+
+async function showPicture(message) {
+  if (newestPreview && newestPreview.frameId !== message.frame_id) {
+    detectionsByFrame.delete(newestPreview.frameId);
   }
-  showStatus();
+  newestPreview = null;
+  if (!/^[A-Za-z0-9+/=]+$/.test(message.jpeg_b64)) return;
+  const image = new Image();
+  const preview = { frameId: message.frame_id, image, decoded: false };
+  newestPreview = preview;
+  const src = `data:image/jpeg;base64,${message.jpeg_b64}`;
+  try {
+    if (typeof image.decode === "function") {
+      image.src = src;
+      await image.decode();
+    } else {
+      await new Promise((resolve, reject) => {
+        image.onload = resolve;
+        image.onerror = reject;
+        image.src = src;
+      });
+      image.onload = image.onerror = null;
+    }
+  } catch {
+    if (preview === newestPreview) {
+      newestPreview = null;
+      detectionsByFrame.delete(preview.frameId);
+    }
+    return;
+  }
+  if (preview === newestPreview) {
+    preview.decoded = true;
+    if (detectionsByFrame.has(preview.frameId)) queueMirrorPaint();
+  }
 }
 
 /* ---------- Teaching, replies, reminders ---------- */
@@ -201,7 +312,7 @@ function say(lead, reply) {
   const block = el("div", "mc-said-entry");
   block.append(el("p", "mc-said-lead", lead), el("p", "mc-said-reply", reply));
   ui.said.replaceChildren(block);
-  ui.status.textContent = `${lead} ${reply}`;
+  setText(ui.status, `${lead} ${reply}`);
 }
 
 ui.form.addEventListener("submit", async (event) => {
@@ -235,7 +346,7 @@ async function refreshModels() {
     button.setAttribute("aria-pressed", String(button.dataset.modelSlot === models.object_model));
   }
   const ours = models.models.find((model) => model.slot === "trained");
-  ui.modelOurs.textContent = ours ? `trained by us · ${ours.name} · cutoff ${Number(ours.threshold).toFixed(2)}` : "not loaded";
+  setText(ui.modelOurs, ours ? `trained by us · ${ours.name} · cutoff ${Number(ours.threshold).toFixed(2)}` : "not loaded");
 }
 
 for (const button of slotButtons) {
@@ -245,7 +356,7 @@ for (const button of slotButtons) {
     try {
       await request("/api/settings/object-model", { method: "PUT", json: { object_model: button.dataset.modelSlot } });
     } catch (error) {
-      ui.status.textContent = error.message;
+      setText(ui.status, error.message);
     }
     refreshModels();
   });
@@ -263,12 +374,28 @@ ui.cloud.addEventListener("click", async () => {
     await request("/api/settings/cloud", { method: "PUT", json: { cloud_enabled: next } });
     cloudOn = next;
   } catch (error) {
-    ui.status.textContent = error.message;
+    setText(ui.status, error.message);
   }
   showCloud();
 });
 
 async function refreshMemory() {
+  if (memoryRefreshing) {
+    memoryAgain = true;
+    return;
+  }
+  memoryRefreshing = true;
+  try {
+    do {
+      memoryAgain = false;
+      await loadMemory();
+    } while (memoryAgain);
+  } finally {
+    memoryRefreshing = false;
+  }
+}
+
+async function loadMemory() {
   const start = new Date();
   start.setHours(0, 0, 0, 0);
   try {
@@ -282,7 +409,6 @@ async function refreshMemory() {
     const newest = [...latest.values()].sort((a, b) => (a.seen_at < b.seen_at ? 1 : -1)).slice(0, 5);
     const rows = await Promise.all(
       newest.map(async (sighting) => {
-        const li = el("li");
         let text = names.get(sighting.entity_id) ?? `Item ${sighting.entity_id}`;
         try {
           const answer = await (await request(`/api/entities/${sighting.entity_id}/last-seen`)).json();
@@ -290,29 +416,31 @@ async function refreshMemory() {
         } catch {
           // Keep the short name.
         }
-        li.append(el("time", "", clock(sighting.seen_at)), el("span", "", text));
-        return li;
+        return { time: clock(sighting.seen_at), text };
       }),
     );
-    ui.today.replaceChildren(...(rows.length ? rows : [el("li", "mc-muted", "No sightings yet today")]));
+    updateList(ui.today, rows, "No sightings yet today", ({ time, text }) => {
+      const li = el("li");
+      li.append(el("time", "", time), el("span", "", text));
+      return li;
+    });
   } catch {
     // The memory database may be off; keep the last list.
   }
   try {
     const { reminders } = await (await request("/api/reminders")).json();
-    const waiting = reminders.filter((reminder) => reminder.status !== "done" && reminder.status !== "delivered").slice(0, 5);
-    ui.reminders.replaceChildren(
-      ...(waiting.length
-        ? waiting.map((reminder) => {
-            const li = el("li", "mc-reminder");
-            const who = names.get(reminder.entity_id) ?? `item ${reminder.entity_id}`;
-            const text = el("div");
-            text.append(el("strong", "", reminder.text), el("span", "", `when I see ${who} · ${reminder.repeat ? "every time" : "once"}`));
-            li.append(text);
-            return li;
-          })
-        : [el("li", "mc-muted", "No reminders")]),
-    );
+    const rows = reminders.filter((reminder) => reminder.status !== "done" && reminder.status !== "delivered").slice(0, 5)
+      .map((reminder) => {
+        const who = names.get(reminder.entity_id) ?? `item ${reminder.entity_id}`;
+        return { text: reminder.text, detail: `when I see ${who} · ${reminder.repeat ? "every time" : "once"}` };
+      });
+    updateList(ui.reminders, rows, "No reminders", ({ text, detail }) => {
+      const li = el("li", "mc-reminder");
+      const words = el("div");
+      words.append(el("strong", "", text), el("span", "", detail));
+      li.append(words);
+      return li;
+    });
   } catch {
     // Keep the last list.
   }
@@ -322,13 +450,14 @@ async function refreshMemory() {
 
 function showStatus() {
   const live = performance.now() - lastPicture < LIVE_FOR;
-  ui.tally.dataset.state = live ? "live" : "off";
-  ui.tallyText.textContent = live ? "LIVE · saving sightings" : "Waiting for the phone";
-  ui.phoneText.textContent = live
+  const state = live ? "live" : "off";
+  if (ui.tally.dataset.state !== state) ui.tally.dataset.state = state;
+  setText(ui.tallyText, live ? "LIVE · saving sightings" : "Waiting for the phone");
+  setText(ui.phoneText, live
     ? `iPhone connected · ${fps.toFixed(1)} fps${Number.isFinite(latency) ? ` · ${Math.round(latency)} ms` : ""}`
-    : "No phone streaming";
-  ui.empty.hidden = live || Boolean(ui.picture.getAttribute("src"));
-  if (!live) delete ui.view.dataset.live;
+    : "No phone streaming");
+  ui.empty.toggleAttribute("hidden", live || ui.picture.hasAttribute("src"));
+  ui.view.toggleAttribute("data-live", live);
 }
 
 /* ---------- Live connection ---------- */
@@ -336,13 +465,23 @@ function showStatus() {
 const live = new LiveConnection("/ws/audience", {
   opened() {},
   closed() {
-    ui.boxes.replaceChildren();
+    newestPreview = null;
+    shownFrameId = null;
+    detectionsByFrame.clear();
+    drawBoxes([]);
   },
   changed() {},
   message(message) {
     if (message.type === "detections") {
-      pending = message;
+      // Keep a small window for detections that reach the page before their preview.
+      detectionsByFrame.set(message.frame_id, message.items);
+      if (detectionsByFrame.size > MAX_PENDING_DETECTIONS) {
+        detectionsByFrame.delete(detectionsByFrame.keys().next().value);
+      }
       latency = message.latency_ms;
+      if (message.frame_id === shownFrameId || (newestPreview?.decoded && message.frame_id === newestPreview.frameId)) {
+        queueMirrorPaint();
+      }
     } else if (message.type === "frame_preview") {
       showPicture(message);
     } else if (message.type === "metrics") {

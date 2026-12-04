@@ -6,6 +6,8 @@
   --edge: #ffffff1f;
   --edge-strong: #ffffff2e;
   --glass: rgb(10 13 18 / 78%);
+  /* Over the moving picture: no blur (it repaints on every frame), so a little more ink keeps text readable. */
+  --glass-still: rgb(10 13 18 / 88%);
   --mine: #ff3b6b;
   --unsure: #ffb020;
   --tally: #ff453a;
@@ -226,10 +228,8 @@ svg {
   margin: 0;
   padding: 7px 16px;
   border-radius: 999px;
-  background: var(--glass);
+  background: var(--glass-still);
   border: 1px solid var(--edge);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
 }
@@ -306,10 +306,8 @@ svg {
   max-width: 22em;
   padding: 10px 14px;
   border-radius: 12px;
-  background: var(--glass);
+  background: var(--glass-still);
   border: 1px solid var(--edge-strong);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
   font-size: clamp(14px, 1.6cqi, 22px);
 }
 
@@ -406,9 +404,7 @@ svg {
   padding: 14px 18px;
   border: 2px solid var(--sure);
   border-radius: 14px;
-  background: var(--glass);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
+  background: var(--glass-still);
 }
 
 .mc-teach[hidden] {
