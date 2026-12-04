@@ -740,6 +740,24 @@
   text-align: center;
 }
 
+/* A phone on its side is short (about 390 px): keep the whole panel inside the eye. */
+@media (max-height: 500px) {
+  .helmet-fit {
+    gap: 0.35em;
+    padding: 0.6em 0.8em;
+    max-block-size: calc(100% - 16px);
+    overflow-y: auto;
+  }
+
+  .helmet-fit button {
+    min-block-size: 2.2em;
+  }
+
+  .helmet-fit-hint {
+    font-size: 0.8em;
+  }
+}
+
 .helmet-fit .helmet-fit-done {
   border-color: var(--sure);
   background: var(--sure);
