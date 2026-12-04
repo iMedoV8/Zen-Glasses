@@ -83,9 +83,29 @@
  * @property {"assistant"} type
  * @property {string} reply
  * @property {boolean} speak
+ * @property {string | null} [heard] - What the laptop heard, for spoken commands.
  * @property {Evidence[] | null} [evidence]
  * @property {"cloud_language" | "cloud_vision" | null} [source]
  * @property {"pretrained" | null} [trained_by]
+ */
+
+/**
+ * @typedef {object} Voice
+ * @property {"voice"} type
+ * @property {"listening" | "thinking" | "idle" | "restarting" | "unavailable"} state - The laptop voice assistant's state.
+ */
+
+/**
+ * @typedef {object} AudioHello
+ * @property {"hello"} type
+ * @property {number} rate - 16000.
+ * @property {"pcm16le"} format
+ * @property {number} frame_ms - 20.
+ */
+
+/**
+ * @typedef {object} AudioControl
+ * @property {"talk" | "speaking" | "quiet"} type - Tap to talk, or the phone's own speech starting and ending.
  */
 
 /**
