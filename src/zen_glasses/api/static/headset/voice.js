@@ -19,6 +19,7 @@ const SHORTEST = 0.45; // Shorter stretches are noise.
 const LONGEST_WAKE = 6; // The laptop refuses longer wake clips.
 const LONGEST_COMMAND = 12;
 const AWAKE_TIME = 7000; // After "Hey Zen" or a tap, wait this long for the command.
+const UPLOAD_LIMIT = 8000;
 
 const SPEAK_TIMEOUT = 15000; // Safari may miss the end event.
 
@@ -53,6 +54,8 @@ export class Voice {
     this.commandWindow = null;
     this.queue = [];
     this.sendingSession = null;
+    this.pendingTeaching = new Map();
+    this.spokenTeaching = new Set();
     this.counts = { heard: 0, wakes: 0, uploadErrors: 0, dropped: 0 };
     this.speechUnavailable = false;
     this.resetClip();
@@ -187,8 +190,7 @@ export class Voice {
     this.releaseMic();
     // Keep the unlocked context for when the page is shown again.
     if (wasActive) this.context?.suspend().catch(() => {});
-    this.stopSpeech();
-    this.refreshState();
+    this.cancelSpeech();
   }
 
   /** Tap to talk (Decision 15), or restore sound after an interruption. */
@@ -310,11 +312,21 @@ export class Voice {
     const form = new FormData();
     const cap = (command ? LONGEST_COMMAND : LONGEST_WAKE) * RATE;
     form.append("audio", wav(samples.subarray(0, cap)), "speech.wav");
-    const response = await request(command ? "/api/assistant/voice" : "/api/assistant/listen", {
-      method: "POST",
-      form,
-    });
-    return response.json();
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), UPLOAD_LIMIT);
+    try {
+      const response = await request(command ? "/api/assistant/voice" : "/api/assistant/listen", {
+        method: "POST",
+        form,
+        signal: controller.signal,
+      });
+      return await response.json();
+    } catch (error) {
+      if (controller.signal.aborted) throw new Error("Zen took too long to hear that. Try again.");
+      throw error;
+    } finally {
+      window.clearTimeout(timer);
+    }
   }
 
   async sendNext() {
@@ -357,8 +369,25 @@ export class Voice {
     }
   }
 
-  get isSpeaking() {
-    return Boolean(this.speech);
+  speakTeachingResult(id, text) {
+    if (!text || !window.speechSynthesis || this.spokenTeaching.has(id)) return;
+    this.pendingTeaching.set(id, text);
+    if (!this.speech) this.nextSpeech();
+  }
+
+  nextSpeech() {
+    const result = this.pendingTeaching.entries().next();
+    if (result.done) return this.sendNext();
+    const [id, text] = result.value;
+    this.pendingTeaching.delete(id);
+    this.spokenTeaching.add(id); // A reconnect can repeat the same result.
+    this.speak(text);
+  }
+
+  cancelSpeech() {
+    this.pendingTeaching.clear();
+    this.stopSpeech();
+    this.sendNext();
   }
 
   stopSpeech() {
@@ -372,7 +401,7 @@ export class Voice {
   speak(text) {
     const synth = window.speechSynthesis;
     if (!synth) return;
-    synth.cancel();
+    this.stopSpeech();
     this.resetClip();
     const line = new SpeechSynthesisUtterance(text);
     this.speech = line;
@@ -383,14 +412,14 @@ export class Voice {
       if (this.speech !== line) return;
       window.clearTimeout(this.speechTimer);
       this.speech = null;
-      this.sendNext();
+      this.nextSpeech();
     };
     line.onend = done;
     line.onerror = done;
     this.speechTimer = window.setTimeout(() => {
       if (this.speech !== line) return;
       this.stopSpeech();
-      this.sendNext();
+      this.nextSpeech();
     }, SPEAK_TIMEOUT);
     synth.speak(line);
   }
