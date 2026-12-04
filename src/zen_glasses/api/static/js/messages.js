@@ -62,6 +62,7 @@
  * @property {string} message
  * @property {number} collected
  * @property {number} wanted
+ * @property {"too_small"|"blurry"|"same_view"|"lost"|"two_items"|null} [hint] - Why the last picture was skipped.
  */
 
 /**
