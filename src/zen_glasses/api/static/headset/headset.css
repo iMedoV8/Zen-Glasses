@@ -196,8 +196,11 @@
   justify-content: space-between;
   align-items: center;
   gap: 0.75em;
+  flex-wrap: wrap;
+  row-gap: 0.35em;
   padding: calc(5.5cqi) calc(7cqi) 2.4em;
-  background: linear-gradient(rgb(7 9 12 / 62%), rgb(7 9 12 / 0%));
+  /* Solid ink behind the text line so it reads over a white scene; the fade starts below it. */
+  background: linear-gradient(rgb(7 9 12 / 82%) 0, rgb(7 9 12 / 82%) calc(5.5cqi + 1.6em), rgb(7 9 12 / 0%));
   font-size: max(13px, 1em);
   font-weight: 600;
   line-height: 1;
@@ -271,6 +274,38 @@
   margin-inline-end: 0.4em;
   border-radius: 50%;
   background: var(--tally);
+}
+
+/* Microphone: grey while it waits for "Hey Zen", green while it takes a command. */
+.helmet-mic {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--text-dim);
+}
+
+.helmet-mic svg {
+  inline-size: 1em;
+  block-size: 1em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+
+.helmet-mic[data-state="awake"] {
+  color: var(--sure);
+}
+
+.helmet-mic[data-state="sending"],
+.helmet-mic[data-state="speaking"] {
+  color: var(--text);
+}
+
+.helmet-bar[data-icon="mic"] .helmet-bar-lead svg {
+  color: var(--sure);
 }
 
 /* Centre dot: what "this is my …" points at. */
@@ -469,6 +504,12 @@
   border-radius: 7px;
 }
 
+.helmet-box[data-look="everyday"] > .helmet-label {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4em;
+}
+
 .helmet-box[data-look="everyday"] .helmet-label-name {
   font-size: 1.05em;
   font-weight: 700;
@@ -619,6 +660,10 @@
   white-space: nowrap;
 }
 
+.headset-eye:has(.helmet-bar:not([hidden])) .helmet-pill {
+  bottom: calc(5cqi + 5.6em);
+}
+
 .helmet-pill[hidden],
 .helmet-alert[hidden],
 .helmet-teach[hidden],
@@ -679,6 +724,10 @@
 
 /* Stereo eyes on a phone are about 320 px wide: keep the essentials, never below 13 px. */
 @container (max-width: 460px) {
+  .helmet-mic:not([data-state="awake"]) [data-mic-text] {
+    display: none;
+  }
+
   .helmet-strip {
     gap: 0.5em;
     padding: 4.5cqi 6cqi 1.8em;
@@ -693,9 +742,36 @@
     letter-spacing: 0.03em;
   }
 
-  [data-latency],
   .helmet-cloud:not([data-state="sending"]) {
     display: none;
+  }
+
+  .helmet-strip {
+    background: linear-gradient(rgb(7 9 12 / 82%) 0, rgb(7 9 12 / 82%) calc(4.5cqi + 1.6em), rgb(7 9 12 / 0%));
+  }
+
+  .helmet-model-prefix {
+    display: none;
+  }
+
+  /* No room for a second word in a 320 px eye: here the corner brackets alone mean "detector". */
+  .helmet-box[data-look="everyday"] .helmet-label-note {
+    display: none;
+  }
+
+  /* Two rows only while the cloud is sending: the ink band and the teaching panel make room. */
+  .helmet-strip:has(.helmet-cloud[data-state="sending"]) {
+    background: linear-gradient(rgb(7 9 12 / 82%) 0, rgb(7 9 12 / 82%) calc(4.5cqi + 2.9em), rgb(7 9 12 / 0%));
+  }
+
+  .headset-eye:has(.helmet-cloud[data-state="sending"]) .helmet-teach {
+    top: calc(4.5cqi + 3.1em);
+  }
+
+  .helmet-cloud[data-state="sending"] {
+    flex-basis: 100%;
+    padding-inline-start: 0;
+    border-inline-start: 0;
   }
 
   .helmet-label {
@@ -732,7 +808,7 @@
     font-size: 1.05em;
   }
 
-  .helmet-teach-note {
+  .helmet-teach:not([data-status="failed"]) .helmet-teach-note {
     display: none;
   }
 

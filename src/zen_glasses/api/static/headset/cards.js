@@ -7,6 +7,7 @@ const ICONS = {
   bell: "M10 2.5a5 5 0 0 0-5 5v3.2L3.5 14h13L15 10.7V7.5a5 5 0 0 0-5-5ZM8 16.5a2 2 0 0 0 4 0M3 4.5l1.5 1M17 4.5l-1.5 1",
   speech: "M3 4.5h14v9H8l-4 3v-3H3Z",
   info: "M10 2.5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15ZM10 9v5M10 6.2v.1",
+  mic: "M10 2.5a2.5 2.5 0 0 0-2.5 2.5v5a2.5 2.5 0 0 0 5 0V5A2.5 2.5 0 0 0 10 2.5ZM5 9.5a5 5 0 0 0 10 0M10 14.5v3",
 };
 
 function element(tag, className, parent) {
@@ -61,7 +62,10 @@ function fillCard(card, item, look, trainedBy, reminderText) {
   let note = "";
   if (look === "mine") name = item.label.trim();
   else if (look === "unsure") name = `unknown ${kind}`;
-  else if (look === "everyday") name = kind;
+  else if (look === "everyday") {
+    name = kind;
+    note = "pretrained"; // Found by the ready-made detector, never by our model.
+  }
   else if (look === "stranger") {
     name = "unknown person";
     note = "nothing saved";
@@ -74,7 +78,9 @@ function fillCard(card, item, look, trainedBy, reminderText) {
     setTicks(card.ticks, Math.round(confidence * TICKS));
     setText(card.value, confidence.toFixed(2));
     let source = "";
-    if (look === "mine") source = item.type === "person" ? "face model, pretrained" : trainedBy === "us" ? "ours" : "pretrained";
+    // Until the brain says which model is active, show no source rather than a guess.
+    const objectSource = { us: "ours", pretrained: "pretrained" }[trainedBy] ?? "";
+    if (look === "mine") source = item.type === "person" ? "face model, pretrained" : objectSource;
     setText(card.source, source ? `· ${source}` : "");
   }
   card.note.hidden = !note;
@@ -120,7 +126,10 @@ export class HeadsetView {
         fps: find("fps"),
         latency: find("latency"),
         model: find("model"),
+        modelWord: find("model-word"),
         cloud: find("cloud"),
+        mic: find("mic"),
+        micText: find("mic-text"),
         teaching: find("teaching"),
         teachingTitle: find("teaching-title"),
         teachingCount: find("teaching-count"),
@@ -183,7 +192,7 @@ export class HeadsetView {
     this.trainedBy = trainedBy;
     const word = trainedBy === "us" ? "OURS" : trainedBy === "pretrained" ? "PRETRAINED" : "–";
     for (const eye of this.eyes) {
-      setText(eye.model, `MODEL · ${word}`);
+      setText(eye.modelWord, word);
       eye.model.dataset.trainedBy = trainedBy ?? "";
     }
   }
@@ -195,6 +204,16 @@ export class HeadsetView {
       eye.cloud.hidden = !words[state];
       eye.cloud.dataset.state = state;
       setText(eye.cloud, words[state] ?? "");
+    }
+  }
+
+  /** state is "off", "listening", "awake", "sending" or "speaking", from voice.js. */
+  showMic(state) {
+    const words = { listening: "HEY ZEN", awake: "LISTENING", sending: "HEARING", speaking: "ZEN" };
+    for (const eye of this.eyes) {
+      eye.mic.hidden = !words[state];
+      eye.mic.dataset.state = state;
+      setText(eye.micText, words[state] ?? "");
     }
   }
 

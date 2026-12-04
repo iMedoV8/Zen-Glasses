@@ -2,13 +2,14 @@ import { BrainError, request } from "/js/api.js";
 import { LiveConnection } from "/js/live.js";
 import { Camera, PictureSender } from "/headset/camera.js";
 import { HeadsetView } from "/headset/cards.js";
+import { Voice } from "/headset/voice.js";
 
 const PAIRING_RETRY = 2000;
 const BREAK_AFTER = 10 * 60 * 1000;
 const NOTICE_TIME = 8000;
 const REPLY_TIME = 10000;
 const TEACHING_DONE_TIME = 4000;
-const TEACH_HINT = "Hold an item on the dot · say “this is my …”";
+const TEACH_HINT = "Hold an item on the dot · say “Hey Zen, this is my …”";
 const CAMERA_ERRORS = {
   NotAllowedError: "Allow the camera in your browser, then press Start.",
   NotFoundError: "No camera was found.",
@@ -37,10 +38,13 @@ let noticeTimer;
 let latency = NaN;
 let seenMine = false;
 let spoken = null; // The latest reply or reminder: { lead, text, until }.
+let micState = "off";
+let heardText = "";
 let teaching = null;
 let teachingTimer;
 let breakTimer;
 let statusTimer;
+let modelTimer;
 let wakeLock = null;
 
 const view = new HeadsetView(root, document.querySelector("#headset-eye"), mono);
@@ -63,6 +67,23 @@ const live = new LiveConnection("/ws/glasses", {
   },
 });
 const sender = new PictureSender(view.videos[0], sendPicture, fail);
+const voice = new Voice({
+  state(state) {
+    micState = state;
+    view.showMic(state);
+    showStatus();
+  },
+  heard(text) {
+    heardText = text;
+  },
+  reply(answer) {
+    const said = heardText ? `\u201c${heardText}\u201d` : "Zen";
+    spoken = { lead: { icon: heardText ? "mic" : "speech", text: said }, text: answer.reply, until: performance.now() + REPLY_TIME };
+    heardText = "";
+    showStatus();
+  },
+  problem: (text) => showNotice(text),
+});
 
 function sendPicture(picture) {
   if (!live.send(picture)) return false;
@@ -79,6 +100,7 @@ function showAnswer(message) {
     return showStatus();
   }
   if (message.type === "assistant") {
+    if (spoken?.text === message.reply) return; // The voice reply already shows it.
     spoken = { lead: { icon: "speech", text: "Zen" }, text: message.reply, until: performance.now() + REPLY_TIME };
     return showStatus();
   }
@@ -143,6 +165,8 @@ function showStatus() {
   else if (lost) text = "";
   else if (!open) text = connection.reason || "Connecting to the laptop…";
   else if (problem) text = problem;
+  else if (micState === "awake") ({ text, lead } = { text: "Listening\u2026", lead: { icon: "mic", text: heardText ? `\u201c${heardText}\u201d` : "Say a command" } });
+  else if (micState === "sending" && heardText) ({ text, lead } = { text: "\u2026", lead: { icon: "mic", text: `\u201c${heardText}\u201d` } });
   else if (spoken) ({ text, lead } = spoken);
   else if (notice) text = notice;
   else if (!seenMine && !teaching) text = TEACH_HINT;
@@ -213,9 +237,11 @@ async function begin() {
   }
   breakTimer = window.setTimeout(() => showNotice("10 minutes so far. Take a short break."), BREAK_AFTER);
   statusTimer = window.setInterval(showStatus, 500);
+  modelTimer = window.setInterval(showModel, 15000); // Follows a model switch on the laptop.
   keepAwake(number);
   showModel();
   live.start();
+  voice.start();
 }
 
 function stop() {
@@ -224,6 +250,7 @@ function stop() {
   window.clearTimeout(noticeTimer);
   window.clearTimeout(breakTimer);
   window.clearInterval(statusTimer);
+  window.clearInterval(modelTimer);
   window.removeEventListener("devicemotion", noteMotion);
   window.clearTimeout(teachingTimer);
   notice = "";
@@ -239,6 +266,8 @@ function stop() {
   view.clear();
   view.showMessage("");
   camera.stop();
+  voice.stop();
+  heardText = "";
   wakeLock?.release().catch(() => {});
   wakeLock = null;
 }
@@ -266,9 +295,13 @@ async function checkPairing() {
 startButton.addEventListener("click", async () => {
   startButton.disabled = true;
   wanted = true;
+  voice.unlock(); // Sound and speech need this tap on iPhone.
   motionAllowed = await askForMotion();
   if (wanted && !document.hidden) begin();
 });
+
+// Tap anywhere on the view to talk (Decision 15).
+root.addEventListener("click", () => voice.wake());
 
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) stop();
