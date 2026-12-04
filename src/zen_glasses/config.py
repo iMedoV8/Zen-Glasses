@@ -63,6 +63,11 @@ class BrainSettings(BaseModel):
             raise ValueError("use a local-network IP address without a port")
         return value
 
+    voice_stack: Literal["local", "clips"] = "local"
+    voice_parakeet_dir: str = Field(default="artifacts/parakeet-tdt-0.6b-v2", min_length=1)
+    voice_qwen_dir: str = Field(default="artifacts/qwen3-4b-instruct-2507-4bit", min_length=1)
+    voice_vad_path: str = Field(default="artifacts/silero-vad/silero_vad.onnx", min_length=1)
+    voice_whisper_dir: str = Field(default="artifacts/whisper-small", min_length=1)
     everyday_kinds: tuple[EverydayKind, ...] = Field(default=(), max_length=30)
     everyday_min_confidence: float = Field(default=0.3, gt=0, le=1, allow_inf_nan=False)
 

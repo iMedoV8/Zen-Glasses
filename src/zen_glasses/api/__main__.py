@@ -24,17 +24,16 @@ class _WebSocketLogFilter(logging.Filter):
         return True
 
 
-def _load_laptop_speech() -> WhisperSpeech | None:
-    model_dir = Path("artifacts/whisper-small")
+def _load_laptop_speech(model_dir: Path, *, eager: bool) -> WhisperSpeech | None:
     if not model_dir.is_dir():
         print("laptop speech: not loaded (FileNotFoundError)", flush=True)
         return None
     try:
-        speech = WhisperSpeech(model_dir)
+        speech = WhisperSpeech(model_dir, eager=eager)
     except Exception as exc:
         print(f"laptop speech: not loaded ({type(exc).__name__})", flush=True)
         return None
-    print("laptop speech: ready", flush=True)
+    print("laptop speech: ready" if eager else "laptop speech: clip backup on request", flush=True)
     return speech
 
 
@@ -63,7 +62,11 @@ def main() -> None:
         api_key = load_api_key()
         print("cloud key: set" if api_key else "cloud key: not set", flush=True)
         cloud = make_cloud(api_key)
-        local_speech = _load_laptop_speech() if settings.detections == "real" else None
+        local_speech = None
+        if settings.detections == "real":
+            local_speech = _load_laptop_speech(
+                Path(settings.voice_whisper_dir), eager=settings.voice_stack == "clips"
+            )
         pairing = Pairing(announce=lambda code: print(f"Pairing code: {code}", flush=True))
         pipeline = None
         if settings.detections == "real":

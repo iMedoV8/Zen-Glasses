@@ -16,6 +16,7 @@ from starlette.requests import HTTPConnection
 
 from zen_glasses.api.assistant import create_assistant_router
 from zen_glasses.api.connect import create_connect_router
+from zen_glasses.api.audio import create_audio_router
 from zen_glasses.api.enrolments import ENROLMENT_PATH, create_enrolment_router
 from zen_glasses.api.forget import create_forget_router
 from zen_glasses.api.live import create_live_router
@@ -37,6 +38,8 @@ from zen_glasses.assistant.cloud import CloudClient
 from zen_glasses.assistant.service import Assistant
 from zen_glasses.assistant.speech import LocalSpeech, VoiceUploads
 from zen_glasses.config import LOCAL_NETWORKS, BrainSettings
+from zen_glasses.assistant.voice_link import VoiceLink
+from zen_glasses.assistant.voice_worker import VoiceFactory
 from zen_glasses.enrolment.items import ItemEnrolments
 from zen_glasses.memory.store import MemoryStore
 from zen_glasses.perception.matcher import ModelSlot
@@ -129,6 +132,7 @@ def create_app(
     store: MemoryStore | None = None,
     cloud: CloudClient | None = None,
     local_speech: LocalSpeech | None = None,
+    voice_factory: VoiceFactory | None = None,
     enrolment_clock: Callable[[], float] = monotonic,
     reminder_clock: Callable[[], float] = monotonic,
     video_model_loader: Callable[[PerceptionPipeline], VideoModels | None] = load_video_models,
@@ -169,8 +173,10 @@ def create_app(
                     )
                 except Exception as exc:
                     logger.error("Video could not start: %s", type(exc).__name__)
+            await voice.start()
             yield
         finally:
+            await voice.close()
             video = app.state.video_jobs
             try:
                 if video is not None:
@@ -212,6 +218,11 @@ def create_app(
         )
         if store is not None and reminders is not None and forget is not None
         else None
+    )
+
+    app.state.assistant = assistant
+    voice = app.state.voice_link = VoiceLink(
+        settings, assistant.handle_voice_command if assistant is not None else None, factory=voice_factory
     )
 
     @app.middleware("http")
@@ -313,8 +324,10 @@ def create_app(
     app.include_router(create_forget_router(forget))
     app.include_router(create_assistant_router(assistant, uploads))
     app.include_router(create_video_router(pipeline))
+    paired_socket = [Depends(check_connection), Depends(require_token)]
     app.include_router(
-        create_live_router(settings, pipeline, memory, teaching, reminders, forget, assistant),
-        dependencies=[Depends(check_connection), Depends(require_token)],
+        create_live_router(settings, pipeline, memory, teaching, reminders, forget, assistant, voice),
+        dependencies=paired_socket,
     )
+    app.include_router(create_audio_router(voice), dependencies=paired_socket)
     return app
