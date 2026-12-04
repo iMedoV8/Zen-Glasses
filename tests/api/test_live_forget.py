@@ -1162,6 +1162,7 @@ def test_forget_delete_all(tmp_path, monkeypatch):
                     "id": enrolment_id,
                     "status": "failed",
                     "message": FORGOTTEN,
+                    "version": 2,
                     "collected": 0,
                     "wanted": 10,
                 }

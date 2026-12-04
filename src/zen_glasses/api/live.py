@@ -1,13 +1,16 @@
 """WebSocket routes for the headset and audience."""
 
 import asyncio
+import json
 import logging
 from collections import deque
-from contextlib import asynccontextmanager
+from collections.abc import Callable
+from contextlib import asynccontextmanager, suppress
+from dataclasses import dataclass
 from datetime import datetime
 from statistics import median
 from threading import Event
-from time import monotonic
+from time import monotonic, time_ns
 
 import numpy as np
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
@@ -24,6 +27,7 @@ from zen_glasses.api.messages import (
     Enrolment,
     Frame,
     FramePreview,
+    Heartbeat,
     Hello,
     LiveError,
     Metrics,
@@ -44,6 +48,10 @@ logger = logging.getLogger(__name__)
 
 # Pictures sent exactly 4 times a second arrive a little early or late. Do not drop them for that.
 JITTER_SECONDS = 0.05
+HEARTBEAT_SECONDS = 1
+WRITE_TIMEOUT = 5
+BUSY_RETRY_MS = 250
+WRITER_QUEUE_SIZE = 8
 
 
 class _FrameWorker:
@@ -185,7 +193,8 @@ def create_live_router(
     headsets = 0
     audience: dict[WebSocket, _Audience] = {}
     worker = _FrameWorker(pipeline)
-    headset_status: asyncio.Queue[dict] | None = None
+    headset_writer: _HeadsetWriter | None = None
+    headset_writers: set[asyncio.Task] = set()
 
     @asynccontextmanager
     async def lifespan(app):
@@ -195,21 +204,27 @@ def create_live_router(
         finally:
             if worker.busy():
                 await asyncio.gather(worker.job, return_exceptions=True)
+            if headset_writers:
+                await asyncio.gather(*headset_writers, return_exceptions=True)
 
     router = APIRouter(lifespan=lifespan)
 
-    def notify(status: Status) -> None:
-        # The service runs this on the event loop, including after the memory worker finishes.
-        payload = Enrolment(
+    def status_payload(status: Status) -> dict:
+        return Enrolment(
             id=status.id,
             status=status.status,
             message=status.message,
+            hint=status.hint,
+            version=status.version,
             collected=status.collected,
             wanted=status.wanted,
-            hint=status.hint,
+            entity_id=status.entity_id,
         ).model_dump(exclude_none=True)
-        if headset_status is not None:
-            headset_status.put_nowait(payload)
+
+    def notify(status: Status) -> None:
+        payload = status_payload(status)
+        if headset_writer is not None:
+            headset_writer.status(payload)
         for page in audience.values():
             page.status(payload)
 
@@ -217,8 +232,8 @@ def create_live_router(
         teaching.notify = notify
 
     def push(payload: dict) -> None:
-        if payload["type"] == "cloud" and headset_status is not None:
-            headset_status.put_nowait(payload)
+        if payload["type"] == "cloud" and headset_writer is not None:
+            headset_writer.cloud(payload)
         for page in audience.values():
             page.assistant_message(payload)
 
@@ -246,50 +261,180 @@ def create_live_router(
         page = audience[websocket] = _Audience(forget)  # Reserve a place before accepting.
         try:
             await websocket.accept()
-            sender = asyncio.create_task(page.send(websocket))
-            try:
+
+            async def receive() -> None:
                 while (await websocket.receive())["type"] != "websocket.disconnect":
                     pass
+
+            sender = asyncio.create_task(_write_until_closed(websocket, page.send))
+            receiver = asyncio.create_task(receive())
+            try:
+                done, _ = await asyncio.wait((sender, receiver), return_when=asyncio.FIRST_COMPLETED)
+                for task in done:
+                    if not task.cancelled():
+                        task.result()
             finally:
                 sender.cancel()
-                await asyncio.gather(sender, return_exceptions=True)
+                receiver.cancel()
+                await asyncio.gather(sender, receiver, return_exceptions=True)
+        except (asyncio.CancelledError, WebSocketDisconnect):
+            pass
         finally:
             audience.pop(websocket, None)
 
     @router.websocket("/ws/glasses")
     async def headset_socket(websocket: WebSocket) -> None:
-        nonlocal headsets, headset_status
+        nonlocal headsets, headset_writer
         if headsets >= settings.max_headsets:
             raise HTTPException(429, "A headset is already connected.")
         headsets += 1
-        connection = None
         try:
             await websocket.accept()
             websocket.app.state.headset_count = headsets
-            if teaching is not None or assistant is not None:
-                headset_status = asyncio.Queue()
-            if teaching is not None:
-                connection = teaching.connected()
-            await _receive_frames(
-                websocket,
-                audience,
-                settings,
-                worker,
-                memory,
-                teaching,
-                connection,
-                headset_status,
-                reminders,
-                forget,
+            connection = teaching.connected() if teaching is not None else None
+            snapshot = teaching.snapshot() if teaching is not None else None
+            writer = headset_writer = _HeadsetWriter()
+            if snapshot is not None:
+                writer.status(status_payload(snapshot))
+            sender = asyncio.create_task(_write_until_closed(websocket, writer.run))
+            headset_writers.add(sender)
+            sender.add_done_callback(headset_writers.discard)
+            receiver = asyncio.create_task(
+                _receive_frames(
+                    websocket,
+                    audience,
+                    settings,
+                    worker,
+                    memory,
+                    teaching,
+                    connection,
+                    writer,
+                    reminders,
+                    forget,
+                )
             )
+            try:
+                done, _ = await asyncio.wait((sender, receiver), return_when=asyncio.FIRST_COMPLETED)
+                for task in done:
+                    if not task.cancelled():
+                        task.result()
+            finally:
+                writer.stop()
+                receiver.cancel()
+                await asyncio.gather(receiver, return_exceptions=True)
         except WebSocketDisconnect:
             pass
         finally:
-            headset_status = None
+            headset_writer = None
             headsets -= 1
             websocket.app.state.headset_count = headsets
 
     return router
+
+
+async def _write_until_closed(websocket: WebSocket, run) -> None:
+    try:
+        await run(websocket)
+    except TimeoutError:
+        with suppress(TimeoutError, WebSocketDisconnect, RuntimeError):
+            async with asyncio.timeout(WRITE_TIMEOUT):
+                await websocket.close(code=1011)
+
+
+async def _write(websocket: WebSocket, message: dict) -> bool:
+    try:
+        async with asyncio.timeout(WRITE_TIMEOUT):
+            await websocket.send_json(message)
+    except (WebSocketDisconnect, RuntimeError):
+        return False
+    return True
+
+
+@dataclass(frozen=True)
+class _PendingWrite:
+    payload: Callable[[], dict | None]
+    sent: asyncio.Future[bool]
+    finished: Callable[[bool], None] | None
+
+
+class _HeadsetWriter:
+    """One socket writer with bounded replies, cloud states and enrolment updates."""
+
+    def __init__(self):
+        self._queue: asyncio.Queue[_PendingWrite] = asyncio.Queue(maxsize=WRITER_QUEUE_SIZE)
+        self._changed = asyncio.Event()
+        self._statuses: deque[dict] = deque(maxlen=WRITER_QUEUE_SIZE)
+        self._cloud: deque[dict] = deque(maxlen=20)
+        self._current: _PendingWrite | None = None
+        self._stopped = False
+
+    def status(self, payload: dict) -> None:
+        previous = self._statuses[-1] if self._statuses else None
+        if (
+            previous is not None
+            and previous["id"] == payload["id"]
+            and previous["status"] == payload["status"] == "collecting"
+        ):
+            self._statuses[-1] = payload
+        else:
+            self._statuses.append(payload)
+        self._changed.set()
+
+    def cloud(self, payload: dict) -> None:
+        self._cloud.append(payload)
+        self._changed.set()
+
+    async def send(
+        self, payload: Callable[[], dict | None], finished: Callable[[bool], None] | None = None
+    ) -> bool:
+        if self._stopped:
+            return False
+        sent = asyncio.get_running_loop().create_future()
+        # Each producer waits for its own reply before adding another.
+        self._queue.put_nowait(_PendingWrite(payload, sent, finished))
+        self._changed.set()
+        return await sent
+
+    def stop(self) -> None:
+        self._stopped = True
+        if self._current is not None and not self._current.sent.done():
+            self._current.sent.set_result(False)
+        while not self._queue.empty():
+            pending = self._queue.get_nowait()
+            if not pending.sent.done():
+                pending.sent.set_result(False)
+        self._changed.set()
+
+    async def run(self, websocket: WebSocket) -> None:
+        loop = asyncio.get_running_loop()
+        next_heartbeat = loop.time() + HEARTBEAT_SECONDS
+        try:
+            while not self._stopped:
+                if loop.time() >= next_heartbeat:
+                    if not await _write(websocket, Heartbeat(t=time_ns() // 1_000_000).model_dump()):
+                        return
+                    next_heartbeat = loop.time() + HEARTBEAT_SECONDS
+                elif self._statuses and (self._statuses[0]["status"] != "saving" or self._queue.empty()):
+                    await _write(websocket, self._statuses.popleft())
+                elif not self._queue.empty():
+                    pending = self._current = self._queue.get_nowait()
+                    if not pending.sent.done():
+                        payload = pending.payload()
+                        sent = payload is not None and await _write(websocket, payload)
+                        if not pending.sent.done():
+                            pending.sent.set_result(sent)
+                            if pending.finished is not None:
+                                pending.finished(sent)
+                    self._current = None
+                elif self._cloud:
+                    await _write(websocket, self._cloud.popleft())
+                else:
+                    self._changed.clear()
+                    with suppress(TimeoutError):
+                        async with asyncio.timeout_at(next_heartbeat):
+                            await self._changed.wait()
+        finally:
+            self.stop()
 
 
 class _Audience:
@@ -337,15 +482,15 @@ class _Audience:
                 batch, self._batch = self._batch, ()
                 version = self._forget.version if self._forget is not None else 0
                 if status is not None:
-                    await websocket.send_json(status)
+                    await _write(websocket, status)
                 for message in batch:
                     if self._forget is not None and self._forget.is_old(version):
                         break
-                    await websocket.send_json(message)
+                    await _write(websocket, message)
                 if self._reminders:
-                    await websocket.send_json(self._reminders.popleft())
+                    await _write(websocket, self._reminders.popleft())
                 if self._assistant_messages:
-                    await websocket.send_json(self._assistant_messages.popleft())
+                    await _write(websocket, self._assistant_messages.popleft())
                 if self._reminders or self._assistant_messages:
                     self._changed.set()
         except WebSocketDisconnect:
@@ -361,6 +506,26 @@ def _publish(audience, message: Frame, detections: dict, metrics: Metrics | None
         page.picture(batch)
 
 
+def _frame_error(frame_id: int, code, message: str, *, retry_ms: int | None = None) -> dict:
+    return LiveError(code=code, message=message, frame_id=frame_id, retry_ms=retry_ms).model_dump(
+        exclude_none=True
+    )
+
+
+def _invalid_message(text: str | None) -> dict:
+    error = LiveError(code="VALIDATION_ERROR", message="Send a valid hello, frame or tap.").model_dump(
+        exclude_none=True
+    )
+    try:
+        incoming = json.loads(text or "")
+    except (ValueError, RecursionError):
+        return error
+    if isinstance(incoming, dict) and incoming.get("type") == "frame":
+        identifier = incoming.get("frame_id")
+        error["frame_id"] = identifier if type(identifier) is int else None
+    return error
+
+
 async def _receive_frames(
     websocket: WebSocket,
     audience: dict[WebSocket, _Audience],
@@ -369,46 +534,75 @@ async def _receive_frames(
     memory: LiveMemory | None,
     teaching: ItemEnrolments | None,
     connection: Event | None,
-    statuses: asyncio.Queue[dict] | None,
+    writer: _HeadsetWriter,
     reminders: LiveReminders | None,
     forget: LiveForget | None,
 ) -> None:
     accepted_at: deque[float] = deque(maxlen=settings.max_frames_per_second)
     measurements = _Measurements()
-    send_lock = asyncio.Lock()
     connected = True
     first_picture = True
     session = LiveSession(memory.store.clock()) if memory is not None else None
 
-    async def send_json(message: dict) -> bool:
-        if not connected:
-            return False
-        try:
-            await websocket.send_json(message)
-        except (WebSocketDisconnect, RuntimeError):
-            return False
-        return connected
-
     async def send(message: dict) -> bool:
-        async with send_lock:
-            return await send_json(message)
+        return connected and await writer.send(lambda: message)
 
     def is_old(version: int) -> bool:
         return forget is not None and forget.is_old(version)
 
-    async def send_picture(frame_id: int, version: int, payload: dict) -> bool | None:
+    async def send_picture(
+        frame_id: int,
+        version: int,
+        payload: dict,
+        finished: Callable[[bool], None] | None = None,
+    ) -> bool | None:
         """Return None when the result can no longer cause live or saved side effects."""
-        async with send_lock:
+
+        def current_payload() -> dict | None:
+            if not connected:
+                return None
             if is_old(version):
                 empty = Detections(frame_id=frame_id, latency_ms=payload.get("latency_ms", 0), items=[])
-                await send_json(empty.model_dump())
-                return None
-            sent = await send_json(payload)
+                return empty.model_dump()
+            return payload
+
+        def after_write(sent: bool) -> None:
+            if finished is not None and connected and not is_old(version):
+                finished(sent)
+
+        sent = connected and await writer.send(current_payload, after_write)
         return sent if connected and not is_old(version) else None
 
-    async def send_statuses() -> None:
-        while await send(await statuses.get()):
-            pass
+    async def send_reminder(reminder: ReminderRecord, name: str, version: int) -> bool:
+        payload = Reminder(
+            reminder_id=reminder.id,
+            text=reminder.text,
+            trigger=Trigger(id=reminder.entity_id, name=name),
+            speak=True,
+        ).model_dump()
+        began = False
+        finished = False
+
+        def current_payload() -> dict | None:
+            nonlocal began
+            if connected and not is_old(version):
+                began = reminders.engine.begin(reminder)
+            return payload if began else None
+
+        def after_write(sent: bool) -> None:
+            nonlocal finished
+            if began and not finished:
+                finished = True
+                if sent and not is_old(version) and reminders.engine.is_current(reminder):
+                    for page in audience.values():
+                        page.reminder(payload)
+                reminders.finish(reminder, sent)
+
+        try:
+            sent = await writer.send(current_payload, after_write)
+        finally:
+            after_write(False)
+        return connected and not is_old(version) and (sent or not began)
 
     async def send_reminders(due: list[ReminderRecord], detections: Detections, version: int) -> None:
         names = {
@@ -418,28 +612,8 @@ async def _receive_frames(
         }
         for reminder in due:
             name = names.get(reminder.entity_id)
-            if name is None:
-                continue
-            payload = Reminder(
-                reminder_id=reminder.id,
-                text=reminder.text,
-                trigger=Trigger(id=reminder.entity_id, name=name),
-                speak=True,
-            ).model_dump()
-            async with send_lock:
-                if not connected or is_old(version):
-                    return
-                if not reminders.engine.begin(reminder):
-                    continue
-                sent = False
-                try:
-                    sent = await send_json(payload)
-                    if sent and not is_old(version) and reminders.engine.is_current(reminder):
-                        for page in audience.values():
-                            page.reminder(payload)
-                finally:
-                    reminders.finish(reminder, sent)
-                if not sent:
+            if name is not None and reminders.engine.is_current(reminder):
+                if not await send_reminder(reminder, name, version):
                     return
 
     async def process(
@@ -453,9 +627,7 @@ async def _receive_frames(
         try:
             detections, model, finished_at, picture, update, confirmed = await asyncio.shield(result)
         except PictureError as exc:
-            await send_picture(
-                message.frame_id, version, LiveError(code=exc.code, message=str(exc)).model_dump()
-            )
+            await send_picture(message.frame_id, version, _frame_error(message.frame_id, exc.code, str(exc)))
             return
         except Exception as exc:
             # A pipeline error could contain input details. Log only its kind and send a general message.
@@ -464,7 +636,7 @@ async def _receive_frames(
             current = await send_picture(
                 message.frame_id,
                 version,
-                LiveError(code="MODEL_NOT_READY", message="Object recognition is not ready.").model_dump(),
+                _frame_error(message.frame_id, "MODEL_NOT_READY", "Object recognition is not ready."),
             )
             if teaching is not None and current is not None:
                 teaching.recognition_failed(connection)
@@ -474,22 +646,31 @@ async def _receive_frames(
             return
         if teaching is not None:
             teaching.picture(update)
+            if (
+                update is not None
+                and update.previous_kind is not None
+                and not update.capture.cancelled.is_set()
+            ):
+                await asyncio.to_thread(teaching.pipeline.refresh_prompts)
         payload = detections.model_dump()
-        sent = await send_picture(message.frame_id, version, payload)
-        if sent is None:
-            return
-        due = reminders.engine.picture(arrived_at, confirmed) if reminders is not None else []
-        if sent:
-            metrics = measurements.record(model, detections.latency_ms, arrived_at, finished_at)
-            _publish(audience, message, payload, metrics)
-            if memory is not None and session is not None and seen_at is not None:
-                memory.save_after_send(session, device, picture, detections, model.name, seen_at)
-        if reminders is not None and connected:
-            reminders.retry_deliveries()
-            if sent and due:
-                await send_reminders(due, detections, version)
+        due = []
 
-    status_sender = asyncio.create_task(send_statuses()) if statuses is not None else None
+        def after_write(sent: bool) -> None:
+            nonlocal due
+            if reminders is not None:
+                due = reminders.engine.picture(arrived_at, confirmed)
+            if sent:
+                metrics = measurements.record(model, detections.latency_ms, arrived_at, finished_at)
+                _publish(audience, message, payload, metrics)
+                if memory is not None and session is not None and seen_at is not None:
+                    memory.save_after_send(session, device, picture, detections, model.name, seen_at)
+            if reminders is not None:
+                reminders.retry_deliveries()
+
+        sent = await send_picture(message.frame_id, version, payload, after_write)
+        if sent and due:
+            await send_reminders(due, detections, version)
+
     try:
         while True:
             incoming = await websocket.receive()
@@ -501,8 +682,7 @@ async def _receive_frames(
             try:
                 message = HEADSET_MESSAGE.validate_json(incoming.get("text") or "")
             except ValidationError:
-                error = LiveError(code="VALIDATION_ERROR", message="Send a valid hello, frame or tap.")
-                await send(error.model_dump())
+                await send(_invalid_message(incoming.get("text")))
                 continue
 
             if isinstance(message, Hello) and session is not None:
@@ -513,14 +693,14 @@ async def _receive_frames(
                 await send_picture(
                     message.frame_id,
                     version,
-                    LiveError(code="VALIDATION_ERROR", message="Frames are arriving too fast.").model_dump(),
+                    _frame_error(message.frame_id, "VALIDATION_ERROR", "Frames are arriving too fast."),
                 )
                 continue
             if settings.detections == "fake":
                 try:
                     frame_bytes(message.jpeg_b64, settings.max_frame_bytes)
                 except PictureError as exc:
-                    await send(LiveError(code=exc.code, message=str(exc)).model_dump())
+                    await send(_frame_error(message.frame_id, exc.code, str(exc)))
                     continue
                 accepted_at.append(arrived_at)
                 detections = fake_detections(message.frame_id).model_dump()
@@ -528,10 +708,16 @@ async def _receive_frames(
                     _publish(audience, message, detections)
                 continue
             if worker.busy():
-                error = LiveError(
-                    code="VALIDATION_ERROR", message="The brain is busy. Send the next picture."
+                # A previous send may have just woken the frame task for its final step.
+                await asyncio.sleep(0)
+            if worker.busy():
+                error = _frame_error(
+                    message.frame_id,
+                    "BUSY",
+                    "The brain is busy. Send the next picture.",
+                    retry_ms=BUSY_RETRY_MS,
                 )
-                await send_picture(message.frame_id, version, error.model_dump())
+                await send_picture(message.frame_id, version, error)
                 continue
 
             accepted_at.append(arrived_at)
@@ -547,8 +733,5 @@ async def _receive_frames(
         connected = False
         if teaching is not None and connection is not None:
             teaching.disconnected(connection)
-        if status_sender is not None:
-            status_sender.cancel()
-            await asyncio.gather(status_sender, return_exceptions=True)
         if memory is not None and session is not None and session.scheduled:
             memory.disconnect(session, memory.store.clock())

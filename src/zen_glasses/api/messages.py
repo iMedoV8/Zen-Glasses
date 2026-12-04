@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 ErrorCode = Literal[
-    "VALIDATION_ERROR", "NOT_PAIRED", "FILE_TOO_LARGE", "UNSUPPORTED_MEDIA", "MODEL_NOT_READY"
+    "VALIDATION_ERROR", "NOT_PAIRED", "FILE_TOO_LARGE", "UNSUPPORTED_MEDIA", "MODEL_NOT_READY", "BUSY"
 ]
 UnitFloat = Annotated[float, Field(ge=0, le=1)]
 
@@ -71,9 +71,11 @@ class Enrolment(Message):
     id: str
     status: str
     message: str
-    collected: int
-    wanted: int
-    hint: Literal["too_small", "blurry", "same_view", "lost", "two_items"] | None = None
+    version: int = Field(ge=1)
+    collected: int = Field(ge=0)
+    wanted: int = Field(ge=1)
+    entity_id: int | None = None
+    hint: Literal["too_small", "blurry", "same_view", "lost", "two_items", "preparing"] | None = None
 
 
 class Evidence(Message):
@@ -94,10 +96,17 @@ class Cloud(Message):
     state: Literal["sending", "idle", "unavailable"]
 
 
+class Heartbeat(Message):
+    type: Literal["heartbeat"] = "heartbeat"
+    t: int
+
+
 class LiveError(Message):
     type: Literal["error"] = "error"
     code: ErrorCode
     message: str
+    frame_id: int | None = None
+    retry_ms: int | None = Field(default=None, ge=1)
 
 
 class FramePreview(Message):
@@ -126,7 +135,16 @@ class Metrics(Message):
 
 BRAIN_MESSAGE = TypeAdapter(
     Annotated[
-        Detections | Reminder | Enrolment | Assistant | Cloud | LiveError | FramePreview | Log | Metrics,
+        Detections
+        | Reminder
+        | Enrolment
+        | Assistant
+        | Cloud
+        | Heartbeat
+        | LiveError
+        | FramePreview
+        | Log
+        | Metrics,
         Field(discriminator="type"),
     ]
 )

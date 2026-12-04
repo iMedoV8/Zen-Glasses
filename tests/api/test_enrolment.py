@@ -603,3 +603,149 @@ def test_teach_no_retraining_delete_cancels_only_the_requested_enrolment(tmp_pat
 
     with MemoryStore(tmp_path) as store:
         asyncio.run(run(store))
+
+
+def test_teach_no_retraining_reconnect_replays_active_and_expired_status(tmp_path):
+    now = [0.0]
+
+    async def run(store):
+        brain = EnrolmentSession(store, clock=lambda: now[0])
+        async with brain.app.router.lifespan_context(brain.app), brain.client:
+            async with brain.socket() as headset:
+                identifier = (await brain.post()).json()["id"]
+                first = await until(headset, "enrolment", status="collecting")
+            now[0] = 5
+            assert (await brain.get(identifier)).json()["status"] == "collecting"
+            async with brain.socket() as headset:
+                active = await until(headset, "enrolment", status="collecting")
+                assert active["id"] == identifier and active["version"] >= first["version"]
+            now[0] = 15
+            async with brain.socket() as headset:
+                final = await until(headset, "enrolment", status="failed")
+                assert final["id"] == identifier and final["version"] > active["version"]
+                assert final["message"] == "The headset disconnected. Try again."
+            now[0] = 46
+            async with brain.socket() as headset:
+                assert (await headset.receive())["type"] == "heartbeat"
+
+    with MemoryStore(tmp_path) as store:
+        asyncio.run(run(store))
+
+
+def test_speed_4_fps_heartbeat_and_busy_reply_while_frame_is_held(tmp_path, monkeypatch):
+    started, release = Event(), Event()
+
+    async def run(store):
+        brain = EnrolmentSession(store)
+        original = brain.pipeline.detector.detect
+
+        def held(frame):
+            started.set()
+            assert release.wait(5)
+            return original(frame)
+
+        monkeypatch.setattr(brain.pipeline.detector, "detect", held)
+        async with brain.app.router.lifespan_context(brain.app), brain.socket() as headset, brain.client:
+            await brain.post()
+            await until(headset, "enrolment", status="collecting")
+            try:
+                headset.frame(21, picture())
+                assert await asyncio.to_thread(started.wait, 2)
+                headset.frame(22, picture())
+                busy = await until(headset, "error")
+                assert busy == {
+                    "type": "error",
+                    "code": "BUSY",
+                    "frame_id": 22,
+                    "retry_ms": 250,
+                    "message": "The brain is busy. Send the next picture.",
+                }
+                heartbeat = await until(headset, "heartbeat")
+                assert type(heartbeat["t"]) is int and heartbeat["t"] > 0
+                assert not release.is_set()
+            finally:
+                release.set()
+            assert (await until(headset, "detections"))["frame_id"] == 21
+
+    with MemoryStore(tmp_path) as store:
+        asyncio.run(run(store))
+
+
+def test_speed_4_fps_stalled_writer_closes_the_socket(tmp_path, monkeypatch):
+    monkeypatch.setattr(live, "WRITE_TIMEOUT", 0.05, raising=False)
+
+    async def run(store):
+        brain = EnrolmentSession(store, mode="fake")
+        writing = asyncio.Event()
+
+        async def hold_send(scope, receive, send):
+            async def deliver(message):
+                if message["type"] == "websocket.send":
+                    writing.set()
+                    await asyncio.Future()
+                await send(message)
+
+            await brain.app(scope, receive, deliver)
+
+        async with brain.app.router.lifespan_context(brain.app), brain.socket(app=hold_send) as headset:
+            headset.frame(10, picture())
+            await asyncio.wait_for(writing.wait(), 1)
+            closed = await asyncio.wait_for(headset.outgoing.get(), 0.5)
+            assert closed["type"] == "websocket.close" and closed["code"] == 1011
+
+    with MemoryStore(tmp_path) as store:
+        asyncio.run(run(store))
+
+
+def test_teach_no_retraining_reconnect_discards_old_example_and_requires_identity(tmp_path, monkeypatch):
+    started, release = Event(), Event()
+    now = [0.0]
+
+    async def run(store):
+        worker = live._FrameWorker(None)
+
+        def use_worker(pipeline):
+            worker.pipeline = pipeline
+            return worker
+
+        monkeypatch.setattr(live, "_FrameWorker", use_worker)
+        brain = EnrolmentSession(store, clock=lambda: now[0])
+        model = brain.pipeline.models["untrained"]
+        original = model.embedder.embed
+
+        def held(crops):
+            started.set()
+            assert release.wait(5)
+            return original(crops)
+
+        async with brain.app.router.lifespan_context(brain.app), brain.client:
+            try:
+                async with brain.socket() as first:
+                    identifier = (await brain.post()).json()["id"]
+                    await until(first, "enrolment")
+                    first.frame(1, picture())
+                    await until(first, "detections")
+                    assert (await brain.get(identifier)).json()["collected"] == 1
+                    monkeypatch.setattr(model.embedder, "embed", held)
+                    now[0] = 2
+                    brain.show_view(1)
+                    first.frame(2, picture())
+                    assert await asyncio.to_thread(started.wait, 2)
+                now[0] = 4
+                async with brain.socket() as second:
+                    status = await until(second, "enrolment", status="collecting")
+                    assert status["id"] == identifier and status["collected"] == 1
+                    release.set()
+                    await asyncio.wait_for(worker.job, 2)
+                    capture = brain.pipeline._capture
+                    assert "kept=1" in capture.counts()
+                    assert capture.seconds_left() == pytest.approx(28)
+                    for frame_id in (3, 4):
+                        second.frame(frame_id, picture())
+                        await until(second, "detections")
+                        assert (await brain.get(identifier)).json()["collected"] == frame_id - 2
+            finally:
+                release.set()
+
+    with MemoryStore(tmp_path) as store:
+        asyncio.run(run(store))

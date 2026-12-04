@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 from threading import Lock
+from typing import TYPE_CHECKING
 
 import cv2
 import numpy as np
@@ -13,6 +14,9 @@ from PIL import Image
 
 from zen_glasses.common import ROOT
 from zen_glasses.models.package import weights_sha256
+
+if TYPE_CHECKING:
+    from torch import Tensor
 
 DETECTOR_WEIGHTS = ROOT / "weights" / "yolov8s-worldv2.pt"
 
@@ -22,6 +26,7 @@ DETECTOR_URL = "https://github.com/ultralytics/assets/releases/download/v8.4.0/y
 CLIP_SHA256 = "40d365715913c9da98579312b702a82c18be219cc2a73407c4526f58eba950af"
 CLIP_URL = f"https://openaipublic.azureedge.net/clip/models/{CLIP_SHA256}/ViT-B-32.pt"
 _LOAD_LOCK = Lock()
+_ULTRALYTICS_VERSION = "8.4.220"
 
 
 def _verify(path: Path, expected: str, url: str) -> None:
@@ -32,6 +37,77 @@ def _verify(path: Path, expected: str, url: str) -> None:
         raise ValueError(f"{path.name} checksum mismatch. {instructions}")
 
 
+class _WorldWords:
+    """Prompt adapter for the retained and inference models in Ultralytics 8.4.220."""
+
+    def __init__(self, world, clip, path: Path):
+        self.world = world
+        self._encoder, _ = clip.load(str(path), device="cpu")
+        self._tokenize = clip.tokenize
+        self._vectors: dict[str, Tensor] = {}
+        self._cache_lock = Lock()
+        self._encode_lock = Lock()
+        # Even an empty detector needs a placeholder class.
+        self._vectors.update(self.encode_missing(["object"]))
+
+    @staticmethod
+    def classes(prompts: list[str]) -> list[str]:
+        return prompts or ["object"]
+
+    def encode_missing(self, prompts: list[str]) -> dict[str, Tensor]:
+        import torch
+
+        prepared = {}
+        with self._encode_lock:
+            with self._cache_lock:
+                missing = [word for word in self.classes(prompts) if word not in self._vectors]
+            for start in range(0, len(missing), 80):
+                batch = missing[start : start + 80]
+                # CLIP stays on CPU. It never takes the frame lock or uses the detector's device.
+                with torch.no_grad():
+                    vectors = self._encoder.encode_text(self._tokenize(batch, truncate=True)).float()
+                    norms = vectors.norm(dim=-1, keepdim=True)
+                    if (
+                        vectors.shape != (len(batch), 512)
+                        or not torch.isfinite(vectors).all()
+                        or (norms == 0).any()
+                    ):
+                        raise ValueError("The text encoder returned invalid features.")
+                    vectors = vectors / norms
+                prepared.update(zip(batch, vectors, strict=True))
+        return prepared
+
+    def install(self, prompts: list[str], prepared: dict[str, Tensor] | None = None) -> bool:
+        import torch
+
+        classes = self.classes(prompts)
+        with self._cache_lock:
+            if prepared is not None:
+                self._vectors.update(prepared)
+            if any(word not in self._vectors for word in classes):
+                return False
+            vectors = [self._vectors[word] for word in classes]
+        features = torch.stack(vectors).unsqueeze(0)
+        names = dict(enumerate(classes))
+        retained = self.world.model
+        copies = [retained]
+        predictor = self.world.predictor
+        if predictor is not None:
+            # BasePredictor.setup_model deep-copies WorldModel. AutoBackend delegates to
+            # its PyTorchBackend, which holds the copy and the names used for results.
+            auto = predictor.model
+            if auto.format != "pt":
+                raise RuntimeError("YOLO-World needs the PyTorch backend.")
+            copies.append(auto.backend.model)
+            auto.backend.names = names
+        for model in copies:
+            # WorldModel.predict casts txt_feats to the input device and dtype.
+            model.names = names
+            model.txt_feats = features
+            model.model[-1].nc = len(classes)
+        return True
+
+
 class Detector:
     def __init__(self, prompts: list[str]):
         weights = DETECTOR_WEIGHTS.absolute()
@@ -40,18 +116,17 @@ class Detector:
         with _LOAD_LOCK:
             os.environ["YOLO_AUTOINSTALL"] = "false"
             os.environ["YOLO_OFFLINE"] = "true"
-            from ultralytics import YOLOWorld, utils
+            from ultralytics import YOLOWorld, __version__, utils
             from ultralytics.utils import checks, downloads
 
+            if __version__ != _ULTRALYTICS_VERSION:
+                raise RuntimeError(f"YOLO-World needs Ultralytics {_ULTRALYTICS_VERSION}.")
             # These settings may have been read by an earlier import.
             utils.AUTOINSTALL = checks.AUTOINSTALL = False
             utils.ONLINE = checks.ONLINE = False
-            # Ultralytics' CLIP wrapper explicitly uses WEIGHTS_DIR / "clip".
-            self._clip_path = (utils.WEIGHTS_DIR / "clip" / "ViT-B-32.pt").absolute()
-            _verify(self._clip_path, CLIP_SHA256, CLIP_URL)
+            clip_path = (utils.WEIGHTS_DIR / "clip" / "ViT-B-32.pt").absolute()
+            _verify(clip_path, CLIP_SHA256, CLIP_URL)
             from clip import clip as clip_library
-
-            self._clip_library = clip_library
 
             def local_detector(path, *args, **kwargs):
                 if Path(path).absolute() != weights:
@@ -65,34 +140,27 @@ class Detector:
                 self.model = YOLOWorld(str(weights))
             finally:
                 downloads.attempt_download_asset = download_asset
+            self._words = _WorldWords(self.model, clip_library, clip_path)
 
-        self.prompts: list[str] = []
-        self._classes: list[str] | None = None
+        self.prompts: list[str] | None = None
         self.set_prompts(prompts)
 
-    def set_prompts(self, prompts: list[str]) -> None:
+    def prepare_prompts(self, prompts: list[str]) -> dict[str, Tensor]:
+        return self._words.encode_missing(sorted(set(prompts)))
+
+    def install_prompts(self, prompts: list[str], prepared: dict[str, Tensor] | None = None) -> bool:
+        """Install cached words only. The caller serializes this with predict()."""
         prompts = sorted(set(prompts))
-        # The model needs a class even when no words are enabled for detection.
-        classes = prompts or ["object"]
-        if classes != self._classes:
-            with _LOAD_LOCK:
-                _verify(self._clip_path, CLIP_SHA256, CLIP_URL)
+        if prompts != self.prompts:
+            if not self._words.install(prompts, prepared):
+                return False
+            self.prompts = prompts
+        return True
 
-                def local_clip(url: str, root: str) -> str:
-                    if url != CLIP_URL or Path(root).absolute() != self._clip_path.parent:
-                        raise ValueError("Only the verified CLIP file may be loaded.")
-                    return str(self._clip_path)
-
-                # CLIP's normal loader downloads on a missing file or checksum mismatch.
-                download_clip = self._clip_library._download
-                self._clip_library._download = local_clip
-                try:
-                    self._classes = None
-                    self.model.set_classes(classes)
-                finally:
-                    self._clip_library._download = download_clip
-            self._classes = classes
-        self.prompts = prompts
+    def set_prompts(self, prompts: list[str]) -> None:
+        """Prepare words before use at startup or for a separate video detector."""
+        if not self.install_prompts(prompts):
+            self.install_prompts(prompts, self.prepare_prompts(prompts))
 
     def detect(self, frame_bgr: np.ndarray, conf: float = 0.1) -> list[dict]:
         """Returns a list of {box: (x1,y1,x2,y2), conf, prompt}, best first."""
@@ -109,7 +177,9 @@ class Detector:
         return sorted(out, key=lambda d: -d["conf"])
 
 
-def square_crop(frame_bgr: np.ndarray, box=None, margin: float = 0.15, out_size: int = 256) -> Image.Image:
+def square_crop(
+    frame_bgr: np.ndarray, box=None, margin: float = 0.15, out_size: int | None = 256
+) -> Image.Image:
     """Cut a square around `box` (or the frame centre if box is None), resize, return as RGB PIL image."""
     h, w = frame_bgr.shape[:2]
     if box is None:
@@ -123,7 +193,8 @@ def square_crop(frame_bgr: np.ndarray, box=None, margin: float = 0.15, out_size:
     x1, y1 = int(max(0, cx - half)), int(max(0, cy - half))
     x2, y2 = int(min(w, cx + half)), int(min(h, cy + half))
     crop = frame_bgr[y1:y2, x1:x2]
-    crop = cv2.resize(crop, (out_size, out_size), interpolation=cv2.INTER_AREA)
+    if out_size is not None:
+        crop = cv2.resize(crop, (out_size, out_size), interpolation=cv2.INTER_AREA)
     return Image.fromarray(cv2.cvtColor(crop, cv2.COLOR_BGR2RGB))
 
 
