@@ -345,7 +345,8 @@ class ItemEnrolments:
             teaching.hint = update.hint
             message = _HINT_MESSAGES[update.hint] if update.hint is not None else teaching.guidance
             teaching.status = replace(teaching.status, message=message)
-            self.notify(_HintStatus(**asdict(teaching.status), hint=update.hint))
+            if update.example is None:  # A kept picture sends one message below, with its new count.
+                self.notify(_HintStatus(**asdict(teaching.status), hint=update.hint))
         if face_update:
             if not isinstance(update.fingerprint, bytes):
                 return
@@ -372,7 +373,8 @@ class ItemEnrolments:
             self._saves.add(save)
             save.add_done_callback(self._saves.discard)
         elif teaching.type == "item":
-            self.notify(teaching.status)  # One message per item picture, so the 7/10 count moves (408).
+            # One message per item picture, so the 7/10 count moves (408).
+            self.notify(_HintStatus(**asdict(teaching.status), hint=teaching.hint))
 
     def recognition_failed(self, connection: Event) -> None:
         if self._connection is connection:

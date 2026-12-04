@@ -571,14 +571,13 @@ def test_teach_no_retraining_live_hint_changes_only(tmp_path, monkeypatch):
                 while (message := await headset.receive())["type"] != "detections":
                     if message["type"] == "enrolment":
                         assert message["id"] == status["id"]
-                        updates.append((message.get("hint"), message["message"]))
+                        updates.append((message.get("hint"), message["message"], message["collected"]))
                 assert message["frame_id"] == frame
-            # The test copy also sends a message for every kept picture (live count); compare changes only.
-            updates = [u for i, u in enumerate(updates) if i == 0 or u != updates[i - 1]]
+            # One message per frame at most: a kept picture carries its new count and the cleared hint.
             assert updates == [
-                ("too_small", "Hold it closer."),
-                (None, "Keep the item in view and turn it slowly."),
-                ("same_view", "Turn it a little."),
+                ("too_small", "Hold it closer.", 0),
+                (None, "Keep the item in view and turn it slowly.", 1),
+                ("same_view", "Turn it a little.", 1),
             ]
             assert (await session.get(status["id"])).json()["collected"] == 1
 
