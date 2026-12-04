@@ -4,8 +4,9 @@
  * eyeLayout(852, 70) gives spacing 406, centres 223 and 629.
  * nextDelay(1000, 1100) is 150, and nextDelay(1000, 1300) is 0.
  * Give pickCards a named confirmed item, an unnamed confirmed item, an unknown
- * item, a confirmed person and two unsure items. Only the named confirmed item
- * and the unsure item whose box centre is nearer the dot should come back.
+ * item, an unknown person, two unsure items and eight everyday items. Back come
+ * the named item, the unsure item nearer the dot, the unknown person and the six
+ * everyday items nearest the dot, in that order (Decision 22).
  * With const edge = new OneEuro(1, 0), edge.filter(0, 0) is 0 and
  * edge.filter(1, 250) is about 0.611. A fresh filter given the same value
  * at both times returns that value both times.
@@ -21,26 +22,49 @@ export function nextDelay(lastSend, now) {
   return Math.max(0, 250 - (now - lastSend));
 }
 
-export function pickCards(items, aspect = 1) {
-  const picked = [];
-  let nearest = null;
-  let nearestDistance = Infinity;
-  for (const item of items) {
-    if (item.type !== "item") continue;
-    if (item.state === "confirmed" && item.label?.trim()) picked.push(item);
-    if (item.state !== "unsure") continue;
+export const MAX_EVERYDAY = 6;
+export const MAX_STRANGERS = 3;
 
-    const [left, top, right, bottom] = item.box;
-    const dx = ((left + right) / 2 - 0.5) * aspect;
-    const dy = (top + bottom) / 2 - 0.5;
-    const distance = dx * dx + dy * dy;
-    if (distance < nearestDistance) {
-      nearest = item;
-      nearestDistance = distance;
-    }
+/* The helmet look (Decision 22) has four kinds of card:
+ * "mine"     a named item or person the wearer taught: pink outline, name and score;
+ * "unsure"   a taught kind below the cutoff: amber dashed lines, never a name;
+ * "everyday" an everyday object the pretrained detector found: corner brackets and its kind;
+ * "stranger" a face never named: "unknown person", no score, nothing saved.
+ */
+export function cardLook(item) {
+  if (item.state === "confirmed" && item.label?.trim()) return "mine";
+  if (item.type === "person") return item.state === "unknown" ? "stranger" : null;
+  if (item.state === "unsure") return "unsure";
+  if (item.state === "everyday" && item.kind?.trim()) return "everyday";
+  return null;
+}
+
+function distanceToDot(item, aspect) {
+  const [left, top, right, bottom] = item.box;
+  const dx = ((left + right) / 2 - 0.5) * aspect;
+  const dy = (top + bottom) / 2 - 0.5;
+  return dx * dx + dy * dy;
+}
+
+export function pickCards(items, aspect = 1) {
+  const byLook = { mine: [], unsure: [], everyday: [], stranger: [] };
+  for (const item of items) {
+    const look = cardLook(item);
+    if (look) byLook[look].push(item);
   }
-  if (nearest) picked.push(nearest);
-  return picked;
+  const nearest = (list, count) =>
+    list
+      .map((item) => [distanceToDot(item, aspect), item])
+      .sort((a, b) => a[0] - b[0])
+      .slice(0, count)
+      .map(([, item]) => item);
+  // Only the "not sure" box nearest the dot shows, so a guess never crowds the view.
+  return [
+    ...byLook.mine,
+    ...nearest(byLook.unsure, 1),
+    ...nearest(byLook.stranger, MAX_STRANGERS),
+    ...nearest(byLook.everyday, MAX_EVERYDAY),
+  ];
 }
 
 function weight(cutoff, seconds) {
