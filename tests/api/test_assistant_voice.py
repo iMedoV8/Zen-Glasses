@@ -425,6 +425,28 @@ def test_voice_wake_phrase_wake_only_waits_for_next_clip(reminder_brain):
     asyncio.run(run())
 
 
+def test_voice_wake_phrase_uses_separate_local_transcription(reminder_brain):
+    class FakeWakeSpeech(FakeLocalSpeech):
+        def transcribe_wake(self, audio):
+            assert audio.is_file()
+            return "Hey Zen"
+
+    async def run():
+        local = FakeWakeSpeech()
+        async with _client(reminder_brain, local) as (client, _, token):
+            wake = await _listen(client, token)
+            assert wake.status_code == 200
+            assert wake.json() == {"wake": True, "heard": "Hey Zen"}
+            assert local.files == []
+
+            command = await _voice(client, token)
+            assert command.status_code == 200
+            assert command.json()["heard"] == "list my reminders"
+            assert len(local.files) == 1
+
+    asyncio.run(run())
+
+
 def test_voice_wake_phrase_command_follows_chat_path(reminder_brain):
     async def run():
         brain = reminder_brain
@@ -483,18 +505,22 @@ def test_voice_wake_phrase_requires_pairing(reminder_brain):
 
 
 @pytest.mark.parametrize("local_available", [False, True], ids=["missing", "failed"])
-def test_privacy_stays_on_laptop_wake_does_not_fall_back_to_cloud(reminder_brain, local_available):
+def test_privacy_stays_on_laptop_wake_does_not_fall_back_to_cloud(
+    reminder_brain, local_available, caplog, capsys
+):
     async def run():
-        local = FakeLocalSpeech(error=RuntimeError("fictional laptop problem")) if local_available else None
+        caplog.set_level(logging.DEBUG)
+        unique = "fictional-wake-speech-error-404"
+        local = FakeLocalSpeech(error=RuntimeError(unique)) if local_available else None
         cloud = FakeCloud(text="hey zen", command={"tool": "list_reminders"})
         async with _client(reminder_brain, local, cloud) as (client, _, token):
             count = _command_count(reminder_brain)
             response = await _listen(client, token, _silence(1))
             assert response.status_code == 200
-            reply = response.json()
-            assert (reply["wake"], reply["reply"], reply["heard"]) == (False, TYPE_INSTEAD, None)
+            assert response.json() == {"wake": False, "speech": "unavailable"}
             assert cloud.calls == []
             assert _command_count(reminder_brain) == count
             assert list((reminder_brain.data / "voice-tmp").iterdir()) == []
+            assert unique not in caplog.text and unique not in repr(capsys.readouterr())
 
     asyncio.run(run())

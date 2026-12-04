@@ -4,9 +4,10 @@ import re
 
 WAKE_SECONDS = 6
 
-# Accept hey zen/zan/xen/zenn/then/sen, hi zen, a zen, ok/okay zen, hazen (one word), or zen on its own.
+# Match whole wake words at the start, including mishearings from the test clips.
 _WAKE = re.compile(
-    r"\W*(?:hey\W+(?:zenn?|zan|xen|then|sen)|(?:hi|a|ok(?:ay)?)\W+zen|hazen|zen)\b\W*", re.IGNORECASE
+    r"\W*(?:hey\W+(?:zenn?|zinn|zan|xen|then|sen)|(?:hi|a|ok(?:ay)?)\W+zen|hazen|hazin|zen|zinn)\b\W*",
+    re.IGNORECASE,
 )
 
 

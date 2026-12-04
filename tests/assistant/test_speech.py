@@ -177,6 +177,32 @@ def test_voice_speech_to_text_laptop_decodes_audio_itself(tmp_path, monkeypatch)
     assert -1.0 <= audio.min() < 0 < audio.max() <= 1.0
 
 
+def test_voice_wake_phrase_whisper_pads_decoded_audio(tmp_path):
+    from zen_glasses.assistant.speech import decode_for_whisper
+
+    captured = []
+
+    class FakeWhisperModel:
+        def transcribe(self, audio, **options):
+            captured.append((audio, options))
+            return [SimpleNamespace(text=" Hey Zen. ")], None
+
+    tone = tmp_path / "tone.wav"
+    _write_tone(tone, sample_rate=16_000, seconds=1)
+    decoded = decode_for_whisper(tone)
+    speech = WhisperSpeech.__new__(WhisperSpeech)
+    speech.model = FakeWhisperModel()
+
+    assert speech.transcribe_wake(tone) == "Hey Zen."
+    ((audio, options),) = captured
+    assert options == {"language": "en", "beam_size": 1, "hotwords": "Hey Zen"}
+    assert audio.dtype == decoded.dtype
+    assert audio.shape == (32_000,)
+    np.testing.assert_array_equal(audio[:8_000], 0.0)
+    np.testing.assert_array_equal(audio[8_000:-8_000], decoded)
+    np.testing.assert_array_equal(audio[-8_000:], 0.0)
+
+
 def test_voice_speech_to_text_decode_resamples_and_mixes_stereo(tmp_path):
     from zen_glasses.assistant.speech import decode_for_whisper
 

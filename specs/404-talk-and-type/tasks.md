@@ -19,3 +19,11 @@ Tests come before the code they check. Each test is shown failing first.
 ## Check
 
 - [ ] T009 `make check` in both worktrees; merge both into the local test copy; try "Hey Zen" and a tap on the iPhone.
+
+## Follow-up: hear "Hey Zen" every time (2026-12-04)
+
+- [x] T010 Tests, then wake-only transcription with the measured `Hey Zen` hint and 0.5 seconds of silence at each end.
+- [x] T011 Tests, then mishearings seen in the clips, each with a near-miss test; `"speech": "unavailable"` answer.
+- [ ] T012 (page) Tests, then the clip queue and routing after a wake-only answer.
+- [ ] T013 (page) Tests, then the adaptive loudness cutoff and microphone recovery.
+- [ ] T014 (page) Session counts in the Fit panel.
