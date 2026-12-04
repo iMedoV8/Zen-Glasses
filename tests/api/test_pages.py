@@ -450,7 +450,9 @@ def test_voice_push_to_talk_headset_listens_for_hey_zen_and_taps():
     assert "fetch(" not in voice
     assert "localStorage" not in voice and "indexedDB" not in voice  # The phone keeps no audio.
     headset = (STATIC / "headset/headset.js").read_text()
-    assert re.search(r"""root\.addEventListener\(\s*"click",\s*\(\)\s*=>\s*voice\.wake\(\)\s*\)""", headset)
+    click = re.search(r'root\.addEventListener\("click", \(event\) => \{(.*?)\n\}\);', headset, re.S)
+    assert click and click[1].rstrip().endswith("voice.wake();")  # A plain tap talks.
+    assert "if (held || fitOpen) return;" in click[1]  # A long press opens Fit instead.
     assert "voice.unlock()" in headset and "voice.stop()" in headset
 
 
