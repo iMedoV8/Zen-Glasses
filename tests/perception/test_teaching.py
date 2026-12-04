@@ -64,7 +64,7 @@ def test_teach_start_requires_the_latest_track_in_the_open_connection(teaching_p
 
 
 @pytest.mark.parametrize("interruption", ["crossing", "missing", "other kind"])
-def test_teach_start_skips_an_uncertain_picture_and_never_collects_the_replacement(
+def test_teach_start_skips_an_uncertain_picture_and_rechecks_before_collecting(
     teaching_pipeline, sharp_picture, interruption
 ):
     pipeline, detector = teaching_pipeline
@@ -82,20 +82,28 @@ def test_teach_start_skips_an_uncertain_picture_and_never_collects_the_replaceme
     skipped = pipeline.process(sharp_picture).teaching
     assert skipped is None or skipped.example is None
     detector.boxes = [("bottle", MID)]
-    failed = pipeline.process(sharp_picture).teaching
-    assert failed.error and failed.example is None
+    first = pipeline.process(sharp_picture).teaching
+    assert first.hint == "lost" and first.error is None and first.example is None
+    set_view(pipeline, 1)
+    assert pipeline.process(sharp_picture).teaching.example
     pipeline.clear_capture(capture)
     assert "bottle" not in detector.prompts
 
 
-def test_teach_start_fails_after_four_missed_pictures(teaching_pipeline, sharp_picture):
+def test_teach_start_pauses_after_four_missed_pictures(teaching_pipeline, sharp_picture):
     pipeline, detector = teaching_pipeline
-    begin(pipeline, "bottle")
+    now = [0.0]
+    begin(pipeline, "bottle", clock=lambda: now[0])
     detector.boxes = [("bottle", MID)]
     assert pipeline.process(sharp_picture).teaching.example
     detector.boxes = []
-    assert [pipeline.process(sharp_picture).teaching for _ in range(3)] == [None] * 3
-    assert pipeline.process(sharp_picture).teaching.error
+    for _ in range(4):
+        update = pipeline.process(sharp_picture).teaching
+        assert update.hint == "lost" and update.error is None and update.example is None
+    now[0] = 30
+    assert pipeline.process(sharp_picture).teaching.error == (
+        "I didn't get a new picture for 30 seconds. Try again."
+    )
 
 
 def test_teach_start_duplicate_boxes_allow_collection(teaching_pipeline, sharp_picture):
@@ -104,6 +112,7 @@ def test_teach_start_duplicate_boxes_allow_collection(teaching_pipeline, sharp_p
     begin(pipeline, "bottle")
     detector.boxes = [("cup", MID), ("bottle", MID), ("bottle", (86, 80, 166, 160))]
     assert pipeline.process(sharp_picture).teaching.example
+    set_view(pipeline, 1)
     assert pipeline.process(sharp_picture).teaching.example
 
 
@@ -115,14 +124,18 @@ def test_teach_start_checks_visible_size_focus_and_starts_clock_after_prompts(
     capture = begin(pipeline, "bottle", clock=lambda: now[0])
     detector.on_prompts = lambda: now.__setitem__(0, 9.0)
     detector.boxes = [("bottle", (-25, 20, 63, 120))]
-    assert pipeline.process(sharp_picture).teaching is None
-    assert capture.seconds_left() == 10
+    assert pipeline.process(sharp_picture).teaching.hint == "too_small"
+    assert capture.seconds_left() == 30
     now[0] = 12
     detector.boxes = [("bottle", (-25, 20, 65, 120))]
-    assert pipeline.process(np.zeros_like(sharp_picture)).teaching is None
+    assert pipeline.process(np.zeros_like(sharp_picture)).teaching.hint == "blurry"
     assert pipeline.process(sharp_picture).teaching.example
     now[0] = 19
-    assert pipeline.process(sharp_picture).teaching.error
+    assert pipeline.process(sharp_picture).teaching.hint == "same_view"
+    now[0] = 42
+    assert pipeline.process(sharp_picture).teaching.error == (
+        "I didn't get a new picture for 30 seconds. Try again."
+    )
 
 
 def test_teach_start_switches_after_three_consecutive_frames_to_the_nearest_dot_box(
@@ -135,12 +148,12 @@ def test_teach_start_switches_after_three_consecutive_frames_to_the_nearest_dot_
     # The phone misses the dot itself but its centre is 26 pixels away, within 12% of 248.
     near_dot = (133, 92, 167, 156)
     detector.boxes = [("cup", (4, 70, 126, 178)), ("phone", near_dot)]
-    assert pipeline.process(sharp_picture).teaching is None
+    assert pipeline.process(sharp_picture).teaching.hint == "lost"
     detector.boxes = []
-    assert pipeline.process(sharp_picture).teaching is None
+    assert pipeline.process(sharp_picture).teaching.hint == "lost"
     detector.boxes = [("cup", (4, 70, 126, 178)), ("phone", near_dot)]
     for _ in range(2):
-        assert pipeline.process(sharp_picture).teaching is None
+        assert pipeline.process(sharp_picture).teaching.hint == "lost"
         assert capture.kind == "button"
     pipeline.process(sharp_picture)
     assert capture.kind == "phone"
@@ -153,11 +166,11 @@ def test_teach_start_switches_on_the_first_dot_box_after_prompt_grace(teaching_p
     now = [0.0]
     capture = begin(pipeline, "button", clock=lambda: now[0])
     detector.on_prompts = lambda: now.__setitem__(0, 8.0)
-    assert pipeline.process(sharp_picture).teaching is None
+    assert pipeline.process(sharp_picture).teaching.hint == "lost"
     detector.on_prompts = lambda: None
     detector.boxes = [("phone", MID)]
     now[0] = 9.25
-    assert pipeline.process(sharp_picture).teaching is None
+    assert pipeline.process(sharp_picture).teaching.hint == "lost"
     assert capture.kind == "button"
     now[0] = 9.5
     update = pipeline.process(sharp_picture).teaching
@@ -171,12 +184,12 @@ def test_teach_start_keeps_kind_after_seeing_its_box_even_if_it_was_blurry(teach
     now = [0.0]
     capture = begin(pipeline, "cup", clock=lambda: now[0])
     detector.boxes = [("cup", MID), ("phone", MID)]
-    assert pipeline.process(np.zeros_like(sharp_picture)).teaching is None
+    assert pipeline.process(np.zeros_like(sharp_picture)).teaching.hint == "blurry"
     now[0] = 2
     detector.boxes = [("phone", MID)]
     for _ in range(3):
-        assert pipeline.process(sharp_picture).teaching is None
-    assert "lost track" in pipeline.process(sharp_picture).teaching.error
+        assert pipeline.process(sharp_picture).teaching.hint == "lost"
+    assert pipeline.process(sharp_picture).teaching.hint == "lost"
     assert capture.kind == "cup"
 
 
@@ -204,25 +217,83 @@ def test_teach_start_continues_after_a_short_gap_when_no_other_box_was_seen(
 ):
     pipeline, detector = teaching_pipeline
     begin(pipeline, "bottle")
-    for _ in range(2):  # a second gap counts from zero again
-        detector.boxes = [("bottle", MID)]
-        assert pipeline.process(sharp_picture).teaching.example
-        detector.boxes = []
-        assert [pipeline.process(sharp_picture).teaching for _ in range(missed)] == [None] * missed
     detector.boxes = [("bottle", MID)]
     assert pipeline.process(sharp_picture).teaching.example
+    for view in (1, 2):
+        detector.boxes = []
+        for _ in range(missed):
+            assert pipeline.process(sharp_picture).teaching.hint == "lost"
+        detector.boxes = [("bottle", MID)]
+        set_view(pipeline, view)
+        assert pipeline.process(sharp_picture).teaching.example is None
+        assert pipeline.process(sharp_picture).teaching.example
 
 
 @pytest.mark.parametrize("when", ["before", "during", "after"])
-def test_teach_start_fails_after_a_gap_if_another_box_was_ever_seen(teaching_pipeline, sharp_picture, when):
+def test_teach_start_rechecks_after_a_gap_even_if_another_box_was_seen(
+    teaching_pipeline, sharp_picture, when
+):
     pipeline, detector = teaching_pipeline
     begin(pipeline, "bottle")
     detector.boxes = [("bottle", MID)] + ([("bottle", RIGHT)] if when == "before" else [])
     assert pipeline.process(sharp_picture).teaching.example
     detector.boxes = [("bottle", MID)]
+    set_view(pipeline, 1)
     assert pipeline.process(sharp_picture).teaching.example
     detector.boxes = [("bottle", RIGHT)] if when == "during" else []
-    assert pipeline.process(sharp_picture).teaching is None
+    assert pipeline.process(sharp_picture).teaching.hint == "lost"
     detector.boxes = [("bottle", MID)] + ([("bottle", RIGHT)] if when == "after" else [])
-    failed = pipeline.process(sharp_picture).teaching
-    assert failed.error and failed.example is None
+    set_view(pipeline, 2)
+    assert pipeline.process(sharp_picture).teaching.example is None
+    assert pipeline.process(sharp_picture).teaching.example
+
+
+def set_view(pipeline, number):
+    angle = number * 0.4
+    for index, model in enumerate(pipeline.models.values()):
+        model.embedder.values = [np.cos(angle + index * np.pi / 2), np.sin(angle + index * np.pi / 2)]
+
+
+@pytest.mark.parametrize("choice", ["same item", "lookalike", "two items"])
+def test_teach_no_retraining_refinds_after_three_seconds_with_new_track(
+    teaching_pipeline, sharp_picture, choice
+):
+    pipeline, detector = teaching_pipeline
+    now = [0.0]
+    capture = begin(pipeline, "bottle", clock=lambda: now[0])
+    detector.boxes = [("bottle", MID)]
+    assert pipeline.process(sharp_picture).teaching.example
+    previous = capture.track_id
+    detector.boxes = []
+    for now[0] in (0.5, 1.0, 1.5, 2.0):
+        pipeline.process(sharp_picture)
+    now[0] = 3.0
+    set_view(pipeline, 4 if choice == "lookalike" else 1)
+    detector.boxes = [("bottle", MID)]
+    if choice == "two items":
+        detector.boxes.extend([("bottle", (105, 80, 185, 160)), ("bottle", (70, 80, 150, 160))])
+    embedder = pipeline.models["trained"].embedder
+    calls = len(embedder.crops)
+    first = pipeline.process(sharp_picture)
+    assert first.items[0].track_id != previous
+    assert first.teaching.example is None and first.teaching.error is None
+    assert capture.track_id == previous
+    assert first.teaching.hint == ("two_items" if choice == "two items" else "lost")
+    assert len(embedder.crops) - calls == (2 if choice == "two items" else 1)
+    second = pipeline.process(sharp_picture).teaching
+    if choice == "same item":
+        assert second.example and second.hint is None and capture.track_id == first.items[0].track_id
+    else:
+        assert second.example is None and second.hint == first.teaching.hint
+
+
+def test_teach_no_retraining_skips_almost_identical_view(teaching_pipeline, sharp_picture):
+    pipeline, detector = teaching_pipeline
+    begin(pipeline, "bottle")
+    detector.boxes = [("bottle", MID)]
+    assert pipeline.process(sharp_picture).teaching.example
+    pipeline.models["trained"].embedder.values = [8, 1]
+    repeated = pipeline.process(sharp_picture).teaching
+    assert repeated.example is None and repeated.hint == "same_view"
+    set_view(pipeline, 1)
+    assert pipeline.process(sharp_picture).teaching.example

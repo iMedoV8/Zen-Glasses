@@ -159,7 +159,8 @@ def test_mine_find_objects_capture_prefers_its_everyday_kind(sharp_picture):
     assert result.teaching.example is not None and result.teaching.error is None
     assert capture.box == target and embedder.calls == 1
     detector.detections = [("bottle", target, 0.9)]
-    assert pipeline.process(sharp_picture).teaching is None
+    skipped = pipeline.process(sharp_picture).teaching
+    assert skipped.hint == "lost" and skipped.example is None and skipped.error is None
     assert embedder.calls == 1
 
 

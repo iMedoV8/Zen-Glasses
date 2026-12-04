@@ -206,7 +206,8 @@ def create_live_router(
             message=status.message,
             collected=status.collected,
             wanted=status.wanted,
-        ).model_dump()
+            hint=status.hint,
+        ).model_dump(exclude_none=True)
         if headset_status is not None:
             headset_status.put_nowait(payload)
         for page in audience.values():

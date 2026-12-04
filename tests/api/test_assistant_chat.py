@@ -350,3 +350,19 @@ def test_voice_fixed_commands_chat_log_contains_only_turn_metadata(reminder_brai
             ]
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("phrase", ["cancel teaching", "Hey Zen, stop teaching!"])
+def test_teach_no_retraining_cancel_fixed_phrase(tmp_path, phrase):
+    async def run(store):
+        brain = EnrolmentSession(store)
+        async with brain.app.router.lifespan_context(brain.app), brain.client as client:
+            first = (await brain.post()).json()
+            cancelled = await _chat(client, brain, phrase)
+            assert cancelled["reply"] == "Teaching cancelled."
+            status = (await brain.get(first["id"])).json()
+            assert (status["status"], status["message"]) == ("failed", "Teaching cancelled.")
+            assert (await _chat(client, brain, phrase))["reply"] == "Nothing is being taught."
+
+    with MemoryStore(tmp_path) as store:
+        asyncio.run(run(store))

@@ -388,7 +388,7 @@ Brain → page:
   { "track_id": 14, "entity_id": null, "label": null, "type": "person", "confidence": 0, "state": "unknown", "box": [0.20, 0.18, 0.29, 0.47] }
 ] }
 { "type": "reminder", "reminder_id": 21, "text": "Ask about the deadline", "trigger": { "id": 3, "name": "Omar" }, "speak": true }
-{ "type": "enrolment", "id": "en_8f2", "status": "collecting", "message": "Keep the item in view and turn it slowly.", "collected": 0, "wanted": 10 }
+{ "type": "enrolment", "id": "en_8f2", "status": "collecting", "message": "Turn it a little.", "collected": 3, "wanted": 10, "hint": "same_view" }
 { "type": "assistant", "reply": "Last seen at 08:12 near the laptop.", "speak": true, "evidence": [{ "snapshot_url": "/api/snapshots/2026-11-23/8c1e.jpg" }] }
 { "type": "cloud", "state": "sending" }
 { "type": "assistant", "reply": "It looks like a digital multimeter.", "speak": true, "source": "cloud_vision", "trained_by": "pretrained" }

@@ -45,3 +45,18 @@ The wearer names an object in view. The brain follows that one object for up to 
 ## Out of scope
 
 People (307), voice (308), forget (306), and the pages (tasks 402–406). Forget must also remove close-ups, fingerprints and unused detector words. It must also make sure that a deleted item's ID is never used again, because SQLite can reuse the highest ID, and an old message or a save still running could then be about the wrong item.
+
+## Follow-up: teach well (team lead, 2026-12-04)
+
+**Why.** In the first live test on the iPhone in the VR box, teaching started and then stopped after about 5 seconds. The detector loses an object for a moment while it is turned, and the old rules failed teaching on the fourth missed picture (under 1 second at 4 pictures a second) or when the object came back with a new track number. The team lead decided that **time does not matter; teaching well does**. The wearer may take longer and show the object from several sides.
+
+These rules replace scenario 2's gap rules and scenario 5's time limit, for **items only**. Teaching a person (task 307) keeps its rules.
+
+1. **A gap pauses, it does not fail.** When the object is not seen, the count waits. When a box of the taught kind comes back near where the object was last seen, or on the centre dot, it is checked against the close-ups already collected (fingerprints, in memory). It must match on 2 pictures in a row before teaching continues, even with a new track number. A box that does not match is never used. If two boxes could be the object, the count waits and the wearer hears "Put just that item back on the dot."
+2. **Progress keeps it going.** Teaching continues while good close-ups keep arriving. It fails after **30 seconds without a new close-up**, or after **3 minutes** in total. The numbers are starting values and have not been measured.
+3. **Different views.** A close-up whose fingerprint is almost the same as one already kept is skipped. Each skipped picture has a reason, and the wearer sees and hears a short hint when the reason changes: too small → "Hold it closer", blurry → "Hold it still", same view → "Turn it a little", not found → "Put it back on the dot".
+4. **Cancel.** "Cancel teaching" or "stop teaching" ends the attempt. Nothing is saved, even if a picture arrives late.
+5. **Live message.** The `enrolment` message gains an optional `hint` (`too_small`, `blurry`, `same_view`, `lost`, `two_items`), sent only when it changes.
+6. **Teaching log.** At the end of each attempt the brain prints one line with counts only: pictures seen, close-ups kept, pictures skipped for each reason, the longest gap and how it ended. Never names, kinds, pictures or fingerprints (FR-006).
+
+Privacy is unchanged: skipped pictures and fingerprints stay in memory, and only the 10 kept close-ups are saved, on success (Decision 20). Failing or cancelling saves nothing.

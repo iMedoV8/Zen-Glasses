@@ -68,4 +68,11 @@ def create_enrolment_router(service: ItemEnrolments | None) -> APIRouter:
             raise HTTPException(404, "No enrolment has that ID.")
         return asdict(result)
 
+    @router.delete(ENROLMENT_PATH + "/{enrolment_id}")
+    async def cancel(enrolment_id: str):
+        teaching = require_service()
+        if not teaching.cancel(enrolment_id):
+            raise HTTPException(404, "No active item enrolment has that ID.")
+        return asdict(teaching.get(enrolment_id))
+
     return router

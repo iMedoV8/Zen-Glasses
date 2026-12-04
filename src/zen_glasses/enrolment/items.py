@@ -4,9 +4,10 @@ import asyncio
 import logging
 from collections.abc import Callable
 from concurrent.futures import Future
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from threading import Event, Lock
 from time import monotonic
+from typing import ClassVar
 from unicodedata import category
 from uuid import uuid4
 
@@ -14,9 +15,9 @@ import numpy as np
 
 from zen_glasses.memory.store import MemoryStore, NameTaken, NewExample, clean_name
 from zen_glasses.perception.faces import FACE_MODEL_FAILURE, FACE_TIMEOUT, FaceCapture, FaceCaptureUpdate
-from zen_glasses.perception.fingerprints import FACE_EXAMPLES, read_face_fingerprint
+from zen_glasses.perception.fingerprints import FACE_EXAMPLES, read_face_fingerprint, read_fingerprint
 from zen_glasses.perception.pipeline import ModelNotReady, PerceptionPipeline
-from zen_glasses.perception.teaching import MODEL_FAILURE, Capture, CaptureUpdate, read_fingerprint
+from zen_glasses.perception.teaching import MODEL_FAILURE, Capture, CaptureUpdate, TeachingHint
 
 logger = logging.getLogger(__name__)
 WANTED = 10
@@ -26,6 +27,14 @@ SAVE_FAILED = "I could not save the item. Try again."
 CLOSED = "Teaching stopped when the brain closed."
 FORGOTTEN = "Teaching stopped. Try again."
 PERSON_KIND_ERROR = "A person does not have a kind."
+CANCELLED = "Teaching cancelled."
+_HINT_MESSAGES: dict[TeachingHint, str] = {
+    "too_small": "Hold it closer.",
+    "blurry": "Hold it still.",
+    "same_view": "Turn it a little.",
+    "lost": "Put it back on the dot.",
+    "two_items": "Put just that item back on the dot.",
+}
 
 
 class TeachingBusy(ValueError):
@@ -44,6 +53,14 @@ class Status:
     collected: int = 0
     wanted: int = WANTED
     entity_id: int | None = None
+    hint: ClassVar[TeachingHint | None] = None
+
+
+@dataclass(frozen=True)
+class _HintStatus(Status):
+    """The live status carries a hint without adding a field to the REST status."""
+
+    hint: TeachingHint | None = None
 
 
 @dataclass
@@ -66,6 +83,8 @@ class _Teaching:
     examples: list[NewExample] = field(default_factory=list)
     fingerprints: list[bytes] = field(default_factory=list)
     bound_id: int | None = None
+    hint: TeachingHint | None = None
+    guidance: str = Status.message
 
 
 def _kind_from_name(name: str) -> str:
@@ -213,8 +232,8 @@ class ItemEnrolments:
         except BaseException as exc:
             capture.cancelled.set()
             self._clear_capture(capture, refresh=starting.stop_message != FORGOTTEN)
-            if isinstance(exc, ValueError) and starting.stop_message == FORGOTTEN:
-                raise ValueError(FORGOTTEN) from None
+            if isinstance(exc, ValueError) and starting.stop_message in (FORGOTTEN, CANCELLED):
+                raise ValueError(starting.stop_message) from None
             raise
         finally:
             self._starting = None
@@ -249,6 +268,24 @@ class ItemEnrolments:
             kind = _kind_from_name(name)
         await asyncio.to_thread(self.pipeline.start_capture, starting.capture, connection, kind, track_id)
         return name
+
+    def cancel(self, enrolment_id: str | None = None) -> bool:
+        self._expire()
+        teaching = self._active
+        if teaching is not None:
+            if teaching.type != "item" or enrolment_id not in (None, teaching.status.id):
+                return False
+            if teaching.capture.cancel_item():
+                self._finish(teaching, CANCELLED)
+                return True
+        elif enrolment_id is None and self._starting is not None and self._starting.type == "item":
+            starting = self._starting
+            if not starting.capture.cancelled.is_set():
+                starting.stop_message = CANCELLED
+                starting.capture.cancel_item()
+                print(f"teaching ended: cancelled {starting.capture.counts()}", flush=True)
+                return True
+        return False
 
     def get(self, enrolment_id: str) -> Status | None:
         self._expire()
@@ -296,16 +333,19 @@ class ItemEnrolments:
             or teaching.status.status != "collecting"
         ):
             return
-        if update.previous_kind is not None:
-            message = (
-                f"I can't see a {update.previous_kind}, so I'm learning the {update.capture.kind} "
-                f"on the dot as {teaching.name}."
-            )
-            teaching.status = replace(teaching.status, message=message)
-            self.notify(teaching.status)
         if update.error is not None:
             self._finish(teaching, update.error)
             return
+        if not face_update and (update.hint != teaching.hint or update.previous_kind is not None):
+            if update.previous_kind is not None:
+                teaching.guidance = (
+                    f"I can't see a {update.previous_kind}, so I'm learning the {update.capture.kind} "
+                    f"on the dot as {teaching.name}."
+                )
+            teaching.hint = update.hint
+            message = _HINT_MESSAGES[update.hint] if update.hint is not None else teaching.guidance
+            teaching.status = replace(teaching.status, message=message)
+            self.notify(_HintStatus(**asdict(teaching.status), hint=update.hint))
         if face_update:
             if not isinstance(update.fingerprint, bytes):
                 return
@@ -314,6 +354,7 @@ class ItemEnrolments:
         elif update.example is not None:
             teaching.examples.append(update.example)
             collected = len(teaching.examples)
+            self._schedule_timeout(teaching.capture.seconds_left())
         else:
             return
         teaching.status = replace(teaching.status, collected=collected)
@@ -387,7 +428,7 @@ class ItemEnrolments:
             teaching.existing_id,
             teaching.examples,
             bind_entity=prepared.bind,
-            may_commit=lambda: not teaching.capture.cancelled.is_set(),
+            may_commit=teaching.capture.begin_item_commit,
         )
         self.pipeline.publish_item(prepared)
         return entity.id
@@ -424,6 +465,11 @@ class ItemEnrolments:
             self._timer.cancel()
             self._timer = None
         teaching.capture.cancelled.set()
+        if teaching.type == "item":
+            outcome = (
+                "learned" if entity_id is not None else "cancelled" if message == CANCELLED else "failed"
+            )
+            print(f"teaching ended: {outcome} {teaching.capture.counts()}", flush=True)
         teaching.fingerprints.clear()
         # Forget refreshes the words after its file job.
         self._clear_capture(teaching.capture, refresh=remember)

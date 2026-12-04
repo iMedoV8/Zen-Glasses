@@ -66,6 +66,10 @@ class EnrolmentSession:
     def socket(self, role="glasses", app=None):
         return Socket(app or self.app, self.token, role)
 
+    def show_view(self, view):
+        angle = view * 0.4
+        self.pipeline.models["untrained"].embedder.fingerprint = [np.cos(angle), np.sin(angle)]
+
     async def post(self, **fields):
         return await self.client.post(PATH, json={**BODY, **fields}, headers=self.auth)
 
@@ -207,6 +211,7 @@ def test_teach_start_saves_and_recognizes_the_item_on_the_dot(tmp_path, monkeypa
 
             first_example = 2 if switched else 0
             for frame in range(first_example + 10):
+                session.show_view(max(0, frame - first_example))
                 await receive_picture(frame)
                 if frame == first_example:
                     status = (await session.get(identifier)).json()
@@ -217,7 +222,7 @@ def test_teach_start_saves_and_recognizes_the_item_on_the_dot(tmp_path, monkeypa
 
             learned = await until(headset, "enrolment", status="learned")
             assert learned["id"] == identifier
-            assert messages == ([switch_message] if switched else [])
+            assert messages == (["Put it back on the dot.", switch_message] if switched else [])
             entity = store.get_entity_by_name(name)
             assert (entity.name, entity.kind) == (name, saved_kind)
             assert len(store.example_rows(entity.id)) == 10
@@ -252,17 +257,14 @@ def test_teach_start_times_out_when_other_kind_stays_off_the_dot(tmp_path, monke
                 assert (await until(headset, "detections"))["frame_id"] == frame
             assert session.pipeline.detector.words == ["button", "phone"]
 
-            now[0] = 10
+            now[0] = 30
             if timeout_on_frame:
                 headset.frame(5, jpg)
             else:
                 assert (await session.get(identifier)).json()["status"] == "failed"
             failed = await until(headset, "enrolment", status="failed")
             assert failed["id"] == identifier
-            assert failed["message"] == (
-                "I couldn't find it on the dot. Hold it closer, "
-                "or use a common word like bottle, cup, phone or keys."
-            )
+            assert failed["message"] == "I didn't get a new picture for 30 seconds. Try again."
             assert store.get_entity_by_name("my button") is None
 
     with MemoryStore(tmp_path) as store:
@@ -285,7 +287,7 @@ def test_teach_start_timeout_reaches_both_sockets_without_a_picture(tmp_path):
             identifier = request.json()["id"]
             for socket in (headset, audience):
                 assert (await until(socket, "enrolment", status="collecting"))["id"] == identifier
-            now[0] = 10
+            now[0] = 30
             assert (await session.get(identifier)).json()["status"] == "failed"
             for socket in (headset, audience):
                 assert (await until(socket, "enrolment", status="failed"))["id"] == identifier
@@ -340,6 +342,7 @@ def test_reliable_demo_twice_enrolment_saves_off_live_path_and_preserves_status_
             await until(audience, "enrolment", status="collecting")
             try:
                 for frame in range(10):
+                    session.show_view(frame)
                     now[0] += 0.26
                     headset.frame(frame, jpg)
                     assert (await until(headset, "detections"))["frame_id"] == frame
@@ -431,6 +434,7 @@ def test_reliable_demo_twice_shutdown_waits_for_cancelled_enrolment_save(tmp_pat
             async with session.client, session.socket() as headset:
                 assert (await session.post()).status_code == 202
                 for frame in range(10):
+                    session.show_view(frame)
                     now[0] += 0.26
                     headset.frame(frame, jpg)
                     await until(headset, "detections")
@@ -485,7 +489,8 @@ def test_teach_start_idle_timer_publishes_failure_without_a_GET(tmp_path, monkey
             assert response.status_code == 202
             await until(headset, "enrolment", status="collecting")
             handle, timeout = scheduled[0]
-            now[0] = 10
+            assert handle.when() - loop.time() == pytest.approx(30, abs=1)
+            now[0] = 30
             handle.cancel()
             loop.call_soon(timeout)
             assert (await until(headset, "enrolment", status="failed"))["id"] == response.json()["id"]
@@ -537,6 +542,63 @@ def test_teach_start_person_validation_and_shared_slot(tmp_path, ready):
             assert state["message"] == "Keep the face in view."
             assert (await session.get(state["id"])).json() == state
             error(await session.post(), "VALIDATION_ERROR", 409)
+
+    with MemoryStore(tmp_path) as store:
+        asyncio.run(run(store))
+
+
+def test_teach_no_retraining_live_hint_changes_only(tmp_path, monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(live, "monotonic", lambda: now[0])
+
+    async def run(store):
+        session = EnrolmentSession(store, clock=lambda: now[0])
+        async with (
+            session.app.router.lifespan_context(session.app),
+            session.client,
+            session.socket() as headset,
+        ):
+            status = (await session.post()).json()
+            await until(headset, "enrolment", status="collecting")
+            jpg = picture()
+            updates = []
+            for frame, objects in enumerate(
+                [[("charger", (34, 34, 94, 94))]] * 2 + [[("charger", (16, 16, 112, 112))]] * 3
+            ):
+                session.pipeline.detector.objects = objects
+                now[0] += 0.26
+                headset.frame(frame, jpg)
+                while (message := await headset.receive())["type"] != "detections":
+                    if message["type"] == "enrolment":
+                        assert message["id"] == status["id"]
+                        updates.append((message.get("hint"), message["message"]))
+                assert message["frame_id"] == frame
+            assert updates == [
+                ("too_small", "Hold it closer."),
+                (None, "Keep the item in view and turn it slowly."),
+                ("same_view", "Turn it a little."),
+            ]
+            assert (await session.get(status["id"])).json()["collected"] == 1
+
+    with MemoryStore(tmp_path) as store:
+        asyncio.run(run(store))
+
+
+def test_teach_no_retraining_delete_cancels_only_the_requested_enrolment(tmp_path):
+    async def run(store):
+        session = EnrolmentSession(store)
+        async with session.app.router.lifespan_context(session.app), session.client as client:
+            identifier = (await session.post()).json()["id"]
+            target = f"{PATH}/{identifier}"
+            error(await client.delete(target), "NOT_PAIRED", 401)
+            error(await client.delete(PATH + "/missing", headers=session.auth), "ENTITY_NOT_FOUND", 404)
+            cancelled = await client.delete(target, headers=session.auth)
+            assert cancelled.status_code == 200
+            assert cancelled.headers["cache-control"] == "no-store"
+            assert cancelled.json()["status"] == "failed"
+            assert cancelled.json()["message"] == "Teaching cancelled."
+            assert (await session.get(identifier)).json() == cancelled.json()
+            assert store.get_entity_by_name(BODY["name"]) is None
 
     with MemoryStore(tmp_path) as store:
         asyncio.run(run(store))

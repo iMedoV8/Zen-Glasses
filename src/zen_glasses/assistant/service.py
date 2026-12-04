@@ -39,7 +39,7 @@ from zen_glasses.assistant.speech import (
     audio_duration,
 )
 from zen_glasses.assistant.wake import WAKE_SECONDS, split_wake
-from zen_glasses.enrolment.items import ItemEnrolments, MissingItem, TeachingBusy
+from zen_glasses.enrolment.items import CANCELLED, ItemEnrolments, MissingItem, TeachingBusy
 from zen_glasses.memory.store import Entity, MemoryStore, NameTaken, _named
 from zen_glasses.perception.pipeline import ModelNotReady
 from zen_glasses.video.jobs import VideoJobs
@@ -198,7 +198,11 @@ class Assistant:
         name, path, ok = None, None, False
         try:
             answer = rules.yes_or_no(text) if waiting and self.clock() < waiting.deadline else None
-            if waiting is not None and answer is not None:
+            if rules.cancels_teaching(text):
+                name, path = "cancel_teaching", "rules"
+                ok = self.teaching is not None and self.teaching.cancel()
+                reply = Reply(CANCELLED if ok else "Nothing is being taught.")
+            elif waiting is not None and answer is not None:
                 name, path = "forget", "rules"
                 reply, ok = await self._confirm_forget(waiting, answer)
             else:

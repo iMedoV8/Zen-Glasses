@@ -73,6 +73,7 @@ class Enrolment(Message):
     message: str
     collected: int
     wanted: int
+    hint: Literal["too_small", "blurry", "same_view", "lost", "two_items"] | None = None
 
 
 class Evidence(Message):

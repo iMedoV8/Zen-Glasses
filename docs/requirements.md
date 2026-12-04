@@ -40,7 +40,7 @@ Tell the wearer's own item apart from near-identical lookalikes, with **our trai
 | Tag | What it must do | Priority | Checked by |
 |---|---|---|---|
 | `teach-start` | The wearer starts teaching by saying or typing "this is <name>", or by tapping a box on the memory or audience page. What gets learned: the tapped box; otherwise the largest face (person) or the object nearest the centre (item). A new kind of thing (for example "charger") is added to the detector's words. If the name exists, the glasses ask whether to add pictures or pick another name. | Must | Test |
-| `teach-no-retraining` | Teaching collects about 10 good pictures within 10 seconds, skipping ones that are too small or blurry. The glasses look for the new thing from the very next frame, without retraining any model. Its name appears on the third matching frame in a row, as `mine-name-only-if-sure` says. | Must | Test; demo check "Teach a new item" |
+| `teach-no-retraining` | Teaching collects about 10 good pictures of an item from different views, skipping ones that are too small, blurry or almost the same as one already kept, and tells the wearer why with a short hint. It continues while good pictures keep arriving, waits when the item is out of view and checks it is the same item when it returns, and fails after 30 seconds without a new picture or 3 minutes in total. The wearer can cancel. (People keep the 10-second rule.) The glasses look for the new thing from the very next frame, without retraining any model. Its name appears on the third matching frame in a row, as `mine-name-only-if-sure` says. | Must | Test; demo check "Teach a new item" |
 
 ## 4. Reminders
 

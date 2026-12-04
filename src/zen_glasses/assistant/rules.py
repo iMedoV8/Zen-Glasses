@@ -69,6 +69,10 @@ def parse(text: str) -> Command | None:
     return None
 
 
+def cancels_teaching(text: str) -> bool:
+    return _clean(text).rstrip(" .!?").casefold() in {"cancel teaching", "stop teaching"}
+
+
 def yes_or_no(text: str) -> bool | None:
     words = _clean(text).rstrip(" .!?").casefold()
     if words in _YES:
