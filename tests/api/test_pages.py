@@ -408,3 +408,9 @@ def test_security_pairing_code_scan_clears_fragment_before_pairing():
     assert source.index(clear) < source.index(send) < source.index(headset)
     shared = (STATIC / "js/api.js").read_text()
     assert re.search(r'apiUrl\("/api/pair"\),\s*\{\s*method:\s*"POST",\s*json:\s*\{\s*code\s*\}', shared)
+
+
+def test_screen_connect_page_typed_code_opens_the_headset_view():
+    source = (STATIC / "pair/pair.js").read_text()
+    assert 'window.location.replace(nextPage() ?? "/headset/")' in source
+    assert 'showMessage("Paired.")' not in source

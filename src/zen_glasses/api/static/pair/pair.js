@@ -96,12 +96,8 @@ form.addEventListener("submit", async (event) => {
   code.value = "";
   retry = false;
   updateForm("paired");
-  const path = nextPage();
-  if (path) {
-    window.location.replace(path);
-  } else {
-    showMessage("Paired.");
-  }
+  // A typed code opens the headset view too, the same as a scanned one.
+  window.location.replace(nextPage() ?? "/headset/");
 });
 
 updateForm("ready");
