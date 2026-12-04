@@ -23,14 +23,18 @@ BODY = {"type": "item", "name": "My  Charger!"}
 
 
 class Detector:
-    def __init__(self):
+    def __init__(self, objects=None):
         self.words = []
+        self.objects = objects
 
     def set_prompts(self, words):
         self.words = words
 
     def detect(self, _frame):
-        return [{"box": (16, 16, 112, 112), "prompt": kind, "conf": 0.9} for kind in self.words]
+        objects = self.objects
+        if objects is None:
+            objects = [(kind, (16, 16, 112, 112)) for kind in self.words]
+        return [{"box": box, "prompt": kind, "conf": 0.9} for kind, box in objects if kind in self.words]
 
 
 def picture():
@@ -41,14 +45,18 @@ def picture():
 
 
 class EnrolmentSession:
-    def __init__(self, store, *, clock=lambda: 0, mode="real", missing=None):
+    def __init__(self, store, *, clock=lambda: 0, mode="real", missing=None, objects=None):
         settings = load_settings().model_copy(update={"detections": mode})
         codes = []
         pairing = Pairing(announce=codes.append)
         self.token = pairing.pair(codes[0])
         model = ObjectMatcher(Embedder("frozen", [1, 0]), 0.8, "pretrained", "cpu", "verified")
-        detector = None if missing == "detector" else Detector()
-        pipeline = PerceptionPipeline(detector, {} if missing == "models" else {"untrained": model})
+        detector = None if missing == "detector" else Detector(objects)
+        pipeline = PerceptionPipeline(
+            detector,
+            {} if missing == "models" else {"untrained": model},
+            everyday_kinds=() if objects is None else ("phone",),
+        )
         self.app = create_app(settings, pairing, pipeline=pipeline, store=store, enrolment_clock=clock)
         self.pipeline = pipeline
         transport = httpx.ASGITransport(app=self.app, client=("127.0.0.1", 50000))
@@ -152,6 +160,110 @@ def test_teach_live_message_includes_picture_counts(tmp_path):
 
             assert (collecting["collected"], collecting["wanted"]) == (0, 10)
             assert (failed["collected"], failed["wanted"]) == (1, 10)
+
+    with MemoryStore(tmp_path) as store:
+        asyncio.run(run(store))
+
+
+@pytest.mark.parametrize("kind", ["button", "cup"])
+def test_teach_start_saves_and_recognizes_the_item_on_the_dot(tmp_path, monkeypatch, kind):
+    now = [0.0]
+    monkeypatch.setattr(live, "monotonic", lambda: now[0])
+    jpg = picture()
+    name = f"my {kind}"
+    switched = kind == "button"
+    saved_kind = "phone" if switched else kind
+    switch_message = "I can't see a button, so I'm learning the phone on the dot as my button."
+    objects = [("phone", (16, 16, 112, 112))]
+    if not switched:
+        objects.append(("cup", (16, 16, 112, 112)))
+
+    async def run(store):
+        session = EnrolmentSession(store, clock=lambda: now[0], objects=objects)
+        async with (
+            session.app.router.lifespan_context(session.app),
+            session.client,
+            session.socket() as headset,
+        ):
+            response = await session.post(name=f"  {name}  ")
+            assert response.status_code == 202
+            identifier = response.json()["id"]
+            await until(headset, "enrolment", status="collecting")
+            messages = []
+
+            async def receive_picture(frame):
+                now[0] += 0.26
+                headset.frame(frame, jpg)
+                while True:
+                    message = await headset.receive()
+                    if message["type"] == "detections":
+                        assert message["frame_id"] == frame
+                        return message
+                    if message["type"] == "enrolment" and message["status"] == "collecting":
+                        # Each picture now repeats the status (408): keep only changes of wording.
+                        text = message["message"]
+                        if text != "Keep the item in view and turn it slowly." and messages[-1:] != [text]:
+                            messages.append(text)
+
+            first_example = 2 if switched else 0
+            for frame in range(first_example + 10):
+                await receive_picture(frame)
+                if frame == first_example:
+                    status = (await session.get(identifier)).json()
+                    assert status["collected"] == 1
+                    if switched:
+                        assert status["message"] == switch_message
+                        assert session.pipeline.detector.words == ["phone"]
+
+            learned = await until(headset, "enrolment", status="learned")
+            assert learned["id"] == identifier
+            assert messages == ([switch_message] if switched else [])
+            entity = store.get_entity_by_name(name)
+            assert (entity.name, entity.kind) == (name, saved_kind)
+            assert len(store.example_rows(entity.id)) == 10
+            for frame in range(first_example + 10, first_example + 13):
+                live_picture = await receive_picture(frame)
+            assert any(item["label"] == name for item in live_picture["items"])
+
+    with MemoryStore(tmp_path) as store:
+        asyncio.run(run(store))
+
+
+@pytest.mark.parametrize("timeout_on_frame", [False, True])
+def test_teach_start_times_out_when_other_kind_stays_off_the_dot(tmp_path, monkeypatch, timeout_on_frame):
+    now = [0.0]
+    monkeypatch.setattr(live, "monotonic", lambda: now[0])
+    jpg = picture()
+
+    async def run(store):
+        session = EnrolmentSession(store, clock=lambda: now[0], objects=[("phone", (0, 0, 60, 60))])
+        async with (
+            session.app.router.lifespan_context(session.app),
+            session.client,
+            session.socket() as headset,
+        ):
+            response = await session.post(name="my button")
+            assert response.status_code == 202
+            identifier = response.json()["id"]
+            await until(headset, "enrolment", status="collecting")
+            for frame in range(5):
+                now[0] = 0.5 * frame
+                headset.frame(frame, jpg)
+                assert (await until(headset, "detections"))["frame_id"] == frame
+            assert session.pipeline.detector.words == ["button", "phone"]
+
+            now[0] = 10
+            if timeout_on_frame:
+                headset.frame(5, jpg)
+            else:
+                assert (await session.get(identifier)).json()["status"] == "failed"
+            failed = await until(headset, "enrolment", status="failed")
+            assert failed["id"] == identifier
+            assert failed["message"] == (
+                "I couldn't find it on the dot. Hold it closer, "
+                "or use a common word like bottle, cup, phone or keys."
+            )
+            assert store.get_entity_by_name("my button") is None
 
     with MemoryStore(tmp_path) as store:
         asyncio.run(run(store))
