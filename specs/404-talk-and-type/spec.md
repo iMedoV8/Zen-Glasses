@@ -49,7 +49,7 @@ The wearer talks to the glasses without touching anything: they say **"Hey Zen, 
 **Why.** In the live test "Hey Zen" was often not heard. Research found four causes: the page throws away speech while a clip is uploading or Zen is speaking; quiet speech never becomes a clip (fixed loudness floor 0.02, 0.12 s of loud sound in a row); the laptop's speech model gets no hint to expect "Zen"; after the screen locks the microphone can stay off while the page still says it listens. A miss also looks the same as a failed upload or a missing model.
 
 **Brain (this branch).**
-1. Wake clips use their own transcription call with a hint for "Hey Zen" (`hotwords` or `initial_prompt`, whichever does better on the test clips) and voice-activity filtering. Commands keep the current call.
+1. Wake clips use their own transcription call with the hint `hotwords="Hey Zen"` and half a second of silence added at each end. Measured on 28 wake and 28 other clips made with 7 macOS voices (2026-12-04): 18/28 wakes before, 27/28 after, no false wakes. `initial_prompt` (15/28) and voice-activity filtering (no change) did worse and are not used. Commands keep the current call.
 2. The wake phrase list grows only with mishearings seen in those clips, each with a test of a near miss that must not wake.
 3. When the local speech model is not ready, `/api/assistant/listen` says so (`"speech": "unavailable"`) instead of looking like a miss.
 

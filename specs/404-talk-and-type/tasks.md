@@ -22,8 +22,8 @@ Tests come before the code they check. Each test is shown failing first.
 
 ## Follow-up: hear "Hey Zen" every time (2026-12-04)
 
-- [ ] T010 Tests, then the wake-only transcription with a hint and voice-activity filtering; measure on the test clips and keep the better hint.
-- [ ] T011 Tests, then mishearings seen in the clips, each with a near-miss test; `"speech": "unavailable"` answer.
+- [x] T010 Tests, then wake-only transcription with the measured `Hey Zen` hint and 0.5 seconds of silence at each end.
+- [x] T011 Tests, then mishearings seen in the clips, each with a near-miss test; `"speech": "unavailable"` answer.
 - [ ] T012 (page) Tests, then the clip queue and routing after a wake-only answer.
 - [ ] T013 (page) Tests, then the adaptive loudness cutoff and microphone recovery.
 - [ ] T014 (page) Session counts in the Fit panel.

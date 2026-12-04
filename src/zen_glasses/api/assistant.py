@@ -15,7 +15,13 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from zen_glasses.api.videos import _decimal, _over_limit
 from zen_glasses.assistant.service import Assistant, Reply
-from zen_glasses.assistant.speech import MAX_UPLOAD_BYTES, AudioTooLarge, InvalidAudio, VoiceUploads
+from zen_glasses.assistant.speech import (
+    MAX_UPLOAD_BYTES,
+    AudioTooLarge,
+    InvalidAudio,
+    SpeechUnavailable,
+    VoiceUploads,
+)
 
 MAX_VOICE_BODY_BYTES = MAX_UPLOAD_BYTES + 16 * 1024
 _AUDIO_BODY = {
@@ -121,8 +127,11 @@ def create_assistant_router(assistant: Assistant | None, uploads: VoiceUploads |
 
     @router.post("/api/assistant/listen", openapi_extra=_AUDIO_BODY)
     async def listen(request: Request) -> JSONResponse:
-        async with receive_audio(request) as (service, path):
-            reply = await service.handle_wake_audio(path)
+        try:
+            async with receive_audio(request) as (service, path):
+                reply = await service.handle_wake_audio(path)
+        except SpeechUnavailable:
+            return JSONResponse({"wake": False, "speech": "unavailable"})
         if reply is None:
             return JSONResponse({"wake": False})
         if not reply.reply:

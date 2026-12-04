@@ -179,11 +179,12 @@ class Assistant:
             raise AudioTooLarge(f"Wake clips can be at most {WAKE_SECONDS} seconds.")
 
         if local is None:
-            return Reply(_TYPE_INSTEAD)
+            raise SpeechUnavailable
         try:
-            text = (await asyncio.to_thread(local.transcribe, audio)).strip()
+            transcribe = getattr(local, "transcribe_wake", local.transcribe)
+            text = (await asyncio.to_thread(transcribe, audio)).strip()
         except Exception:
-            return Reply(_TYPE_INSTEAD)
+            raise SpeechUnavailable from None
 
         command = split_wake(text)
         if command is None:

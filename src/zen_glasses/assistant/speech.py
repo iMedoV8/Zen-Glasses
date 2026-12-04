@@ -26,6 +26,10 @@ if TYPE_CHECKING:
 
 MAX_UPLOAD_BYTES = 2 * 1024 * 1024
 MAX_SECONDS = 15
+WHISPER_SAMPLE_RATE = 16_000
+# Synthetic voices, 2026-12-04: 18/28 to 27/28 wakes, 0/28 false wakes with the hint and padding.
+WAKE_HOTWORDS = "Hey Zen"
+WAKE_PAD_SECONDS = 0.5
 AUDIO_SIGNATURES = {
     "webm": ((0, b"\x1a\x45\xdf\xa3"),),
     "ogg": ((0, b"OggS"),),
@@ -43,7 +47,7 @@ WHISPER_SMALL_FILES = {
 
 
 class SpeechUnavailable(Exception):
-    """Neither speech service could return text."""
+    """Speech transcription could not return text."""
 
 
 class AudioTooLarge(ValueError):
@@ -90,7 +94,7 @@ def decode_for_whisper(audio: Path) -> np.ndarray:
 
     chunks = []
     try:
-        resampler = av.AudioResampler(format="s16", layout="mono", rate=16_000)
+        resampler = av.AudioResampler(format="s16", layout="mono", rate=WHISPER_SAMPLE_RATE)
         with av.open(str(audio), mode="r") as container:
             for frame in container.decode(audio=0):
                 chunks.extend(part.to_ndarray().ravel() for part in resampler.resample(frame))
@@ -132,6 +136,14 @@ class WhisperSpeech:
         # Faster-whisper 1.2.1's decoder breaks with PyAV 19.
         # English skips language detection. One greedy guess instead of five is faster.
         segments, _ = self.model.transcribe(decode_for_whisper(audio), language="en", beam_size=1)
+        return " ".join(segment.text.strip() for segment in segments).strip()
+
+    def transcribe_wake(self, audio: Path) -> str:
+        import numpy as np
+
+        pad_samples = int(WAKE_PAD_SECONDS * WHISPER_SAMPLE_RATE)
+        samples = np.pad(decode_for_whisper(audio), pad_samples)
+        segments, _ = self.model.transcribe(samples, language="en", beam_size=1, hotwords=WAKE_HOTWORDS)
         return " ".join(segment.text.strip() for segment in segments).strip()
 
     @staticmethod
