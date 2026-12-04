@@ -318,6 +318,8 @@ class ItemEnrolments:
             save = asyncio.create_task(self._save(teaching, fingerprints))
             self._saves.add(save)
             save.add_done_callback(self._saves.discard)
+        elif teaching.type == "item":
+            self.notify(teaching.status)  # One message per item picture, so the 7/10 count moves (408).
 
     def recognition_failed(self, connection: Event) -> None:
         if self._connection is connection:

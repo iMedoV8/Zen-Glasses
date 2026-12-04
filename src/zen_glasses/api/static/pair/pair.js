@@ -96,20 +96,27 @@ form.addEventListener("submit", async (event) => {
   code.value = "";
   retry = false;
   updateForm("paired");
-  // A typed code opens the headset view too, the same as a scanned one.
-  window.location.replace(nextPage() ?? "/headset/");
+  document.body.dataset.view = "paired";
+  window.setTimeout(() => window.location.replace(nextPage() ?? "/headset/"), 600);
 });
 
-updateForm("ready");
+document.querySelector("#show-form").addEventListener("click", () => {
+  document.body.dataset.view = "typing";
+  updateForm("ready");
+  code.focus();
+});
 
 if (scannedCode) {
-  updateForm("sending");
+  document.body.dataset.view = "scanning";
+  document.querySelector("#scan-code").textContent = `${scannedCode.slice(0, 3)} ${scannedCode.slice(3)}`;
   try {
     await pair(scannedCode);
-    updateForm("paired");
-    window.location.replace("/headset/");
+    document.body.dataset.view = "paired";
+    window.setTimeout(() => window.location.replace("/headset/"), 600);
   } catch {
-    updateForm("ready");
-    showMessage("That code did not work. Type the code shown on the laptop.", "warning");
+    document.body.dataset.view = "failed";
   }
+} else {
+  document.body.dataset.view = "typing";
+  updateForm("ready");
 }

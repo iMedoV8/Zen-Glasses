@@ -17,7 +17,7 @@ def test_teach_no_retraining_publishes_every_gallery_before_learned(
     pipeline, detector = teaching_pipeline
     detector.boxes = [("bottle", MID)]
     saving, release = Event(), Event()
-    statuses = []
+    updates = []
     with MemoryStore(tmp_path) as store, ThreadPoolExecutor(max_workers=1) as executor:
         original = store.save_examples
 
@@ -32,7 +32,7 @@ def test_teach_no_retraining_publishes_every_gallery_before_learned(
             done = asyncio.Event()
 
             def observe(status):
-                statuses.append(status.status)
+                updates.append((status.status, status.collected))
                 if status.status == "learned":
                     assert all(len(model.gallery._entities) == 10 for model in pipeline.models.values())
                     done.set()
@@ -60,7 +60,10 @@ def test_teach_no_retraining_publishes_every_gallery_before_learned(
             assert len(store.example_rows(result.entity_id)) == 20
             matches = [pipeline.process(sharp_picture).items[0].label for _ in range(3)]
             assert matches == [None, None, "My  Bottle!"]
-            assert statuses == ["collecting", "saving", "learned"]
+            assert updates == [("collecting", count) for count in range(10)] + [
+                ("saving", 10),
+                ("learned", 10),
+            ]
 
         asyncio.run(run())
 
@@ -288,7 +291,10 @@ def test_forget_delete_all_teaching_reset_stops_a_save_and_its_result(
                 release.set()
                 await service.close()
             assert store.get_entity_by_name("Bottle") is None
-            assert [entry.status for entry in updates] == ["collecting", "saving", "failed"]
+            # Each teaching picture sends its own count (408), then the save is stopped by forget.
+            assert [(entry.status, entry.collected) for entry in updates] == [
+                ("collecting", count) for count in range(10)
+            ] + [("saving", 10), ("failed", 10)]
             final = updates[-1]
             assert (final.id, final.message, final.entity_id) == (status.id, FORGOTTEN, None)
             assert "Bottle" not in repr(final)

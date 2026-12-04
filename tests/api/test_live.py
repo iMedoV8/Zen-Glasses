@@ -221,7 +221,14 @@ def test_security_pairing_code_limits_connections_and_releases_slots(paired_clie
             "trigger": {"id": 3, "name": "Example item"},
             "speak": True,
         },
-        {"type": "enrolment", "id": "en_8f2", "status": "collecting", "message": "Learning."},
+        {
+            "type": "enrolment",
+            "id": "en_8f2",
+            "status": "collecting",
+            "message": "Learning.",
+            "collected": 0,
+            "wanted": 10,
+        },
         {
             "type": "assistant",
             "reply": "Last seen near the laptop.",

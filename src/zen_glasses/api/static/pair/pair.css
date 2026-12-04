@@ -1,42 +1,118 @@
-.pair-page {
+/* Phone pairing page. Look: Decision 22 ("A · Monitor"), stills 04–06. */
+:root {
+  color-scheme: dark;
+  --ink: #07090c;
+  --text: #f2f5f8;
+  --muted: rgb(242 245 248 / 64%);
+  --faint: rgb(242 245 248 / 16%);
+  --frame: rgb(242 245 248 / 78%);
+  --cell-edge: rgb(242 245 248 / 42%); /* at least 3:1 on the ink ground */
+  --ok: #2ee6a8;
+  --unsure: #ffb020;
+  --tally: #ff453a;
+  --font: "Barlow Semi Condensed", "Avenir Next Condensed", "Arial Narrow", system-ui, sans-serif;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body { min-height: 100%; }
+
+body {
+  margin: 0;
   min-block-size: 100vh;
   min-block-size: 100svh;
   display: grid;
-  place-items: center;
-  padding: 20px;
-  background:
-    linear-gradient(to bottom, transparent 85.5%, #414442 85.5% 85.8%, #292724 85.8%),
-    linear-gradient(to bottom, transparent, #192c31 86%),
-    linear-gradient(58deg, transparent 24%, #797a65 28% 39%, transparent 43% 46%,
-      #797a65 50% 61%, transparent 65%),
-    linear-gradient(145deg, #2b484d, #15262c);
+  grid-template-rows: 1fr auto;
+  padding: max(24px, env(safe-area-inset-top)) 24px max(28px, env(safe-area-inset-bottom));
+  background: var(--ink);
+  color: var(--text);
+  font-family: var(--font);
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+  text-align: center;
 }
 
-.pair-card {
-  inline-size: min(100%, 500px);
-  min-inline-size: 0;
-  padding: 40px;
-  box-shadow: 0 16px 32px rgb(0 0 0 / 23%);
-  font-size: 1.125rem;
-  line-height: 1.35;
+h1, p { margin: 0; }
+
+.pair-stage {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 30px;
+  inline-size: min(100%, 420px);
+  margin-inline: auto;
 }
 
-.pair-card h1 {
-  margin: 0 0 10px;
-  font-size: clamp(1.5rem, 7.4vw, 1.875rem);
-  line-height: 1.18;
-  letter-spacing: -0.02em;
-}
-
-.pair-card label {
-  display: block;
-  color: #e0e6e5;
-}
-
-.pair-code {
+/* Frame-line viewfinder with one mark inside */
+.pair-frame {
   position: relative;
-  margin-block-start: 24px;
+  inline-size: 184px;
+  block-size: 184px;
+  display: grid;
+  place-items: center;
+  color: var(--frame);
 }
+
+.corner {
+  position: absolute;
+  inline-size: 24px;
+  block-size: 24px;
+  border: 0 solid currentColor;
+}
+.corner.tl { top: 0; left: 0; border-top-width: 2.5px; border-left-width: 2.5px; }
+.corner.tr { top: 0; right: 0; border-top-width: 2.5px; border-right-width: 2.5px; }
+.corner.bl { bottom: 0; left: 0; border-bottom-width: 2.5px; border-left-width: 2.5px; }
+.corner.br { bottom: 0; right: 0; border-bottom-width: 2.5px; border-right-width: 2.5px; }
+
+.mark { display: none; grid-area: 1 / 1; inline-size: 56px; block-size: 56px; }
+.mark svg { display: block; inline-size: 100%; block-size: 100%; }
+.mark-scanning svg { animation: turn 1.1s steps(8) infinite; }
+
+@keyframes turn { to { transform: rotate(360deg); } }
+
+/* Words */
+.pair-scan { display: none; justify-items: center; gap: 16px; }
+
+h1 {
+  font-size: clamp(30px, 8.6vw, 36px);
+  font-weight: 700;
+  line-height: 1.08;
+  letter-spacing: -0.005em;
+  text-wrap: balance;
+}
+
+.sub { max-inline-size: 34ch; font-size: 18px; line-height: 1.4; color: var(--muted); }
+
+.pill {
+  display: inline-grid;
+  place-items: center;
+  min-block-size: 54px;
+  padding: 0 28px;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 20px;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+}
+.pill-light { border: 0; background: var(--text); color: var(--ink); }
+.pill-dark { border: 1px solid var(--faint); background: rgb(242 245 248 / 8%); color: var(--text); }
+.pill:disabled { opacity: 0.38; cursor: default; }
+.pill:focus-visible { outline: 2px solid var(--ok); outline-offset: 3px; }
+
+.wordmark {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+  color: rgb(242 245 248 / 38%);
+}
+
+/* Typing the code */
+.pair-type { display: grid; gap: 14px; inline-size: 100%; }
+.pair-type label { font-size: 18px; color: var(--muted); }
+
+.pair-code { position: relative; margin-block-start: 10px; }
 
 .pair-code input {
   /* The real input owns typing, selection, paste and accessibility. */
@@ -53,94 +129,79 @@
 .pair-digits {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 10px;
+  gap: 8px;
 }
 
 .pair-digits span {
   position: relative;
   display: grid;
   place-items: center;
-  min-block-size: 72px;
-  border: 2px solid rgb(255 255 255 / 75%);
-  border-radius: 16px;
-  background: rgb(12 23 25 / 60%);
-  font-size: 2.125rem;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
+  min-block-size: 64px;
+  border: 1.5px solid var(--cell-edge);
+  border-radius: 12px;
+  background: rgb(242 245 248 / 5%);
+  font-size: 32px;
+  font-weight: 700;
 }
 
-.pair-code:focus-within [data-active] {
-  border-color: currentColor;
-  outline: 1px solid currentColor;
-}
-
-.pair-code:focus-within [data-selected] {
-  background: var(--dark-text);
-  outline: 1px solid currentColor;
-}
+.pair-code:focus-within [data-active] { border-color: var(--text); }
+.pair-code:focus-within [data-selected] { background: rgb(242 245 248 / 18%); }
 
 .pair-code:focus-within [data-caret]::after {
   content: "";
   position: absolute;
-  inset-block: 22%;
+  inset-block: 24%;
   inset-inline-start: 50%;
   border-inline-start: 2px solid currentColor;
 }
+.pair-code:focus-within [data-caret]:not(:empty)::after { inset-inline-start: 14%; }
+.pair-code[data-at-end]:focus-within [data-caret]::after { inset-inline-start: auto; inset-inline-end: 14%; }
 
-.pair-code:focus-within [data-caret]:not(:empty)::after {
-  inset-inline-start: 12%;
-}
-
-.pair-code[data-at-end]:focus-within [data-caret]::after {
-  inset-inline-start: auto;
-  inset-inline-end: 12%;
-}
-
-#pair-form[data-state="locked"] .pair-digits span {
-  border-style: dashed;
-}
+#pair-code[aria-invalid="true"] + .pair-digits span { border-color: var(--unsure); }
+#pair-form[data-state="locked"] .pair-digits span { border-style: dashed; }
 
 .pair-feedback {
   display: flex;
+  justify-content: center;
   align-items: start;
-  gap: 12px;
+  gap: 8px;
+  font-size: 17px;
   font-weight: 600;
+  color: var(--unsure);
+  text-align: start;
+}
+.pair-feedback:not([data-message]) { display: none; }
+.pair-feedback .icon { flex: none; inline-size: 22px; block-size: 22px; }
+.pair-feedback .icon[hidden] { display: none; }
+.pair-feedback p { overflow-wrap: anywhere; }
+
+.pair-type .pill { inline-size: 100%; margin-block-start: 6px; }
+
+/* Views (pair.js sets body[data-view]) */
+.pair-page:not([data-view="typing"]) .pair-type { display: none; }
+.pair-page[data-view="typing"] .pair-frame { display: none; }
+.pair-page:not([data-view="typing"]) .pair-scan { display: grid; }
+.pair-scan > * { display: none; }
+
+.pair-page[data-view="scanning"] .view-scanning,
+.pair-page[data-view="paired"] .view-paired,
+.pair-page[data-view="failed"] .view-failed { display: block; }
+.pair-page[data-view="paired"] .pill.view-paired,
+.pair-page[data-view="failed"] .pill.view-failed { display: inline-grid; margin-block-start: 8px; }
+
+.pair-page[data-view="scanning"] .mark-scanning,
+.pair-page[data-view="paired"] .mark-paired,
+.pair-page[data-view="failed"] .mark-failed { display: block; }
+
+.pair-page[data-view="paired"] .pair-frame { color: var(--ok); }
+.pair-page[data-view="failed"] .pair-frame { color: var(--unsure); }
+
+@media (prefers-reduced-motion: reduce) {
+  .mark-scanning svg { animation: none; }
 }
 
-.pair-feedback[data-message] {
-  margin-block-start: 18px;
-}
-
-.pair-feedback .icon-circle {
-  flex: none;
-}
-
-.pair-feedback .icon-circle[hidden] {
-  display: none;
-}
-
-.pair-feedback p {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.pair-card button {
-  inline-size: 100%;
-  margin-block-start: 24px;
-}
-
-@media (max-width: 560px) {
-  .pair-card {
-    padding: 30px 22px 28px;
-  }
-
-  .pair-digits {
-    gap: 7px;
-  }
-
-  .pair-digits span {
-    min-block-size: 60px;
-    border-radius: 13px;
-    font-size: 1.75rem;
-  }
+@media (max-height: 560px) {
+  .pair-stage { gap: 20px; }
+  .pair-frame { inline-size: 132px; block-size: 132px; }
+  .mark { inline-size: 44px; block-size: 44px; }
 }
