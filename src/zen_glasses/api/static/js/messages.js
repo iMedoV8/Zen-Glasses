@@ -60,9 +60,17 @@
  * @property {string} id
  * @property {string} status
  * @property {string} message
+ * @property {number} version - Grows with every change; a reconnect replays the newest.
  * @property {number} collected
  * @property {number} wanted
- * @property {"too_small"|"blurry"|"same_view"|"lost"|"two_items"|null} [hint] - Why the last picture was skipped.
+ * @property {number | null} [entity_id] - Set when learned.
+ * @property {"too_small"|"blurry"|"same_view"|"lost"|"two_items"|"preparing"|null} [hint] - Why the last picture was skipped.
+ */
+
+/**
+ * @typedef {object} Heartbeat
+ * @property {"heartbeat"} type
+ * @property {number} t - Server time in milliseconds, sent every second.
  */
 
 /**
@@ -89,8 +97,10 @@
 /**
  * @typedef {object} LiveError
  * @property {"error"} type
- * @property {"VALIDATION_ERROR" | "NOT_PAIRED" | "FILE_TOO_LARGE" | "UNSUPPORTED_MEDIA" | "MODEL_NOT_READY"} code
+ * @property {"VALIDATION_ERROR" | "NOT_PAIRED" | "FILE_TOO_LARGE" | "UNSUPPORTED_MEDIA" | "MODEL_NOT_READY" | "BUSY"} code
  * @property {string} message
+ * @property {number | null} [frame_id] - The picture this answers.
+ * @property {number | null} [retry_ms] - When busy: wait this long before the next picture.
  */
 
 /**
