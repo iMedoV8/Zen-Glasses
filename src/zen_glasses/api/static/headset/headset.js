@@ -47,7 +47,34 @@ let statusTimer;
 let modelTimer;
 let wakeLock = null;
 
+const FIT_KEY = "zen.fit";
+const HOLD_FOR_FIT = 900; // Press and hold the view this long to open the Fit panel.
+
+// The eye spacing and picture size are saved on this phone only (screen-stereo-view).
+function loadFit() {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(FIT_KEY) ?? "null");
+    if (saved && Number.isFinite(saved.mm) && Number.isFinite(saved.size)) {
+      return { mm: Math.min(75, Math.max(50, Math.round(saved.mm))), size: Math.min(1, Math.max(0.7, saved.size)), saved: true };
+    }
+  } catch {
+    // A private window may refuse storage; the defaults still work.
+  }
+  return { mm: 60, size: 1, saved: false };
+}
+
+function saveFit(fit) {
+  try {
+    window.localStorage.setItem(FIT_KEY, JSON.stringify({ mm: fit.mm, size: fit.size }));
+  } catch {
+    // Not saved; it still applies until the page closes.
+  }
+}
+
 const view = new HeadsetView(root, document.querySelector("#headset-eye"), mono);
+let fit = loadFit();
+let fitOpen = false;
+view.setFit(fit);
 const camera = new Camera(view.videos, cameraChanged);
 const live = new LiveConnection("/ws/glasses", {
   opened() {
@@ -242,6 +269,7 @@ async function begin() {
   showModel();
   live.start();
   voice.start();
+  if (!fit.saved && !mono) showNotice("Hold the view for a second to fit it to your VR box.");
 }
 
 function stop() {
@@ -300,8 +328,43 @@ startButton.addEventListener("click", async () => {
   if (wanted && !document.hidden) begin();
 });
 
-// Tap anywhere on the view to talk (Decision 15).
-root.addEventListener("click", () => voice.wake());
+// Tap anywhere on the view to talk (Decision 15). Press and hold to fit the view to the VR box.
+let holdTimer;
+let held = false;
+root.addEventListener("pointerdown", () => {
+  held = false;
+  window.clearTimeout(holdTimer);
+  holdTimer = window.setTimeout(() => {
+    held = true;
+    fitOpen = true;
+    view.showFit(fit);
+  }, HOLD_FOR_FIT);
+});
+for (const name of ["pointerup", "pointercancel", "pointerleave"]) {
+  root.addEventListener(name, () => window.clearTimeout(holdTimer));
+}
+root.addEventListener("click", (event) => {
+  const action = event.target.closest?.("[data-action]")?.dataset.action;
+  if (action) {
+    const steps = {
+      "spacing-down": () => (fit.mm = Math.max(50, fit.mm - 1)),
+      "spacing-up": () => (fit.mm = Math.min(75, fit.mm + 1)),
+      "size-down": () => (fit.size = Math.max(0.7, Math.round((fit.size - 0.05) * 100) / 100)),
+      "size-up": () => (fit.size = Math.min(1, Math.round((fit.size + 0.05) * 100) / 100)),
+      "fit-done": () => {
+        fitOpen = false;
+        fit.saved = true;
+      },
+    };
+    steps[action]?.();
+    saveFit(fit);
+    view.setFit(fit);
+    view.showFit(fitOpen ? fit : null);
+    return;
+  }
+  if (held || fitOpen) return; // A long press opens Fit; it does not talk.
+  voice.wake();
+});
 
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) stop();

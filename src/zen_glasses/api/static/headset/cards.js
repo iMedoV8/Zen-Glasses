@@ -129,6 +129,9 @@ export class HeadsetView {
         modelWord: find("model-word"),
         cloud: find("cloud"),
         mic: find("mic"),
+        fit: find("fit"),
+        fitSpacing: find("fit-spacing"),
+        fitSize: find("fit-size"),
         micText: find("mic-text"),
         teaching: find("teaching"),
         teachingTitle: find("teaching-title"),
@@ -152,14 +155,33 @@ export class HeadsetView {
     this.layout();
   }
 
+  /** fit: { mm, size } from the Fit panel: eye spacing in mm and picture size from 0.7 to 1. */
+  setFit(fit) {
+    this.fit = fit;
+    this.layout();
+  }
+
   layout() {
     const { innerWidth: width, innerHeight: height } = window;
     const { videoWidth, videoHeight } = this.videos[0];
     this.aspect = videoWidth && videoHeight ? videoWidth / videoHeight : 16 / 9;
-    const stereo = eyeLayout(width, 60);
-    const maxWidth = this.mono ? width : stereo.width;
-    this.pictureWidth = Math.min(maxWidth, height * this.aspect);
-    this.pictureHeight = this.pictureWidth / this.aspect;
+    const { mm = 60, size = 1 } = this.fit ?? {};
+    const stereo = eyeLayout(width, mm);
+    if (this.mono) {
+      this.pictureWidth = Math.min(width, height * this.aspect);
+      this.pictureHeight = this.pictureWidth / this.aspect;
+    } else {
+      // VR lenses see a round area: a square picture centred on each lens fills it,
+      // where a wide 16:9 strip left most of the lens empty. Eyes never cross the middle.
+      const roomAcross = Math.min(stereo.spacing, width - stereo.spacing);
+      this.pictureWidth = Math.max(160, roomAcross * size);
+      this.pictureHeight = Math.min(height - 8, this.pictureWidth);
+    }
+    // The video fills the eye and is cut at the sides (object-fit: cover); boxes follow the cut.
+    const viewAspect = this.pictureWidth / this.pictureHeight;
+    const shownWide = Math.min(1, viewAspect / this.aspect);
+    const shownTall = Math.min(1, this.aspect / viewAspect);
+    this.crop = { x0: (1 - shownWide) / 2, y0: (1 - shownTall) / 2, fx: shownWide, fy: shownTall };
 
     this.eyes.forEach((eye, index) => {
       const centre = this.mono ? width / 2 : stereo.centres[index];
@@ -204,6 +226,16 @@ export class HeadsetView {
       eye.cloud.hidden = !words[state];
       eye.cloud.dataset.state = state;
       setText(eye.cloud, words[state] ?? "");
+    }
+  }
+
+  /** Show or hide the Fit panel in both eyes, with the current values. */
+  showFit(fit) {
+    for (const eye of this.eyes) {
+      eye.fit.hidden = !fit;
+      if (!fit) continue;
+      setText(eye.fitSpacing, `${fit.mm} mm`);
+      setText(eye.fitSize, `${Math.round(fit.size * 100)}%`);
     }
   }
 
@@ -291,7 +323,14 @@ export class HeadsetView {
     for (const [id, reminder] of this.reminders) if (reminder.until < clock) this.reminders.delete(id);
     this.hideCards(false); // Shown first, so label sizes can be measured.
 
-    for (const item of pickCards(items, this.aspect)) {
+    // Skip things cut off at the sides of the square eye, so their cards don't take a place.
+    const { x0, y0, fx, fy } = this.crop;
+    const visible = items.filter((item) => {
+      const cx = (item.box[0] + item.box[2]) / 2;
+      const cy = (item.box[1] + item.box[3]) / 2;
+      return cx >= x0 && cx <= x0 + fx && cy >= y0 && cy <= y0 + fy;
+    });
+    for (const item of pickCards(visible, (this.pictureWidth / this.pictureHeight) || 1)) {
       const look = cardLook(item);
       const id = `${item.type}:${item.track_id}`;
       shown.add(id);
@@ -314,12 +353,22 @@ export class HeadsetView {
     return items.some((item) => cardLook(item) === "mine");
   }
 
+  /** Picture edges (0 to 1 of the sent frame) to pixels in the eye, after the cut at the sides. */
+  toEye(edges) {
+    const { x0, y0, fx, fy } = this.crop;
+    const [left, top, right, bottom] = edges;
+    return [
+      ((left - x0) / fx) * this.pictureWidth,
+      ((top - y0) / fy) * this.pictureHeight,
+      ((right - x0) / fx) * this.pictureWidth,
+      ((bottom - y0) / fy) * this.pictureHeight,
+    ];
+  }
+
   position(track) {
-    const [left, top, right, bottom] = track.edges;
-    const x = left * this.pictureWidth;
-    const y = top * this.pictureHeight;
-    const width = Math.max(0, right - left) * this.pictureWidth;
-    const height = Math.max(0, bottom - top) * this.pictureHeight;
+    const [x, y, x2, y2] = this.toEye(track.edges);
+    const width = Math.max(0, x2 - x);
+    const height = Math.max(0, y2 - y);
     const centre = x + width / 2;
     for (const { box } of track.cards) {
       box.style.transform = `translate(${x}px, ${y}px)`;
@@ -328,23 +377,23 @@ export class HeadsetView {
       box.style.setProperty("--room-left", `${centre}px`);
       box.style.setProperty("--room-right", `${this.pictureWidth - centre}px`);
     }
-    this.placeLabels(track, y, y + height);
+    this.placeLabels(track, x, y, x2, y2);
   }
 
   // Labels sit beside the object, never on it: kind tags above, named cards below,
   // whichever side has room; inside the box only when neither side does.
-  placeLabels(track, top, bottom) {
+  placeLabels(track, left, top, right, bottom) {
     const { box } = track.cards[0];
     const label = box.firstElementChild;
     const needed = (label.offsetHeight || 40) + 8;
     const wide = (label.offsetWidth || 120) + 8;
-    const strip = this.pictureHeight * 0.16;
-    const [left, , right] = track.edges;
+    const strip = this.pictureHeight * 0.2;
+    const edge = this.pictureHeight * 0.1; // The lens rim hides the outer edge of the picture.
     const room = {
       above: top - strip >= needed,
-      below: this.pictureHeight - bottom >= needed,
-      right: this.pictureWidth * (1 - right) >= wide,
-      left: this.pictureWidth * left >= wide,
+      below: this.pictureHeight - edge - bottom >= needed,
+      right: this.pictureWidth - edge - right >= wide,
+      left: left - edge >= wide,
     };
     const prefersAbove = box.dataset.look === "everyday" || box.dataset.look === "stranger";
     const order = prefersAbove ? ["above", "below", "right", "left"] : ["below", "above", "right", "left"];

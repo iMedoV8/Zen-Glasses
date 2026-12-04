@@ -459,3 +459,16 @@ def test_privacy_stays_on_laptop_headset_shows_when_the_microphone_is_on():
     assert "data-mic" in page
     cards = (STATIC / "headset/cards.js").read_text()
     assert "showMic(state)" in cards and "eye.mic.hidden = !words[state]" in cards
+
+
+def test_screen_stereo_view_fits_the_vr_box():
+    """Square eyes that fill round lenses, a saved fit for eye spacing and size, and 60 fps where possible."""
+    cards = (STATIC / "headset/cards.js").read_text()
+    assert "setFit(fit)" in cards and "toEye(edges)" in cards
+    headset = (STATIC / "headset/headset.js").read_text()
+    assert '"zen.fit"' in headset and "HOLD_FOR_FIT" in headset
+    page = (STATIC / "headset/index.html").read_text()
+    for action in ("spacing-down", "spacing-up", "size-down", "size-up", "fit-done"):
+        assert f'data-action="{action}"' in page, action
+    camera = (STATIC / "headset/camera.js").read_text()
+    assert re.search(r"frameRate\s*:\s*\{\s*ideal\s*:\s*60\s*\}", camera)

@@ -25,7 +25,8 @@ export class Camera {
     let stream;
     try {
       stream = await media.getUserMedia({
-        video: { facingMode, width: { ideal: 1280 }, height: { ideal: 720 } },
+        // 60 pictures a second where the camera allows it: smoother motion, less VR sickness.
+        video: { facingMode, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } },
         audio: false,
       });
     } catch (error) {
