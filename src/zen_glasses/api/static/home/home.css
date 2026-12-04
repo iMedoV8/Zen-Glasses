@@ -263,23 +263,40 @@ h1 {
   .bar { flex-wrap: wrap; padding: 18px 28px; }
 }
 
-/* Task 405: the way to mission control, on the laptop only. */
+/* Task 405: the way to mission control, shown once the phone connects (still 02). */
 .mission-link {
-  flex: none;
-  padding: 9px 18px;
-  border: 1px solid var(--ok);
+  display: none;
+  align-items: center;
+  gap: 14px;
+  justify-self: start;
+  width: fit-content;
+  margin-top: 28px;
+  padding: 16px 30px;
   border-radius: 999px;
-  color: inherit;
+  background: var(--text);
+  color: var(--ink);
+  font-size: 22px;
   font-weight: 700;
-  letter-spacing: 0.04em;
   text-decoration: none;
 }
 
+.mission-link svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .mission-link:hover {
-  background: rgb(46 230 168 / 14%);
+  background: #ffffff;
 }
 
 .mission-link:focus-visible {
-  outline: 2px solid currentColor;
+  outline: 2px solid var(--ok);
   outline-offset: 3px;
 }
+
+.home[data-state="connected"] .mission-link { display: inline-flex; }
