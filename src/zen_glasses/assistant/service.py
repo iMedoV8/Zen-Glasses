@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import timedelta
+from math import isfinite
 from pathlib import Path
 from time import monotonic
 from typing import Literal
@@ -29,7 +30,15 @@ from zen_glasses.assistant.commands import (
     WhoDidISee,
     parse_command,
 )
-from zen_glasses.assistant.speech import LocalSpeech, SpeechToText, SpeechUnavailable
+from zen_glasses.assistant.speech import (
+    AudioTooLarge,
+    InvalidAudio,
+    LocalSpeech,
+    SpeechToText,
+    SpeechUnavailable,
+    audio_duration,
+)
+from zen_glasses.assistant.wake import WAKE_SECONDS, split_wake
 from zen_glasses.enrolment.items import ItemEnrolments, MissingItem, TeachingBusy
 from zen_glasses.memory.store import Entity, MemoryStore, NameTaken, _named
 from zen_glasses.perception.pipeline import ModelNotReady
@@ -39,6 +48,7 @@ NOT_UNDERSTOOD = (
     "Sorry, I can: learn something, remind you, find something, tell you who you saw, "
     "check if you did something, list reminders, forget, or answer a question about what you see."
 )
+_TYPE_INSTEAD = "I can't understand speech right now. You can type instead."
 CommandPath = Literal["rules", "cloud"]
 CloudState = Literal["sending", "idle", "unavailable"]
 
@@ -151,10 +161,36 @@ class Assistant:
             try:
                 text, _ = await self.speech.transcribe(audio)
             except SpeechUnavailable:
-                return Reply("I can't understand speech right now. You can type instead.")
+                return Reply(_TYPE_INSTEAD)
             if not text:
                 return Reply("Sorry, I didn't catch that.")
             return replace(await self._handle_text(text), heard=text)
+
+    async def handle_wake_audio(self, audio: Path) -> Reply | None:
+        local = self.speech.local
+        duration = local.duration if local is not None else audio_duration
+        try:
+            seconds = await asyncio.to_thread(duration, audio)
+        except ValueError:
+            raise InvalidAudio("The audio could not be read.") from None
+        if not isfinite(seconds) or seconds <= 0:
+            raise InvalidAudio("The audio could not be read.")
+        if seconds > WAKE_SECONDS:
+            raise AudioTooLarge(f"Wake clips can be at most {WAKE_SECONDS} seconds.")
+
+        if local is None:
+            return Reply(_TYPE_INSTEAD)
+        try:
+            text = (await asyncio.to_thread(local.transcribe, audio)).strip()
+        except Exception:
+            return Reply(_TYPE_INSTEAD)
+
+        command = split_wake(text)
+        if command is None:
+            return None
+        if not command:
+            return Reply("", speak=False, heard=text)
+        return replace(await self.handle_text(command), heard=command)
 
     async def _handle_text(self, text: str) -> Reply:
         waiting = self._waiting

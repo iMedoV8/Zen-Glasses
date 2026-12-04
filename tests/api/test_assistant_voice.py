@@ -18,6 +18,7 @@ from zen_glasses.assistant.speech import WhisperSpeech
 from zen_glasses.config import load_settings
 
 VOICE = "/api/assistant/voice"
+LISTEN = "/api/assistant/listen"
 WAV_HEADER = b"RIFF1234WAVE"
 MAX_BYTES = 2 * 1024 * 1024
 TYPE_INSTEAD = "I can't understand speech right now. You can type instead."
@@ -62,6 +63,10 @@ def _files(content):
 
 async def _voice(client, token, content=WAV_HEADER):
     return await client.post(VOICE, headers={"Authorization": f"Bearer {token}"}, files=_files(content))
+
+
+async def _listen(client, token, content=WAV_HEADER):
+    return await client.post(LISTEN, headers={"Authorization": f"Bearer {token}"}, files=_files(content))
 
 
 def _silence(seconds):
@@ -367,5 +372,129 @@ def test_privacy_stays_on_laptop_speech_not_logged(reminder_brain, caplog, capsy
                 rows = db.execute("SELECT * FROM command_log").fetchall()
             assert len(rows) == 1 and unique not in repr(rows)
             assert unique not in caplog.text and unique not in repr(capsys.readouterr())
+
+    asyncio.run(run())
+
+
+def _command_count(brain):
+    with closing(sqlite3.connect(brain.data / "zen.db")) as db:
+        return db.execute("SELECT COUNT(*) FROM command_log").fetchone()[0]
+
+
+def test_privacy_stays_on_laptop_non_wake_speech_is_dropped(reminder_brain, caplog, capsys):
+    async def run():
+        caplog.set_level(logging.DEBUG)
+        brain = reminder_brain
+        unique = "fictional-background-speech-404"
+        local = FakeLocalSpeech(unique)
+        cloud = FakeCloud(text="list my reminders", command={"tool": "list_reminders"})
+        async with _client(brain, local, cloud) as (client, _, token):
+            settings = await client.put(
+                "/api/settings/cloud",
+                json={"cloud_enabled": True},
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            assert settings.status_code == 200
+            count = _command_count(brain)
+            response = await _listen(client, token)
+            assert response.status_code == 200
+            assert response.json() == {"wake": False}
+            assert cloud.calls == []
+            assert _command_count(brain) == count
+            (audio,) = local.files
+            assert not audio.exists() and not audio.parent.exists()
+            assert list((brain.data / "voice-tmp").iterdir()) == []
+            assert unique not in caplog.text and unique not in repr(capsys.readouterr())
+
+    asyncio.run(run())
+
+
+def test_voice_wake_phrase_wake_only_waits_for_next_clip(reminder_brain):
+    async def run():
+        brain = reminder_brain
+        local = FakeLocalSpeech("hey zen", duration=WhisperSpeech.duration)
+        cloud = FakeCloud()
+        async with _client(brain, local, cloud) as (client, _, token):
+            count = _command_count(brain)
+            response = await _listen(client, token, _silence(6))
+            assert response.status_code == 200
+            assert response.json() == {"wake": True, "heard": "hey zen"}
+            assert cloud.calls == []
+            assert _command_count(brain) == count
+
+    asyncio.run(run())
+
+
+def test_voice_wake_phrase_command_follows_chat_path(reminder_brain):
+    async def run():
+        brain = reminder_brain
+        command = "list my reminders"
+        local = FakeLocalSpeech(f"Hey, Zen! {command}")
+        cloud = FakeCloud(command={"tool": "list_reminders"})
+        async with _client(brain, local, cloud) as (client, _, token):
+            count = _command_count(brain)
+            chat = await client.post(
+                "/api/assistant/chat", json={"text": command}, headers={"Authorization": f"Bearer {token}"}
+            )
+            assert chat.status_code == 200
+            response = await _listen(client, token)
+            assert response.status_code == 200
+            assert response.json() == {**chat.json(), "wake": True, "heard": command}
+            assert [(call[0], call[1]) for call in cloud.calls] == [("pick_command", command)] * 2
+            assert _command_count(brain) == count + 2
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ("content", "status", "code", "message"),
+    [
+        (_silence(7), 413, "FILE_TOO_LARGE", "Wake clips can be at most 6 seconds."),
+        (b"garbage", 415, "UNSUPPORTED_MEDIA", "Send a WebM, Ogg, WAV or M4A recording."),
+        (WAV_HEADER + b"garbage", 415, "UNSUPPORTED_MEDIA", "The audio could not be read."),
+    ],
+    ids=["too-long", "unsupported-header", "unreadable"],
+)
+def test_voice_wake_phrase_rejects_invalid_uploads(reminder_brain, content, status, code, message):
+    async def run():
+        local = FakeLocalSpeech("hey zen", duration=WhisperSpeech.duration)
+        cloud = FakeCloud()
+        async with _client(reminder_brain, local, cloud) as (client, _, token):
+            response = await _listen(client, token, content)
+            assert response.status_code == status
+            assert response.json()["error"] == {"code": code, "message": message}
+            assert cloud.calls == local.files == []
+            assert list((reminder_brain.data / "voice-tmp").glob("*")) == []
+
+    asyncio.run(run())
+
+
+def test_voice_wake_phrase_requires_pairing(reminder_brain):
+    async def run():
+        local = FakeLocalSpeech("hey zen")
+        async with _client(reminder_brain, local) as (client, _, token):
+            response = await client.post(LISTEN, files=_files(WAV_HEADER))
+            assert response.status_code == 401
+            assert response.json()["error"]["code"] == "NOT_PAIRED"
+            assert local.files == []
+            assert (await _listen(client, token)).status_code == 200
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("local_available", [False, True], ids=["missing", "failed"])
+def test_privacy_stays_on_laptop_wake_does_not_fall_back_to_cloud(reminder_brain, local_available):
+    async def run():
+        local = FakeLocalSpeech(error=RuntimeError("fictional laptop problem")) if local_available else None
+        cloud = FakeCloud(text="hey zen", command={"tool": "list_reminders"})
+        async with _client(reminder_brain, local, cloud) as (client, _, token):
+            count = _command_count(reminder_brain)
+            response = await _listen(client, token, _silence(1))
+            assert response.status_code == 200
+            reply = response.json()
+            assert (reply["wake"], reply["reply"], reply["heard"]) == (False, TYPE_INSTEAD, None)
+            assert cloud.calls == []
+            assert _command_count(reminder_brain) == count
+            assert list((reminder_brain.data / "voice-tmp").iterdir()) == []
 
     asyncio.run(run())
