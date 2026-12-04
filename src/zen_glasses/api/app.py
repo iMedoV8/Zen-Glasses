@@ -15,8 +15,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import HTTPConnection
 
 from zen_glasses.api.assistant import create_assistant_router
-from zen_glasses.api.connect import create_connect_router
 from zen_glasses.api.audio import create_audio_router
+from zen_glasses.api.connect import create_connect_router
 from zen_glasses.api.enrolments import ENROLMENT_PATH, create_enrolment_router
 from zen_glasses.api.forget import create_forget_router
 from zen_glasses.api.live import create_live_router
@@ -37,9 +37,9 @@ from zen_glasses.api.videos import create_video_router, is_video_path
 from zen_glasses.assistant.cloud import CloudClient
 from zen_glasses.assistant.service import Assistant
 from zen_glasses.assistant.speech import LocalSpeech, VoiceUploads
-from zen_glasses.config import LOCAL_NETWORKS, BrainSettings
 from zen_glasses.assistant.voice_link import VoiceLink
 from zen_glasses.assistant.voice_worker import VoiceFactory
+from zen_glasses.config import LOCAL_NETWORKS, BrainSettings
 from zen_glasses.enrolment.items import ItemEnrolments
 from zen_glasses.memory.store import MemoryStore
 from zen_glasses.perception.matcher import ModelSlot
