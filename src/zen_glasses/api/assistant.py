@@ -1,6 +1,9 @@
 """The paired requests for commands and the cloud switch."""
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import asdict
+from pathlib import Path
 from typing import Annotated
 
 from anyio import CancelScope
@@ -15,6 +18,20 @@ from zen_glasses.assistant.service import Assistant, Reply
 from zen_glasses.assistant.speech import MAX_UPLOAD_BYTES, AudioTooLarge, InvalidAudio, VoiceUploads
 
 MAX_VOICE_BODY_BYTES = MAX_UPLOAD_BYTES + 16 * 1024
+_AUDIO_BODY = {
+    "requestBody": {
+        "required": True,
+        "content": {
+            "multipart/form-data": {
+                "schema": {
+                    "type": "object",
+                    "required": ["audio"],
+                    "properties": {"audio": {"type": "string", "format": "binary"}},
+                }
+            }
+        },
+    }
+}
 
 
 class ChatRequest(BaseModel):
@@ -29,12 +46,14 @@ class CloudSetting(BaseModel):
     cloud_enabled: bool
 
 
-def _reply_json(reply: Reply, *, include_heard: bool = False) -> JSONResponse:
+def _reply_json(reply: Reply, *, include_heard: bool = False, wake: bool | None = None) -> JSONResponse:
     payload = asdict(reply)
     if payload["source"] is None:
         del payload["source"], payload["trained_by"]
     if not include_heard:
         del payload["heard"]
+    if wake is not None:
+        payload["wake"] = wake
     return JSONResponse(payload)
 
 
@@ -66,25 +85,8 @@ def create_assistant_router(assistant: Assistant | None, uploads: VoiceUploads |
     async def chat(request: ChatRequest) -> JSONResponse:
         return _reply_json(await require_assistant().handle_text(request.text))
 
-    @router.post(
-        "/api/assistant/voice",
-        response_model=Reply,
-        openapi_extra={
-            "requestBody": {
-                "required": True,
-                "content": {
-                    "multipart/form-data": {
-                        "schema": {
-                            "type": "object",
-                            "required": ["audio"],
-                            "properties": {"audio": {"type": "string", "format": "binary"}},
-                        }
-                    }
-                },
-            }
-        },
-    )
-    async def voice(request: Request) -> JSONResponse:
+    @asynccontextmanager
+    async def receive_audio(request: Request) -> AsyncIterator[tuple[Assistant, Path]]:
         _check_voice_length(request)
         service = require_assistant()
         if uploads is None:
@@ -100,7 +102,7 @@ def create_assistant_router(assistant: Assistant | None, uploads: VoiceUploads |
             if len(form.multi_items()) != 1 or not isinstance(audio, UploadFile):
                 raise HTTPException(422, "Send exactly one audio file in the audio field.")
             async with uploads.save(audio) as path:
-                reply = await service.handle_audio(path)
+                yield service, path
         except AudioTooLarge as exc:
             raise HTTPException(413, str(exc)) from None
         except InvalidAudio as exc:
@@ -110,7 +112,22 @@ def create_assistant_router(assistant: Assistant | None, uploads: VoiceUploads |
         finally:
             with CancelScope(shield=True):
                 await form.close()
+
+    @router.post("/api/assistant/voice", response_model=Reply, openapi_extra=_AUDIO_BODY)
+    async def voice(request: Request) -> JSONResponse:
+        async with receive_audio(request) as (service, path):
+            reply = await service.handle_audio(path)
         return _reply_json(reply, include_heard=True)
+
+    @router.post("/api/assistant/listen", openapi_extra=_AUDIO_BODY)
+    async def listen(request: Request) -> JSONResponse:
+        async with receive_audio(request) as (service, path):
+            reply = await service.handle_wake_audio(path)
+        if reply is None:
+            return JSONResponse({"wake": False})
+        if not reply.reply:
+            return JSONResponse({"wake": True, "heard": reply.heard})
+        return _reply_json(reply, include_heard=True, wake=reply.heard is not None)
 
     @router.put("/api/settings/cloud")
     async def set_cloud(request: CloudSetting) -> CloudSetting:
