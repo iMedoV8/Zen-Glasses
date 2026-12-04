@@ -55,6 +55,11 @@ svg {
   stroke-linejoin: round;
 }
 
+/* Parts that use grid or flex must still hide. */
+[hidden] {
+  display: none !important;
+}
+
 .mc-visually-hidden {
   position: absolute;
   width: 1px;
