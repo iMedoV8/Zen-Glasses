@@ -273,6 +273,38 @@
   background: var(--tally);
 }
 
+/* Microphone: grey while it waits for "Hey Zen", green while it takes a command. */
+.helmet-mic {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--text-dim);
+}
+
+.helmet-mic svg {
+  inline-size: 1em;
+  block-size: 1em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+
+.helmet-mic[data-state="awake"] {
+  color: var(--sure);
+}
+
+.helmet-mic[data-state="sending"],
+.helmet-mic[data-state="speaking"] {
+  color: var(--text);
+}
+
+.helmet-bar[data-icon="mic"] .helmet-bar-lead svg {
+  color: var(--sure);
+}
+
 /* Centre dot: what "this is my …" points at. */
 .headset-dot {
   position: absolute;
@@ -679,6 +711,10 @@
 
 /* Stereo eyes on a phone are about 320 px wide: keep the essentials, never below 13 px. */
 @container (max-width: 460px) {
+  .helmet-mic:not([data-state="awake"]) [data-mic-text] {
+    display: none;
+  }
+
   .helmet-strip {
     gap: 0.5em;
     padding: 4.5cqi 6cqi 1.8em;

@@ -28,6 +28,7 @@ PAGE_ADDRESSES = {
     "/headset/maths.js": "text/javascript",
     "/headset/camera.js": "text/javascript",
     "/headset/cards.js": "text/javascript",
+    "/headset/voice.js": "text/javascript",
     "/js/live.js": "text/javascript",
     "/home/home.css": "text/css",
     "/home/home.js": "text/javascript",
@@ -435,3 +436,26 @@ def test_screen_stereo_view_text_never_below_13px():
     css = (STATIC / "headset/headset.css").read_text()
     for size in re.findall(r"font-size:\s*([0-9.]+)px", css):
         assert float(size) >= 13, size
+
+
+def test_voice_push_to_talk_headset_listens_for_hey_zen_and_taps():
+    """Task 404: "Hey Zen" clips go to the laptop's wake check; a tap or "Hey Zen" alone opens a command."""
+    voice = (STATIC / "headset/voice.js").read_text()
+    assert '"/api/assistant/listen"' in voice
+    assert '"/api/assistant/voice"' in voice
+    # Clips only ever go to this brain's own API, through the shared request helper.
+    assert re.findall(r"""request\(\s*command\s*\?\s*"([^"]+)"\s*:\s*"([^"]+)\"""", voice) == [
+        ("/api/assistant/voice", "/api/assistant/listen")
+    ]
+    assert "fetch(" not in voice
+    assert "localStorage" not in voice and "indexedDB" not in voice  # The phone keeps no audio.
+    headset = (STATIC / "headset/headset.js").read_text()
+    assert re.search(r"""root\.addEventListener\(\s*"click",\s*\(\)\s*=>\s*voice\.wake\(\)\s*\)""", headset)
+    assert "voice.unlock()" in headset and "voice.stop()" in headset
+
+
+def test_privacy_stays_on_laptop_headset_shows_when_the_microphone_is_on():
+    page = (STATIC / "headset/index.html").read_text()
+    assert "data-mic" in page
+    cards = (STATIC / "headset/cards.js").read_text()
+    assert "showMic(state)" in cards and "eye.mic.hidden = !words[state]" in cards
