@@ -19,6 +19,11 @@ PAGE_ADDRESSES = {
     "/pair/pair.css": "text/css",
     "/pair/pair.js": "text/javascript",
     "/css/glass.css": "text/css",
+    "/css/fonts.css": "text/css",
+    "/fonts/BarlowSemiCondensed-Regular.ttf": "font/ttf",
+    "/fonts/BarlowSemiCondensed-Medium.ttf": "font/ttf",
+    "/fonts/BarlowSemiCondensed-SemiBold.ttf": "font/ttf",
+    "/fonts/BarlowSemiCondensed-Bold.ttf": "font/ttf",
     "/js/api.js": "text/javascript",
     "/headset": "text/html",
     "/headset/": "text/html",
@@ -53,6 +58,29 @@ def test_security_pairing_code_public_files(page_client, address, media_type):
     assert response.headers["cache-control"] == "no-cache"
 
 
+def test_easy_readable_cards_font_is_served_locally(page_client):
+    response = page_client.get("/css/fonts.css")
+    assert response.status_code == 200
+    css = re.sub(r"/\*.*?\*/", "", response.text, flags=re.DOTALL)
+    assert "http" not in css.lower()
+    assert "//" not in css
+
+    urls = re.findall(r"\burl\(\s*([^)]*?)\s*\)", css, flags=re.IGNORECASE)
+    public_fonts = {
+        f'"{address}"' for address, media_type in PAGE_ADDRESSES.items() if media_type == "font/ttf"
+    }
+    assert set(urls) == public_fonts
+
+    faces = re.findall(r"@font-face\s*\{([^}]*)\}", css, flags=re.IGNORECASE)
+    assert faces
+    for face in faces:
+        assert re.findall(r"\bfont-family\s*:\s*([^;]+);", face, flags=re.IGNORECASE) == [
+            '"Barlow Semi Condensed"'
+        ]
+
+    assert (STATIC / "fonts/OFL.txt").is_file()
+
+
 def test_security_pairing_code_pair_addresses_show_the_same_page(page_client):
     page = page_client.get("/pair")
     slash = page_client.get("/pair/")
@@ -72,7 +100,7 @@ def test_security_pairing_code_all_static_files_are_accounted_for():
 
     assert (STATIC / "js/messages.js").is_file()
     assert {file.relative_to(STATIC) for file in STATIC.rglob("*") if file.is_file()} == (
-        listed | {Path("js/messages.js")}
+        listed | {Path("js/messages.js"), Path("fonts/OFL.txt")}
     )
 
 
@@ -108,7 +136,8 @@ def test_security_pairing_code_live_connections_need_a_token(page_client, path):
 
 
 @pytest.mark.parametrize(
-    "path", ["/docs", "/openapi.json", "/css/other.css", "/js/messages.js", "/js/%2e%2e/app.py"]
+    "path",
+    ["/docs", "/openapi.json", "/css/other.css", "/fonts/OFL.txt", "/js/messages.js", "/js/%2e%2e/app.py"],
 )
 def test_security_pairing_code_unlisted_requests_need_a_token(page_client, path):
     assert page_client.get(path).status_code == 401
@@ -256,7 +285,7 @@ def test_security_pairing_code_unsafe_example_is_caught(rule, source):
 
 def test_security_pairing_code_page_files_use_safe_code():
     for file in STATIC.rglob("*"):
-        if file.is_file():
+        if file.is_file() and file.suffix != ".ttf":  # TrueType fonts are binary.
             assert not _unsafe_code(file.read_text()), file
 
 
