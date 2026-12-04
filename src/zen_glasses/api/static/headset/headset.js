@@ -44,6 +44,7 @@ let teaching = null;
 let teachingTimer;
 let breakTimer;
 let statusTimer;
+let modelTimer;
 let wakeLock = null;
 
 const view = new HeadsetView(root, document.querySelector("#headset-eye"), mono);
@@ -236,6 +237,7 @@ async function begin() {
   }
   breakTimer = window.setTimeout(() => showNotice("10 minutes so far. Take a short break."), BREAK_AFTER);
   statusTimer = window.setInterval(showStatus, 500);
+  modelTimer = window.setInterval(showModel, 15000); // Follows a model switch on the laptop.
   keepAwake(number);
   showModel();
   live.start();
@@ -248,6 +250,7 @@ function stop() {
   window.clearTimeout(noticeTimer);
   window.clearTimeout(breakTimer);
   window.clearInterval(statusTimer);
+  window.clearInterval(modelTimer);
   window.removeEventListener("devicemotion", noteMotion);
   window.clearTimeout(teachingTimer);
   notice = "";

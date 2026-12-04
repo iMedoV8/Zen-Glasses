@@ -62,7 +62,10 @@ function fillCard(card, item, look, trainedBy, reminderText) {
   let note = "";
   if (look === "mine") name = item.label.trim();
   else if (look === "unsure") name = `unknown ${kind}`;
-  else if (look === "everyday") name = kind;
+  else if (look === "everyday") {
+    name = kind;
+    note = "pretrained"; // Found by the ready-made detector, never by our model.
+  }
   else if (look === "stranger") {
     name = "unknown person";
     note = "nothing saved";
@@ -75,7 +78,9 @@ function fillCard(card, item, look, trainedBy, reminderText) {
     setTicks(card.ticks, Math.round(confidence * TICKS));
     setText(card.value, confidence.toFixed(2));
     let source = "";
-    if (look === "mine") source = item.type === "person" ? "face model, pretrained" : trainedBy === "us" ? "ours" : "pretrained";
+    // Until the brain says which model is active, show no source rather than a guess.
+    const objectSource = { us: "ours", pretrained: "pretrained" }[trainedBy] ?? "";
+    if (look === "mine") source = item.type === "person" ? "face model, pretrained" : objectSource;
     setText(card.source, source ? `· ${source}` : "");
   }
   card.note.hidden = !note;
@@ -121,6 +126,7 @@ export class HeadsetView {
         fps: find("fps"),
         latency: find("latency"),
         model: find("model"),
+        modelWord: find("model-word"),
         cloud: find("cloud"),
         mic: find("mic"),
         micText: find("mic-text"),
@@ -186,7 +192,7 @@ export class HeadsetView {
     this.trainedBy = trainedBy;
     const word = trainedBy === "us" ? "OURS" : trainedBy === "pretrained" ? "PRETRAINED" : "–";
     for (const eye of this.eyes) {
-      setText(eye.model, `MODEL · ${word}`);
+      setText(eye.modelWord, word);
       eye.model.dataset.trainedBy = trainedBy ?? "";
     }
   }
