@@ -366,3 +366,72 @@ def test_teach_no_retraining_cancel_fixed_phrase(tmp_path, phrase):
 
     with MemoryStore(tmp_path) as store:
         asyncio.run(run(store))
+
+
+@pytest.mark.parametrize(
+    "phrase", ["cancel this teaching", "stop this teaching", "stop learning", "cancel", "stop"]
+)
+def test_voice_fixed_commands_cancel_aliases_work_only_as_whole_phrases(tmp_path, phrase):
+    async def run(store):
+        brain = EnrolmentSession(store)
+        async with brain.app.router.lifespan_context(brain.app), brain.client as client:
+            first = (await brain.post()).json()
+            for miss in ("cancel my reminder", "stop the music"):
+                assert (await _chat(client, brain, miss))["command"] is None
+            assert (await brain.get(first["id"])).json()["status"] == "collecting"
+            assert (await _chat(client, brain, phrase))["reply"] == "Teaching cancelled."
+
+    with MemoryStore(tmp_path) as store:
+        asyncio.run(run(store))
+
+
+def test_voice_fixed_commands_cancel_bypasses_voice_and_cannot_cancel_next_attempt(tmp_path, monkeypatch):
+    async def run(store):
+        brain = EnrolmentSession(store)
+        async with brain.app.router.lifespan_context(brain.app), brain.client as client:
+            first = (await brain.post()).json()
+            from test_assistant_voice import _voice
+
+            from zen_glasses.assistant.speech import SpeechToText
+
+            listening, release = asyncio.Event(), asyncio.Event()
+
+            async def transcribe(_self, _audio):
+                listening.set()
+                await release.wait()
+                return "stop this teaching", "local"
+
+            monkeypatch.setattr(SpeechToText, "transcribe", transcribe)
+            voice = asyncio.create_task(_voice(client, brain.token))
+            try:
+                await asyncio.wait_for(listening.wait(), 1)
+                assert (await asyncio.wait_for(_chat(client, brain, "cancel teaching"), 0.5))[
+                    "reply"
+                ] == "Teaching cancelled."
+                assert (await brain.get(first["id"])).json()["status"] == "failed"
+                second = (await brain.post(name="My bottle")).json()
+            finally:
+                release.set()
+                await asyncio.wait_for(voice, 1)
+            assert voice.result().json()["reply"] == "Nothing is being taught."
+            assert (await brain.get(second["id"])).json()["status"] == "collecting"
+
+    with MemoryStore(tmp_path) as store:
+        asyncio.run(run(store))
+
+
+@pytest.mark.parametrize("decline", ["cancel", "no"])
+def test_voice_fixed_commands_pending_delete_gets_bare_decline_before_teaching(tmp_path, decline):
+    async def run(store):
+        store.add_entity("keys", "item")
+        brain = EnrolmentSession(store)
+        async with brain.app.router.lifespan_context(brain.app), brain.client as client:
+            first = (await brain.post()).json()
+            assert (await _chat(client, brain, "forget keys"))["confirm"]
+            assert (await _chat(client, brain, decline))["reply"] == "OK, nothing was deleted."
+            assert store.get_entity_by_name("keys") is not None
+            assert (await brain.get(first["id"])).json()["status"] == "collecting"
+            assert (await _chat(client, brain, "stop"))["reply"] == "Teaching cancelled."
+
+    with MemoryStore(tmp_path) as store:
+        asyncio.run(run(store))

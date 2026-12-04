@@ -60,3 +60,17 @@ These rules replace scenario 2's gap rules and scenario 5's time limit, for **it
 6. **Teaching log.** At the end of each attempt the brain prints one line with counts only: pictures seen, close-ups kept, pictures skipped for each reason, the longest gap and how it ended. Never names, kinds, pictures or fingerprints (FR-006).
 
 Privacy is unchanged: skipped pictures and fingerprints stay in memory, and only the 10 kept close-ups are saved, on success (Decision 20). Failing or cancelling saves nothing.
+
+## Follow-up: steady live view (team lead, 2026-12-04)
+
+Covers [`teach-start` and `teach-no-retraining`](../../docs/requirements.md#3-teach-a-new-item),
+[`voice-fixed-commands`](../../docs/requirements.md#6-voice-assistant),
+[`speed-4-fps`](../../docs/requirements.md#14-speed-targets) and
+[`reliable-demo-twice`](../../docs/requirements.md#15-privacy-security-and-reliability).
+
+1. The detector keeps answering with its current words while a background worker prepares new ones. It loads the text model once and reuses each word's fingerprint. Teaching shows `preparing` ("Getting ready…") while it waits. This wait does not use the idle limit.
+2. The headset gets a heartbeat every second and a frame ID on each frame reply. A busy reply tells it when to retry. Each socket has a bounded writer and closes if a write stalls for five seconds.
+3. Item teaching pauses for up to ten seconds after disconnect, within the three-minute limit. Old connections cannot add examples. The next connection gets the latest versioned teaching status, including a result from the last thirty seconds. Face teaching keeps its disconnect rule.
+4. A clear same-track return within 0.6 seconds can continue if the boxes overlap. Other returns need two identity matches using the model chosen at the start, the kept views, and the first two views as a trusted reference. The winner must lead the other candidate by at least 0.05.
+5. Check sharpness at the crop's original size. Keep sharp plain objects and reject motion blur. The teaching log counts why pictures were skipped and records median and maximum frame times.
+6. "Cancel this teaching", "stop this teaching", "cancel teaching", "stop teaching" and "stop learning" cancel the item attempt the command started with. "Cancel" and "stop" work during collection or preparation with no pending delete. Cancel does not wait behind a slow voice turn.

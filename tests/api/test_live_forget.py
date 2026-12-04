@@ -1162,6 +1162,9 @@ def test_forget_delete_all(tmp_path, monkeypatch):
                     "id": enrolment_id,
                     "status": "failed",
                     "message": FORGOTTEN,
+                    "version": 2,
+                    "collected": 0,
+                    "wanted": 10,
                 }
                 assert (await client.get(f"/api/enrolments/{enrolment_id}")).status_code == 404
                 assert store.get_entity(forgotten.id) is None and not store.example_rows(forgotten.id)

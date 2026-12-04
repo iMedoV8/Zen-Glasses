@@ -380,15 +380,22 @@ Brain → page:
   { "track_id": 14, "entity_id": null, "label": null, "type": "person", "confidence": 0, "state": "unknown", "box": [0.20, 0.18, 0.29, 0.47] }
 ] }
 { "type": "reminder", "reminder_id": 21, "text": "Ask about the deadline", "trigger": { "id": 3, "name": "Omar" }, "speak": true }
-{ "type": "enrolment", "id": "en_8f2", "status": "collecting", "message": "Turn it a little.", "hint": "same_view" }
+{ "type": "heartbeat", "t": 1794048000123 }
+{ "type": "enrolment", "id": "en_8f2", "version": 1, "status": "collecting", "collected": 0, "wanted": 10, "message": "Getting ready…", "hint": "preparing" }
 { "type": "assistant", "reply": "Last seen at 08:12 near the laptop.", "speak": true, "evidence": [{ "snapshot_url": "/api/snapshots/2026-11-23/8c1e.jpg" }] }
 { "type": "cloud", "state": "sending" }
 { "type": "assistant", "reply": "It looks like a digital multimeter.", "speak": true, "source": "cloud_vision", "trained_by": "pretrained" }
 { "type": "cloud", "state": "idle" }
 { "type": "cloud", "state": "unavailable" }
-{ "type": "error", "code": "MODEL_NOT_READY", "message": "Models are still loading" }
+{ "type": "error", "code": "MODEL_NOT_READY", "frame_id": 1042, "message": "Object recognition is not ready." }
+{ "type": "error", "code": "BUSY", "frame_id": 1043, "retry_ms": 250, "message": "The brain is busy. Send the next picture." }
 ```
 
+- The headset gets a heartbeat every second. `t` is the server time in Unix milliseconds.
+  Each frame reply gives its `frame_id`. A malformed frame with no valid integer ID gets
+  `frame_id: null`. A `BUSY` reply gives the retry delay in milliseconds.
+- Each socket has one writer with bounded queues. A write still waiting after five seconds
+  closes the socket. Waiting teaching updates can be replaced by a newer status.
 - `cloud` messages drive the "sending to cloud" sign; `state` is `sending`, `idle` or `unavailable`.
 - Task 308 sends `cloud` states to the headset and audience and skips repeated states. It sends
   live `assistant` replies only to audience pages. The wearer gets the HTTP reply.
@@ -401,14 +408,24 @@ Brain → page:
 - The `kind` field gives the detector word for an item and is `null` for a person.
   An item with state `everyday` comes from the pretrained detector and has its detector confidence,
   no label or entity ID, and no fingerprint, sighting or reminder.
-- Teaching goes from `collecting` to `saving` after 10 clear close-ups for an item or 10 face
-  fingerprints for a person. It becomes `learned` after the save succeeds and recognition is
-  updated. While an item is out of view, teaching pauses and continues when the same item comes back
-  (its fingerprint must match on 2 pictures in a row); it fails after 30 seconds without a new
-  close-up, after 3 minutes in total, on "cancel teaching", or on a save error. A person still fails
-  after 10 seconds or when the face is lost.
-  The headset and audience can receive these updates between pictures. A slow audience page keeps
-  its latest unsent teaching status separately from its latest picture.
+- Item teaching stays `collecting` with the `preparing` hint while the detector readies a new
+  word. The view keeps using the old words. The item idle clock waits. Other hints are
+  `too_small`, `blurry`, `same_view`, `lost` and `two_items`.
+- Teaching goes from `collecting` to `saving` after ten clear item close-ups or ten face
+  fingerprints. It becomes `learned` when the save succeeds and recognition is updated.
+  The message includes `collected` and `wanted`, and includes `entity_id` once learned.
+  `hint` is omitted when there is no hint. Each status has a `version` starting at 1 and
+  increasing when it changes. A snapshot can repeat the latest version.
+- A clear same-track return within 0.6 seconds can continue when its box overlaps the last one.
+  After a longer gap, crossing, new track or reconnect, two pictures must match the item
+  before collection continues once there is a kept close-up to compare. Item teaching fails
+  after 30 seconds without a new close-up, after three minutes total, on cancel or on a save error.
+- A headset disconnect pauses item collection for up to ten seconds and within the
+  three-minute limit. Only the current connection can add pictures. A new connection
+  immediately gets the latest status for the current attempt, or for the attempt that
+  ended within the past 30 seconds. If the reconnect window ends, the status is `failed`
+  with "The headset disconnected. Try again." An item save already committing can finish.
+  Face teaching still fails on disconnect, after ten seconds or when the face is lost.
 
 - The headset gets reminders after its detections for the picture, oldest reminder first.
   The trigger gives the confirmed item's or person's ID and name. A reminder can fire after at
@@ -478,6 +495,11 @@ confirmation before trying the cloud language model. Any other text cancels the 
 deletion. `no`, `no thanks`, `cancel` and `stop` get a cancellation reply. Other text is handled
 as a new command. The brain ignores the model's `confirmed` value. "Forget everything" points
 the wearer to the memory page.
+
+"Cancel this teaching", "stop this teaching", "cancel teaching", "stop teaching" and
+"stop learning" cancel the item attempt active when the command began. Bare "cancel"
+and "stop" work while collecting or preparing, with no delete confirmation pending.
+The cancel rule can run while another command is still being understood.
 
 For memory questions, a usable cloud language model gets the question and only the names and
 local dates or times from the matching sightings. `where_last_seen` sends the name, date and time

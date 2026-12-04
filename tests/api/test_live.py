@@ -92,7 +92,11 @@ def test_security_upload_checks_bad_messages_leave_connection_usable(paired_clie
     with _connect(paired_client) as headset:
         headset.send_json(message)
         error = headset.receive_json()
-        assert set(error) == {"type", "code", "message"}
+        expected_fields = {"type", "code", "message"}
+        if message["type"] == "frame":
+            expected_fields.add("frame_id")
+            assert error["frame_id"] == message["frame_id"]
+        assert set(error) == expected_fields
         assert error["type"] == "error" and error["code"] == code
         headset.send_json(_frame())
         assert headset.receive_json()["type"] == "detections"
@@ -198,7 +202,24 @@ def test_security_pairing_code_limits_connections_and_releases_slots(paired_clie
             "trigger": {"id": 3, "name": "Example item"},
             "speak": True,
         },
-        {"type": "enrolment", "id": "en_8f2", "status": "collecting", "message": "Learning."},
+        {"type": "heartbeat", "t": 1794048000123},
+        {
+            "type": "error",
+            "code": "BUSY",
+            "frame_id": 1043,
+            "retry_ms": 250,
+            "message": "The brain is busy. Send the next picture.",
+        },
+        {
+            "type": "enrolment",
+            "id": "en_8f2",
+            "version": 1,
+            "status": "collecting",
+            "collected": 0,
+            "wanted": 10,
+            "message": "Getting ready…",
+            "hint": "preparing",
+        },
         {
             "type": "assistant",
             "reply": "Last seen near the laptop.",

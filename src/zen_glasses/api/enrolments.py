@@ -7,7 +7,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, field_validator
 
-from zen_glasses.enrolment.items import PERSON_KIND_ERROR, ItemEnrolments, MissingItem, TeachingBusy
+from zen_glasses.enrolment.items import PERSON_KIND_ERROR, ItemEnrolments, MissingItem, Status, TeachingBusy
 from zen_glasses.memory.snapshots import MAX_ENTITY_ID
 from zen_glasses.memory.store import NameTaken
 from zen_glasses.perception.pipeline import ModelNotReady
@@ -32,6 +32,12 @@ class EnrolmentRequest(BaseModel):
         return value
 
 
+def _status_json(status: Status) -> dict:
+    payload = asdict(status)
+    payload.pop("version")
+    return payload
+
+
 def create_enrolment_router(service: ItemEnrolments | None) -> APIRouter:
     router = APIRouter()
 
@@ -46,7 +52,7 @@ def create_enrolment_router(service: ItemEnrolments | None) -> APIRouter:
             raise HTTPException(422, PERSON_KIND_ERROR)
         teaching = require_service(request.type)
         try:
-            return asdict(await teaching.start(**request.model_dump()))
+            return _status_json(await teaching.start(**request.model_dump()))
         except NameTaken:
             return JSONResponse(
                 {"error": {"code": "NAME_TAKEN", "message": "That name is already in use."}},
@@ -66,13 +72,13 @@ def create_enrolment_router(service: ItemEnrolments | None) -> APIRouter:
         result = require_service().get(enrolment_id)
         if result is None:
             raise HTTPException(404, "No enrolment has that ID.")
-        return asdict(result)
+        return _status_json(result)
 
     @router.delete(ENROLMENT_PATH + "/{enrolment_id}")
     async def cancel(enrolment_id: str):
         teaching = require_service()
-        if not teaching.cancel(enrolment_id):
+        if teaching.get(enrolment_id) is None or not teaching.cancel(enrolment_id):
             raise HTTPException(404, "No active item enrolment has that ID.")
-        return asdict(teaching.get(enrolment_id))
+        return _status_json(teaching.get(enrolment_id))
 
     return router

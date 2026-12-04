@@ -325,7 +325,7 @@ def test_forget_notifies_active_teaching_once_without_retaining_its_result(
                 service.forget(target)
                 assert updates == [
                     status,
-                    replace(status, status="failed", message=FORGOTTEN, entity_id=None),
+                    replace(status, status="failed", message=FORGOTTEN, entity_id=None, version=2),
                 ]
                 assert service.get(status.id) is None
                 # A second cleanup must not notify again, even when the database still has the item.
@@ -854,7 +854,12 @@ def test_teach_no_retraining_uses_item_deadlines(tmp_path, teaching_pipeline, sh
             first = await service.start(name, "item", kind="bottle")
             try:
                 times = {"learned": range(0, 91, 10), "idle": [0, 20], "cap": range(0, 176, 25)}
-                for view, now[0] in enumerate(times[outcome]):
+                for view, timestamp in enumerate(times[outcome]):
+                    # Keep the box in view between turns, using the last kept fingerprint.
+                    while now[0] + 0.5 < timestamp:
+                        now[0] += 0.5
+                        service.picture(pipeline.process(sharp_picture).teaching)
+                    now[0] = timestamp
                     set_view(pipeline, view)
                     service.picture(pipeline.process(sharp_picture).teaching)
                     assert service.get(first.id).collected == view + 1
@@ -863,7 +868,9 @@ def test_teach_no_retraining_uses_item_deadlines(tmp_path, teaching_pipeline, sh
                     now[0] = deadline - 0.1
                     assert service.get(first.id).status == "collecting"
                     if outcome == "idle":
-                        service.picture(pipeline.process(sharp_picture).teaching)  # same view
+                        for frame in range(41, 100):
+                            now[0] = frame * 0.5
+                            service.picture(pipeline.process(sharp_picture).teaching)  # same view
                     now[0] = deadline
                     service._check_timeout()
                 await asyncio.wait_for(done.wait(), 3)
@@ -882,9 +889,11 @@ def test_teach_no_retraining_uses_item_deadlines(tmp_path, teaching_pipeline, sh
     assert len(lines) == 1
     line = lines[0]
     assert name not in line and "bottle" not in line and "en_" not in line
-    assert "too_small=0 blurry=0" in line and "lost=0 two_items=0" in line
+    assert "too_small=0 blurry=0" in line and "two_items=0" in line
+    assert "no_box=0 match_failed=0 streak_broken=0 preparing=0" in line
+    assert "median_frame_ms=" in line and "max_frame_ms=" in line
     if outcome == "idle":
-        assert "seen=3 kept=2" in line and "same_view=1" in line
+        assert "seen=100 kept=2" in line and "same_view=98" in line
         assert "longest_gap=30.0s took=50.0s" in line
 
 
@@ -933,5 +942,50 @@ def test_teach_no_retraining_cancel_discards_late_picture_and_pending_save(
             assert store.get_entity_by_name("Bottle") is None
             assert not list(tmp_path.glob("examples/*/*.jpg"))
             assert not any(model.gallery._entities.size for model in pipeline.models.values())
+
+        asyncio.run(run())
+
+
+def test_teach_no_retraining_disconnect_during_commit_can_finish(
+    tmp_path, teaching_pipeline, sharp_picture, monkeypatch
+):
+    from zen_glasses.enrolment.items import ItemEnrolments
+
+    pipeline, detector = teaching_pipeline
+    detector.boxes = [("bottle", MID)]
+    committing, release = Event(), Event()
+    with MemoryStore(tmp_path) as store, ThreadPoolExecutor(max_workers=1) as executor:
+        save = store.save_examples
+
+        def hold_commit(*args, may_commit, **kwargs):
+            def commit_guard():
+                allowed = may_commit()
+                committing.set()
+                assert release.wait(5)
+                return allowed
+
+            return save(*args, may_commit=commit_guard, **kwargs)
+
+        monkeypatch.setattr(store, "save_examples", hold_commit)
+
+        async def run():
+            service = ItemEnrolments(pipeline, store, executor.submit, clock=lambda: 0)
+            connection = service.connected()
+            pipeline.reset_tracks(connection)
+            first = await service.start("Bottle", "item")
+            try:
+                for view in range(10):
+                    set_view(pipeline, view)
+                    service.picture(pipeline.process(sharp_picture).teaching)
+                assert await asyncio.to_thread(committing.wait, 2)
+                service.disconnected(connection)
+                assert not service.cancel(first.id)
+            finally:
+                release.set()
+                await service.close()
+            result = service.snapshot()
+            assert result.id == first.id and result.status == "learned"
+            rows = store.example_rows(result.entity_id)
+            assert len(rows) == 20 and len({row["closeup_path"] for row in rows}) == 10
 
         asyncio.run(run())

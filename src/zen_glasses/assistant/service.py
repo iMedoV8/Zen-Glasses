@@ -142,19 +142,42 @@ class Assistant:
                 return replace(local, reply=answer, source="cloud_language", trained_by="pretrained")
         return local
 
+    def _attempt_ids(self) -> tuple[str | None, str | None]:
+        if self.teaching is None:
+            return None, None
+        return self.teaching.cancellable_item_id(), self.teaching.cancellable_item_id(collecting_only=True)
+
     async def handle_text(self, text: str) -> Reply:
-        async with self._turn:
-            return await self._handle_text(text)
+        return await self._dispatch(text, self._attempt_ids())
 
     async def handle_audio(self, audio: Path) -> Reply:
+        attempts = self._attempt_ids()
+        try:
+            text, _ = await self.speech.transcribe(audio)
+        except SpeechUnavailable:
+            return Reply("I can't understand speech right now. You can type instead.")
+        if not text:
+            return Reply("Sorry, I didn't catch that.")
+        return replace(await self._dispatch(text, attempts), heard=text)
+
+    async def _dispatch(self, text: str, attempts: tuple[str | None, str | None]) -> Reply:
+        explicit = rules.cancels_teaching(text)
+        waiting = self._waiting is not None and self.clock() < self._waiting.deadline
+        bare = attempts[1] is not None and not waiting and rules.cancels_teaching(text, bare=True)
+        if explicit or bare:
+            identifier = attempts[0] if explicit else attempts[1]
+            self._waiting = None
+            allowed = (
+                self.teaching is not None
+                and identifier is not None
+                and (explicit or self.teaching.cancellable_item_id(collecting_only=True) == identifier)
+            )
+            ok = allowed and self.teaching.cancel(identifier)
+            await asyncio.to_thread(self.store.log_command, "cancel_teaching", "rules", ok)
+            reply = Reply(CANCELLED if ok else "Nothing is being taught.")
+            return self._publish_reply(reply, "cancel_teaching", "rules")
         async with self._turn:
-            try:
-                text, _ = await self.speech.transcribe(audio)
-            except SpeechUnavailable:
-                return Reply("I can't understand speech right now. You can type instead.")
-            if not text:
-                return Reply("Sorry, I didn't catch that.")
-            return replace(await self._handle_text(text), heard=text)
+            return await self._handle_text(text)
 
     async def _handle_text(self, text: str) -> Reply:
         waiting = self._waiting
@@ -162,11 +185,7 @@ class Assistant:
         name, path, ok = None, None, False
         try:
             answer = rules.yes_or_no(text) if waiting and self.clock() < waiting.deadline else None
-            if rules.cancels_teaching(text):
-                name, path = "cancel_teaching", "rules"
-                ok = self.teaching is not None and self.teaching.cancel()
-                reply = Reply(CANCELLED if ok else "Nothing is being taught.")
-            elif waiting is not None and answer is not None:
+            if waiting is not None and answer is not None:
                 name, path = "forget", "rules"
                 reply, ok = await self._confirm_forget(waiting, answer)
             else:
@@ -178,6 +197,9 @@ class Assistant:
                     reply, ok = await self._run(command, text)
         finally:
             await asyncio.to_thread(self.store.log_command, name, path, ok)
+        return self._publish_reply(reply, name, path)
+
+    def _publish_reply(self, reply: Reply, name: str | None, path: CommandPath | None) -> Reply:
         message = AssistantMessage(
             reply=reply.reply,
             speak=reply.speak,
