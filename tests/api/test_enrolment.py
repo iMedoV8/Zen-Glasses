@@ -158,7 +158,7 @@ def test_teach_live_message_includes_picture_counts(tmp_path):
             assert (progress["id"], progress["status"]) == (identifier, "collecting")
             assert (progress["collected"], progress["wanted"]) == (1, 10)
 
-            now[0] = 10
+            now[0] = 30  # Items now wait 30 seconds without a new close-up (304 follow-up).
             assert (await session.get(identifier)).json()["status"] == "failed"
             failed = await until(headset, "enrolment", status="failed")
 
@@ -573,6 +573,8 @@ def test_teach_no_retraining_live_hint_changes_only(tmp_path, monkeypatch):
                         assert message["id"] == status["id"]
                         updates.append((message.get("hint"), message["message"]))
                 assert message["frame_id"] == frame
+            # The test copy also sends a message for every kept picture (live count); compare changes only.
+            updates = [u for i, u in enumerate(updates) if i == 0 or u != updates[i - 1]]
             assert updates == [
                 ("too_small", "Hold it closer."),
                 (None, "Keep the item in view and turn it slowly."),
