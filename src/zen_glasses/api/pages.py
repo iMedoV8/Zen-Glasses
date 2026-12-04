@@ -25,6 +25,7 @@ PAGE_FILES = {
     "/headset/camera.js": (STATIC / "headset/camera.js", "text/javascript"),
     "/headset/cards.js": (STATIC / "headset/cards.js", "text/javascript"),
     "/headset/voice.js": (STATIC / "headset/voice.js", "text/javascript"),
+    "/headset/audio-worklet.js": (STATIC / "headset/audio-worklet.js", "text/javascript"),
     "/js/live.js": (STATIC / "js/live.js", "text/javascript"),
 }
 

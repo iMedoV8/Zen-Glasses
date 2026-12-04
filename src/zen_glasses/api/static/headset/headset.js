@@ -8,6 +8,7 @@ const PAIRING_RETRY = 2000;
 const BREAK_AFTER = 10 * 60 * 1000;
 const NOTICE_TIME = 8000;
 const REPLY_TIME = 10000;
+const REPLY_DEDUP_TIME = 2000;
 const TEACHING_DONE_TIME = 4000;
 const TEACHING_RECONNECT_LIMIT = 2000;
 const TEACH_HINT = "Hold an item on the dot · say “Hey Zen, this is my …”";
@@ -40,6 +41,7 @@ let noticeTimer;
 let latency = NaN;
 let seenMine = false;
 let spoken = null; // The latest reply or reminder: { lead, text, until }.
+const assistantReplies = new Map();
 let micState = "off";
 let warnedSpeechUnavailable = false;
 let teaching = null;
@@ -108,19 +110,21 @@ const sender = new PictureSender(view.videos[0], (picture) => live.send(picture)
 const voice = new Voice({
   state(state) {
     micState = state;
+    if (state === "unavailable") spoken = null;
     view.showMic(state);
     showStatus();
   },
-  reply(answer) {
-    const said = answer.heard ? `\u201c${answer.heard}\u201d` : "Zen";
-    spoken = { lead: { icon: answer.heard ? "mic" : "speech", text: said }, text: answer.reply, until: performance.now() + REPLY_TIME };
-    showStatus();
-  },
-  diagnostics({ heard, wakes, uploadErrors, dropped }, speechUnavailable) {
-    const wakeCount = `${wakes} ${wakes === 1 ? "wake" : "wakes"}`;
-    const errorCount = `${uploadErrors} ${uploadErrors === 1 ? "error" : "errors"}`;
-    const text = speechUnavailable ? SPEECH_UNAVAILABLE :
-      `Voice: ${heard} heard · ${wakeCount} · ${errorCount} · ${dropped} dropped`;
+  reply: showReply,
+  diagnostics({ heard, wakes, commands, uploadErrors, dropped }, speechUnavailable, mode) {
+    let text;
+    if (mode === "live") text = `Voice: live · ${wakes} wakes · ${commands} commands · ${dropped} dropped`;
+    else if (mode === "clips") text = "Voice: clips mode";
+    else if (speechUnavailable) text = SPEECH_UNAVAILABLE;
+    else {
+      const wakeCount = `${wakes} ${wakes === 1 ? "wake" : "wakes"}`;
+      const errorCount = `${uploadErrors} ${uploadErrors === 1 ? "error" : "errors"}`;
+      text = `Voice: ${heard} heard · ${wakeCount} · ${errorCount} · ${dropped} dropped`;
+    }
     for (const eye of fitVoice) {
       if (eye.textContent !== text) eye.textContent = text;
     }
@@ -132,18 +136,33 @@ const voice = new Voice({
   problem: (text) => showNotice(text),
 });
 
+function showReply(answer) {
+  const said = answer.heard ? `\u201c${answer.heard}\u201d` : "Zen";
+  spoken = { lead: { icon: answer.heard ? "mic" : "speech", text: said }, text: answer.reply, until: performance.now() + REPLY_TIME };
+  showStatus();
+}
+
 function showAnswer(message) {
   if (message.type === "enrolment") return showTeaching(message);
   if (message.type === "cloud") return view.showCloud(message.state);
+  if (message.type === "voice") return voice.receiveVoiceState(message.state);
   if (message.type === "reminder") {
     view.showReminder(message.trigger?.id, message.text);
     spoken = { lead: { icon: "bell", text: message.trigger?.name ?? "Reminder" }, text: message.text, until: performance.now() + NOTICE_TIME };
     return showStatus();
   }
   if (message.type === "assistant") {
-    if (spoken?.text === message.reply) return; // The voice reply already shows it.
-    spoken = { lead: { icon: "speech", text: "Zen" }, text: message.reply, until: performance.now() + REPLY_TIME };
-    return showStatus();
+    const { reply } = message;
+    if (typeof reply !== "string" || !reply) return;
+    const now = performance.now();
+    for (const [text, until] of assistantReplies) {
+      if (until <= now) assistantReplies.delete(text);
+    }
+    if (assistantReplies.has(reply)) return;
+    assistantReplies.set(reply, now + REPLY_DEDUP_TIME);
+    showReply(message);
+    if (message.speak === true) voice.speak(reply);
+    return;
   }
   if (message.type !== "detections" && message.type !== "error") return;
   const picture = sender.answer(message);
@@ -218,6 +237,9 @@ function showStatus() {
   else if (notice === SPEECH_UNAVAILABLE) text = notice;
   else if (problem) text = problem;
   else if (micState === "awake") ({ text, lead } = { text: "Listening\u2026", lead: { icon: "mic", text: "Say a command" } });
+  else if (micState === "thinking") text = "Thinking…";
+  else if (micState === "restarting") text = "Voice restarting";
+  else if (micState === "unavailable") text = "Voice unavailable";
   else if (spoken) ({ text, lead } = spoken);
   else if (notice) text = notice;
   else if (!seenMine && !teaching) text = TEACH_HINT;

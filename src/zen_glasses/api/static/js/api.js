@@ -1,6 +1,6 @@
 const TOKEN_KEY = "zen.token";
 const RETURN_PAGES = new Set(["/headset/", "/audience/", "/memory/"]);
-const LIVE_PATHS = new Set(["/ws/glasses", "/ws/audience"]);
+const LIVE_PATHS = new Set(["/ws/glasses", "/ws/audience", "/ws/audio"]);
 
 export class BrainError extends Error {
   constructor(status, code, message, retryAfter = null) {

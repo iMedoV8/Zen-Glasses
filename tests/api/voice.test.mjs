@@ -15,6 +15,7 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 async function headset({
   sampleRate = 48000, blocked = false, page = false, heartbeat = true, ready = true, frameSendFails = false,
+  streaming = false, audioOutcomes = [], workletFails = false,
 } = {}) {
   const requests = [];
   const tracks = [];
@@ -31,6 +32,9 @@ async function headset({
   const detections = [];
   const alerts = [];
   const cancellations = [];
+  const workletModules = [];
+  const micConstraints = [];
+  let worklet;
   let playing;
   let frameSendError;
   let now = 1000;
@@ -47,6 +51,12 @@ async function headset({
   class AudioContext extends EventTarget {
     state = "suspended";
     sampleRate = sampleRate;
+    audioWorklet = streaming ? {
+      async addModule(url) {
+        workletModules.push(url);
+        if (workletFails) throw new Error("Worklet could not load");
+      },
+    } : undefined;
 
     constructor() {
       super();
@@ -100,6 +110,13 @@ async function headset({
   const window = new EventTarget();
   Object.assign(window, {
     AudioContext,
+    AudioWorkletNode: streaming ? class {
+      port = {};
+      disconnected = false;
+      constructor() { worklet = this; }
+      connect() {}
+      disconnect() { this.disconnected = true; }
+    } : undefined,
     innerWidth: 852,
     innerHeight: 393,
     location: { search: "?mono=1", pathname: "/headset/", origin: "https://laptop.test", host: "laptop.test" },
@@ -128,14 +145,22 @@ async function headset({
     readyState = 0;
     sent = [];
     closeCount = 0;
+    bufferedAmount = 0;
 
-    constructor() {
+    constructor(url) {
       super();
+      this.url = new URL(url);
+      this.at = now;
       sockets.push(this);
+      const isAudio = this.url.pathname === "/ws/audio";
+      const outcome = isAudio ? audioOutcomes.shift() : undefined;
+      if (outcome === "timeout") return;
       this.openTimer = window.setTimeout(() => {
+        if (outcome === "refused") return this.close(1006);
         this.readyState = WebSocket.OPEN;
         this.dispatchEvent(new Event("open"));
-        if (heartbeat) this.pulse();
+        if (outcome === "busy") return this.close(4409);
+        if (heartbeat && !isAudio) this.pulse();
       }, 0);
     }
 
@@ -147,6 +172,10 @@ async function headset({
     }
 
     send(raw) {
+      if (typeof raw !== "string") {
+        this.sent.push(raw);
+        return;
+      }
       const message = JSON.parse(raw);
       if (message.type === "frame" && frameSendFails) {
         frameSendFails = false;
@@ -160,12 +189,12 @@ async function headset({
       this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(message) }));
     }
 
-    close() {
+    close(code = 1000) {
       this.closeCount += 1;
       this.readyState = 3;
       window.clearTimeout(this.openTimer);
       window.clearTimeout(this.pulseTimer);
-      this.dispatchEvent(new Event("close"));
+      this.dispatchEvent(Object.assign(new Event("close"), { code }));
     }
   }
 
@@ -193,7 +222,10 @@ async function headset({
       mediaDevices: {
         async getUserMedia({ audio }) {
           const track = new Track();
-          if (audio) tracks.push(track);
+          if (audio) {
+            tracks.push(track);
+            micConstraints.push({ ...audio });
+          }
           return { getAudioTracks: () => [track], getVideoTracks: () => [track], getTracks: () => [track] };
         },
       },
@@ -283,7 +315,10 @@ async function headset({
   return {
     voice, requests, states, diagnostics, replies, spoken, tracks, fit, messages, sockets,
     teaching, detections, alerts, cancellations, setup, pageMessage, startButton,
-    receive: (message) => sockets.at(-1).receive(message),
+    receive: (message) => sockets.findLast((socket) => socket.url.pathname === "/ws/glasses").receive(message),
+    audioSockets: () => sockets.filter((socket) => socket.url.pathname === "/ws/audio"),
+    worklet: () => worklet,
+    workletModules, micConstraints,
     sendError: () => frameSendError,
     audio: () => audio,
     blockResume: (value) => { blocked = value; },
@@ -935,4 +970,272 @@ test("both eyes show the counters and the missing model message, which appears o
   h.requests[3].answer({ wake: true, heard: "Hey Zen" });
   await settle();
   check("Voice: 4 heard · 1 wake · 1 error · 0 dropped");
+});
+
+function collectPcm(rate, signal) {
+  let Processor;
+  const frames = [];
+  vm.runInNewContext(source("audio-worklet"), {
+    sampleRate: rate,
+    AudioWorkletProcessor: class {
+      port = {
+        postMessage(buffer, transfer) {
+          assert.equal(transfer.length, 1);
+          assert.equal(transfer[0], buffer);
+          assert.equal(buffer.byteLength, 640);
+          frames.push(new DataView(buffer));
+        },
+      };
+    },
+    registerProcessor(_name, implementation) { Processor = implementation; },
+  });
+  const worklet = new Processor();
+  for (let offset = 0; offset < rate * 2; offset += 128) {
+    const length = Math.min(128, rate * 2 - offset);
+    const input = Float32Array.from({ length }, (_, i) => signal((offset + i) / rate));
+    const output = new Float32Array(length);
+    assert.equal(worklet.process([[input]], [[output]]), true);
+    assert.ok(output.every((sample) => sample === 0));
+  }
+  return frames;
+}
+
+function unpackPcm(frames) {
+  return frames.flatMap((frame) => Array.from({ length: 320 }, (_, i) => frame.getInt16(i * 2, true)));
+}
+
+for (const rate of [48000, 44100]) {
+  test(`live voice resamples ${rate} Hz continuously into 320-sample PCM frames`, () => {
+    const frames = collectPcm(rate, (time) => 0.8 * Math.sin(2 * Math.PI * 1000 * time));
+    assert.equal(frames.length, 100);
+    const samples = unpackPcm(frames);
+    const crossings = samples.filter((value, i) => value >= 0 && samples[i - 1] < 0).length;
+    assert.ok(Math.abs(crossings - 2000) <= 1, `${crossings} positive zero crossings`);
+    assert.ok(Math.max(...samples) > 22000, "the speech-band signal stays strong");
+  });
+}
+
+test("live voice attenuates a tone above 8 kHz before resampling", () => {
+  for (const rate of [48000, 44100]) {
+    const samples = unpackPcm(collectPcm(rate, (time) => Math.sin(2 * Math.PI * 12000 * time)));
+    assert.ok(samples.slice(320).every((value) => Math.abs(value) < 4800), `${rate} Hz input`);
+  }
+});
+
+test("live voice packs signed little-endian PCM16 samples with clipping", () => {
+  for (const [value, bytes] of [[0.5, [0, 64]], [-0.5, [0, 192]], [2, [255, 127]], [-2, [0, 128]]]) {
+    const frame = collectPcm(44100, () => value)[1];
+    assert.deepEqual([frame.getUint8(0), frame.getUint8(1)], bytes);
+  }
+});
+
+function audioSocket(h) {
+  const socket = h.audioSockets().at(-1);
+  assert.ok(socket, "the headset opens the paired audio socket");
+  return socket;
+}
+
+function audioControls(socket) {
+  return socket.sent.filter((message) => typeof message.type === "string").map((message) => message.type);
+}
+
+function microphoneFrame(h, marker) {
+  const frame = new ArrayBuffer(640);
+  new DataView(frame).setInt16(0, marker, true);
+  h.worklet().port.onmessage?.({ data: frame });
+  return frame;
+}
+
+test("live voice uses the paired laptop socket and sends hello before binary frames", async () => {
+  const h = await headset({ page: true, streaming: true });
+  const socket = audioSocket(h);
+  assert.equal(socket.url.href, "wss://laptop.test/ws/audio?token=fake");
+  assert.deepEqual(h.workletModules, ["/headset/audio-worklet.js"]);
+  assert.deepEqual(h.micConstraints, [{ echoCancellation: true, noiseSuppression: true, autoGainControl: true }]);
+  const first = microphoneFrame(h, 1);
+  const second = microphoneFrame(h, 2);
+  assert.deepEqual(socket.sent, [
+    { type: "hello", rate: 16000, format: "pcm16le", frame_ms: 20, at: socket.at },
+    first, second,
+  ]);
+});
+
+test("live voice replaces the oldest waiting frames when the socket is backed up", async () => {
+  const h = await headset({ page: true, streaming: true });
+  const socket = audioSocket(h);
+  socket.bufferedAmount = 33000;
+  microphoneFrame(h, 1);
+  microphoneFrame(h, 2);
+  const newestWaiting = microphoneFrame(h, 3);
+  assert.equal(socket.sent.length, 1);
+  assert.deepEqual(h.fit.map((eye) => eye.textContent), Array(2).fill(
+    "Voice: live · 0 wakes · 0 commands · 2 dropped",
+  ));
+  socket.bufferedAmount = 0;
+  const fresh = microphoneFrame(h, 4);
+  assert.deepEqual(socket.sent.slice(1), [newestWaiting, fresh]);
+  socket.bufferedAmount = 33000;
+  microphoneFrame(h, 5);
+  h.advance(1001);
+  socket.bufferedAmount = 0;
+  const afterStall = microphoneFrame(h, 6);
+  assert.equal(socket.sent.at(-1), afterStall);
+  assert.equal(socket.sent.length, 4, "stale audio never drains after a long stall");
+});
+
+test("hiding the page closes live audio and stops the mic, and showing it starts fresh", async () => {
+  const h = await headset({ page: true, streaming: true });
+  const socket = audioSocket(h);
+  const node = h.worklet();
+  const late = node.port.onmessage;
+  h.visible(false);
+  assert.equal(socket.closeCount, 1);
+  assert.equal(h.tracks[0].readyState, "ended");
+  assert.equal(node.disconnected, true);
+  late({ data: new ArrayBuffer(640) });
+  assert.deepEqual(audioControls(socket), ["hello"]);
+  assert.equal(socket.sent.length, 1);
+  h.advance(10000);
+  assert.equal(h.audioSockets().length, 1);
+  h.visible(true);
+  await settle();
+  h.advance(0);
+  assert.notEqual(audioSocket(h), socket);
+  assert.equal(h.tracks[1].readyState, "live");
+  assert.deepEqual(h.workletModules, ["/headset/audio-worklet.js"]);
+});
+
+test("live audio retries after 1, 2, and 4 seconds and then three failed opens use clips", async () => {
+  const h = await headset({ page: true, streaming: true, audioOutcomes: ["open", "refused", "busy", "timeout"] });
+  const connected = audioSocket(h);
+  connected.close(1006);
+  h.advance(999);
+  assert.equal(h.audioSockets().length, 1);
+  h.advance(1);
+  assert.equal(h.audioSockets().length, 2);
+  h.advance(1999);
+  assert.equal(h.audioSockets().length, 2);
+  h.advance(1);
+  assert.equal(h.audioSockets().length, 3);
+  h.advance(3999);
+  assert.equal(h.audioSockets().length, 3);
+  h.advance(1);
+  assert.equal(h.audioSockets().length, 4);
+  h.advance(3000);
+  await settle();
+  assert.deepEqual(h.fit.map((eye) => eye.textContent), Array(2).fill("Voice: clips mode"));
+  assert.equal(h.tracks.filter((track) => track.readyState === "live").length, 1);
+  h.tap();
+  h.utterance();
+  assert.deepEqual(h.requests.map(({ path }) => path), [COMMAND]);
+  h.requests[0].answer({ reply: "Clips work.", speak: true });
+  await settle();
+  assert.deepEqual(heard(h), ["Clips work."]);
+});
+
+test("live audio falls back to clips if loading the AudioWorklet fails", async () => {
+  const h = await headset({ page: true, streaming: true, workletFails: true });
+  assert.equal(h.fit[0].textContent, "Voice: clips mode");
+  assert.equal(h.audioSockets().length, 0);
+  h.utterance();
+  assert.deepEqual(h.requests.map(({ path }) => path), [WAKE]);
+});
+
+test("a live tap sends talk and speech sends speaking, quiet, and cancels on barge-in", async () => {
+  const h = await headset({ page: true, streaming: true });
+  const socket = audioSocket(h);
+  h.tap();
+  assert.deepEqual(audioControls(socket), ["hello", "talk"]);
+  function startReply(reply) {
+    h.receive({ type: "assistant", reply, speak: true });
+    const line = h.spoken.at(-1);
+    assert.equal(line.text, reply);
+    const before = socket.sent.length;
+    line.onstart();
+    assert.equal(socket.sent.length, before + 1);
+    assert.equal(socket.sent.at(-1).type, "speaking");
+    return line;
+  }
+  startReply("First reply").onend();
+  assert.equal(socket.sent.at(-1).type, "quiet");
+  startReply("Second reply").onerror();
+  assert.equal(socket.sent.at(-1).type, "quiet");
+  const interrupted = startReply("Third reply");
+  h.receive({ type: "voice", state: "listening" });
+  assert.equal(h.cancellations.at(-1), "Third reply");
+  assert.equal(socket.sent.at(-1).type, "quiet");
+  interrupted.onend?.();
+  startReply("Final reply");
+  h.advance(15000);
+  assert.equal(h.cancellations.at(-1), "Final reply");
+  assert.equal(socket.sent.at(-1).type, "quiet");
+  assert.deepEqual(audioControls(socket), ["hello", "talk", ...Array(4).fill(["speaking", "quiet"]).flat()]);
+});
+
+test("live voice shows command states and updates the counts in both eyes", async () => {
+  const h = await headset({ page: true, streaming: true });
+  h.receive({ type: "voice", state: "listening" });
+  assert.equal(h.states.at(-1), "awake");
+  assert.equal(h.messages.at(-1), "Listening…");
+  h.receive({ type: "voice", state: "listening" });
+  h.receive({ type: "voice", state: "thinking" });
+  assert.equal(h.states.at(-1), "thinking");
+  assert.equal(h.messages.at(-1), "Thinking…");
+  assert.deepEqual(h.fit.map((eye) => eye.textContent), Array(2).fill(
+    "Voice: live · 1 wakes · 1 commands · 0 dropped",
+  ));
+  h.receive({ type: "voice", state: "restarting" });
+  assert.equal(h.states.at(-1), "restarting");
+  assert.equal(h.messages.at(-1), "Voice restarting");
+  h.receive({ type: "voice", state: "idle" });
+  assert.equal(h.states.at(-1), "listening");
+  h.receive({ type: "voice", state: "unavailable" });
+  assert.equal(h.messages.at(-1), "Voice unavailable");
+  assert.ok(h.states.includes("unavailable"));
+  await settle();
+  assert.equal(h.fit[0].textContent, "Voice: clips mode");
+  h.tap();
+  h.utterance();
+  assert.equal(h.requests[0].path, COMMAND);
+});
+
+test("the headset mic sign labels each new voice state in both eyes", async () => {
+  const cards = new vm.SourceTextModule(source("cards"));
+  await cards.link(() => new vm.SourceTextModule(source("maths")));
+  await cards.evaluate();
+  const eyes = Array.from({ length: 2 }, () => ({ mic: { dataset: {} }, micText: {} }));
+  for (const [state, label] of [
+    ["awake", "LISTENING"], ["thinking", "THINKING"], ["restarting", "RESTARTING"], ["unavailable", "UNAVAILABLE"],
+  ]) {
+    cards.namespace.HeadsetView.prototype.showMic.call({ eyes }, state);
+    for (const eye of eyes) {
+      assert.equal(eye.mic.hidden, false);
+      assert.equal(eye.micText.textContent, label);
+    }
+  }
+});
+
+test("a clip reply replaces the voice unavailable notice after fallback", async () => {
+  const h = await headset({ page: true, streaming: true });
+  h.receive({ type: "assistant", reply: "Earlier reply", speak: false });
+  h.receive({ type: "voice", state: "unavailable" });
+  assert.equal(h.messages.at(-1), "Voice unavailable");
+  h.tap();
+  h.utterance();
+  h.requests[0].answer({ reply: "A reply from clips", speak: true });
+  await settle();
+  assert.equal(h.messages.at(-1), "A reply from clips");
+});
+
+test("assistant replies display as text and speak once per reply within two seconds", async () => {
+  const h = await headset({ page: true, streaming: true });
+  const reply = { type: "assistant", reply: "<b>Look by the door.</b>", heard: "Where are my keys?", speak: true };
+  h.receive(reply);
+  assert.equal(h.messages.at(-1), reply.reply);
+  h.receive({ type: "assistant", reply: "Silent update", speak: false });
+  h.receive(reply);
+  assert.deepEqual(heard(h), [reply.reply]);
+  h.advance(2000);
+  h.receive(reply);
+  assert.deepEqual(heard(h), [reply.reply, reply.reply]);
 });

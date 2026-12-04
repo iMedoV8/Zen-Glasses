@@ -250,9 +250,11 @@ export class HeadsetView {
     }
   }
 
-  /** state is "off", "listening", "awake", "sending" or "speaking", from voice.js. */
   showMic(state) {
-    const words = { listening: "HEY ZEN", awake: "LISTENING", sending: "HEARING", speaking: "ZEN" };
+    const words = {
+      listening: "HEY ZEN", awake: "LISTENING", sending: "HEARING", speaking: "ZEN",
+      thinking: "THINKING", restarting: "RESTARTING", unavailable: "UNAVAILABLE",
+    };
     for (const eye of this.eyes) {
       eye.mic.hidden = !words[state];
       eye.mic.dataset.state = state;
