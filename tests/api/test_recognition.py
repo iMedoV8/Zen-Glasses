@@ -160,6 +160,25 @@ def test_mine_find_objects_live_preserves_a_sixty_character_taught_kind(pipeline
     asyncio.run(run())
 
 
+def test_mine_find_objects_live_cuts_a_kind_that_grows_when_lowercased(pipeline):
+    # Enrolment checks 60 characters before lowercasing; "\u0130" lowercases to two characters.
+    kind = ("\u0130" * 60).casefold()
+    assert len(kind) > 60
+    long_kind_pipeline = PerceptionPipeline(Detector(kind), pipeline.models)
+    long_kind_pipeline.add_item(2, "My item", kind, [np.zeros((8, 8, 3), dtype=np.uint8)])
+
+    async def run():
+        session = Session(long_kind_pipeline)
+        async with session.client, session.socket() as headset:
+            headset.frame(1)
+            message = await headset.receive()
+            assert message["type"] == "detections"
+            (item,) = message["items"]
+            assert item["kind"] == kind[:60]
+
+    asyncio.run(run())
+
+
 def test_mine_model_switch_routes_require_token_and_list_loaded_models(pipeline):
     async def run():
         session = Session(pipeline)
