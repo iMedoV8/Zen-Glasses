@@ -18,15 +18,20 @@ from zen_glasses.perception.faces import (
     PersonDetection,
     PreparedPerson,
 )
+from zen_glasses.perception.fingerprints import read_fingerprint
 from zen_glasses.perception.gallery import Gallery
 from zen_glasses.perception.matcher import ModelSlot, ObjectMatcher, TrainedBy
 from zen_glasses.perception.teaching import (
     DUPLICATE_OVERLAP,
     MIN_SIDE,
     MODEL_FAILURE,
+    REFIND_SIMILARITY,
+    SAME_VIEW_SIMILARITY,
     Capture,
     CaptureUpdate,
-    make_example,
+    is_sharp,
+    make_closeup,
+    make_fingerprint,
 )
 from zen_glasses.perception.tracker import Box, Tracker, iou, visible_box
 
@@ -232,7 +237,7 @@ class PerceptionPipeline:
             if kind is None:
                 raise ValueError("Enter a kind for the item.")
             capture.kind = kind
-            capture.registered()
+            capture.registered_item()
             self._capture = capture
 
     def start_face_capture(
@@ -389,18 +394,57 @@ class PerceptionPipeline:
         if left <= 0:
             return CaptureUpdate(capture, error=capture.timeout_message())
         kind = capture.kind
-        box, error = capture.follow(boxes, kinds, ids, width, height, left)
-        update = None
-        if error is not None:
-            update = CaptureUpdate(capture, error=error)
-        elif box is not None and min(box[2] - box[0], box[3] - box[1]) >= MIN_SIDE:
-            try:
-                update = make_example(capture, _crop(frame, box), self.models_by_key())
-            except Exception:
-                update = CaptureUpdate(capture, error=MODEL_FAILURE)
+        models = self.models_by_key()
+        crops: dict[int, np.ndarray] = {}
+        closeups: dict[int, tuple[bytes, np.ndarray, dict[str, tuple[str, bytes]], np.ndarray]] = {}
+
+        def crop(index: int) -> np.ndarray:
+            if index not in crops:
+                crops[index] = _crop(frame, boxes[index])
+            return crops[index]
+
+        def fingerprint(index: int) -> tuple[bytes, np.ndarray, dict[str, tuple[str, bytes]], np.ndarray]:
+            if index not in closeups:
+                jpeg, rgb = make_closeup(crop(index))
+                # Use one stable model for comparing views even if the live model is switched.
+                key = next(iter(models))
+                model = models[key]
+                blob = make_fingerprint(model, rgb)
+                vector = read_fingerprint(blob, model.gallery.dim)
+                closeups[index] = jpeg, rgb, {key: (model.name, blob)}, vector
+            return closeups[index]
+
+        vector = None
+        try:
+            index, hint = capture.follow(
+                boxes,
+                kinds,
+                ids,
+                width,
+                height,
+                left,
+                lambda candidate: capture.similarity(fingerprint(candidate)[3]) >= REFIND_SIMILARITY,
+            )
+            if index is None:
+                update = CaptureUpdate(capture, hint=hint)
             else:
-                if capture.seconds_left() <= 0:
-                    update = CaptureUpdate(capture, error=capture.timeout_message())
+                x1, y1, x2, y2 = boxes[index]
+                if min(x2 - x1, y2 - y1) < MIN_SIDE:
+                    update = CaptureUpdate(capture, hint="too_small")
+                elif not is_sharp(crop(index)):
+                    update = CaptureUpdate(capture, hint="blurry")
+                else:
+                    jpeg, rgb, fingerprints, candidate = fingerprint(index)
+                    if capture.similarity(candidate) >= SAME_VIEW_SIMILARITY:
+                        update = CaptureUpdate(capture, hint="same_view")
+                    else:
+                        for key, model in models.items():
+                            if key not in fingerprints:
+                                fingerprints[key] = (model.name, make_fingerprint(model, rgb))
+                        update = CaptureUpdate(capture, (jpeg, fingerprints))
+                        vector = candidate
+        except Exception:
+            update = CaptureUpdate(capture, error=MODEL_FAILURE)
         if capture.kind != kind:
-            update = replace(update or CaptureUpdate(capture), previous_kind=kind)
-        return update
+            update = replace(update, previous_kind=kind)
+        return capture.record(update, vector)

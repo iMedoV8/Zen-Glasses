@@ -4,7 +4,7 @@ from threading import Event
 
 import numpy as np
 import pytest
-from test_teaching import MID
+from test_teaching import MID, set_view
 
 from zen_glasses.memory.store import MemoryStore
 
@@ -44,6 +44,7 @@ def test_teach_no_retraining_publishes_every_gallery_before_learned(
             first = await service.start("  My  Bottle!  ", "item")
             try:
                 for i in range(10):
+                    set_view(pipeline, i)
                     if i == 4:
                         pipeline.set_object_model("untrained")
                     service.picture(pipeline.process(sharp_picture).teaching)
@@ -93,10 +94,11 @@ def test_teach_start_failures_remove_detector_words_and_save_nothing(
                 service.picture(pipeline.process(sharp_picture).teaching)
             elif mode == "name race":
                 store.add_entity("BOTTLE", "person")
-                for _ in range(9):
+                for view in range(1, 10):
+                    set_view(pipeline, view)
                     service.picture(pipeline.process(sharp_picture).teaching)
             else:
-                now[0] += 10
+                now[0] += 30
                 assert service.get(status.id).status == "failed"
 
             await service.close()
@@ -129,7 +131,7 @@ def test_teach_start_names_kind_errors_and_history(tmp_path, teaching_pipeline):
             statuses = []
             for _ in range(21):
                 statuses.append(await service.start("My bottle!", "item", kind=" BOTTLE "))
-                now[0] += 10
+                now[0] += 30
                 assert service.get(statuses[-1].id).status == "failed"
             assert service.get(statuses[0].id) is None
             assert service.get(statuses[1].id).status == "failed"
@@ -162,7 +164,8 @@ def test_reliable_demo_twice_disconnect_before_commit_cancels_saving(
             pipeline.reset_tracks(connection)
             first = await service.start("Bottle", "item")
             try:
-                for _ in range(10):
+                for view in range(10):
+                    set_view(pipeline, view)
                     service.picture(pipeline.process(sharp_picture).teaching)
                 assert await asyncio.to_thread(saving.wait, 3)
                 service.disconnected(connection)
@@ -192,7 +195,8 @@ def test_forget_delete_all_teaching_stops_selected_capture_and_clears_its_histor
             try:
                 for name in ("First", "Second"):
                     await service.start(name, "item", kind="bottle")
-                    for _ in range(10):
+                    for view in range(10):
+                        set_view(pipeline, view)
                         service.picture(pipeline.process(sharp_picture).teaching)
                     await asyncio.wait_for(learned.get(), 3)
                 first, second = list(service._results.values())
@@ -278,7 +282,8 @@ def test_forget_delete_all_teaching_reset_stops_a_save_and_its_result(
             service.notify = updates.append
             status = await service.start("Bottle", "item")
             try:
-                for _ in range(10):
+                for view in range(10):
+                    set_view(pipeline, view)
                     service.picture(pipeline.process(sharp_picture).teaching)
                 assert await asyncio.to_thread(writing.wait, 3)
                 assert service.get(status.id).status == "saving"
@@ -830,3 +835,103 @@ def test_faces_learn_on_naming_forget_orders_face_save_and_publish(
         restore_people(restarted, fresh)
         assert restarted.get_entity_by_name(name) is None
         assert fresh.faces.names == {} and fresh.faces.gallery.best_match(FIRST) == (None, 0)
+
+
+@pytest.mark.parametrize("outcome", ["learned", "idle", "cap"])
+def test_teach_no_retraining_uses_item_deadlines(tmp_path, teaching_pipeline, sharp_picture, capsys, outcome):
+    from zen_glasses.enrolment.items import ItemEnrolments
+
+    pipeline, detector = teaching_pipeline
+    detector.boxes = [("bottle", MID)]
+    now = [0.0]
+    name = "Private item name"
+    with MemoryStore(tmp_path) as store, ThreadPoolExecutor(max_workers=1) as executor:
+
+        async def run():
+            service = ItemEnrolments(pipeline, store, executor.submit, clock=lambda: now[0])
+            done = asyncio.Event()
+            service.notify = lambda status: done.set() if status.status in ("failed", "learned") else None
+            first = await service.start(name, "item", kind="bottle")
+            try:
+                times = {"learned": range(0, 91, 10), "idle": [0, 20], "cap": range(0, 176, 25)}
+                for view, now[0] in enumerate(times[outcome]):
+                    set_view(pipeline, view)
+                    service.picture(pipeline.process(sharp_picture).teaching)
+                    assert service.get(first.id).collected == view + 1
+                if outcome != "learned":
+                    deadline = 50 if outcome == "idle" else 180
+                    now[0] = deadline - 0.1
+                    assert service.get(first.id).status == "collecting"
+                    if outcome == "idle":
+                        service.picture(pipeline.process(sharp_picture).teaching)  # same view
+                    now[0] = deadline
+                    service._check_timeout()
+                await asyncio.wait_for(done.wait(), 3)
+                status = service.get(first.id)
+                expected = {
+                    "learned": ("learned", "The item is learned."),
+                    "idle": ("failed", "I didn't get a new picture for 30 seconds. Try again."),
+                    "cap": ("failed", "Teaching took too long. Try again."),
+                }
+                assert (status.status, status.message) == expected[outcome]
+            finally:
+                await service.close()
+
+        asyncio.run(run())
+    lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith("teaching ended:")]
+    assert len(lines) == 1
+    line = lines[0]
+    assert name not in line and "bottle" not in line and "en_" not in line
+    assert "too_small=0 blurry=0" in line and "lost=0 two_items=0" in line
+    if outcome == "idle":
+        assert "seen=3 kept=2" in line and "same_view=1" in line
+        assert "longest_gap=30.0s took=50.0s" in line
+
+
+@pytest.mark.parametrize("saving", [False, True])
+def test_teach_no_retraining_cancel_discards_late_picture_and_pending_save(
+    tmp_path, teaching_pipeline, sharp_picture, monkeypatch, saving
+):
+    from zen_glasses.enrolment.items import ItemEnrolments
+
+    pipeline, detector = teaching_pipeline
+    detector.boxes = [("bottle", MID)]
+    writing, release = Event(), Event()
+    with MemoryStore(tmp_path) as store, ThreadPoolExecutor(max_workers=1) as executor:
+        original = store._closeups.write
+
+        def held_write(*args):
+            writing.set()
+            assert release.wait(5)
+            return original(*args)
+
+        if saving:
+            monkeypatch.setattr(store._closeups, "write", held_write)
+
+        async def run():
+            service = ItemEnrolments(pipeline, store, executor.submit, clock=lambda: 0)
+            registered = await service.start("Bottle", "item")
+            try:
+                for view in range(9):
+                    set_view(pipeline, view)
+                    service.picture(pipeline.process(sharp_picture).teaching)
+                set_view(pipeline, 9)
+                tenth = pipeline.process(sharp_picture).teaching
+                assert tenth.example
+                if saving:
+                    service.picture(tenth)
+                    assert await asyncio.to_thread(writing.wait, 3)
+                assert service.cancel()
+                cancelled = service.get(registered.id)
+                assert (cancelled.status, cancelled.message) == ("failed", "Teaching cancelled.")
+                service.picture(tenth)
+                assert service.get(registered.id) == cancelled and not service.cancel()
+            finally:
+                release.set()
+                await service.close()
+            assert detector.prompts == []
+            assert store.get_entity_by_name("Bottle") is None
+            assert not list(tmp_path.glob("examples/*/*.jpg"))
+            assert not any(model.gallery._entities.size for model in pipeline.models.values())
+
+        asyncio.run(run())

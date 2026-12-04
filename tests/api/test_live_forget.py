@@ -1,4 +1,5 @@
 import asyncio
+from math import cos, pi, sin
 from threading import Event
 
 import pytest
@@ -112,6 +113,12 @@ def _pipeline():
             "untrained": ObjectMatcher(Embedder("frozen", [0, 1]), 0.8, "pretrained", "cpu", "frozen-key"),
         },
     )
+
+
+def _show_item_view(pipeline, view):
+    for model in pipeline.models.values():
+        angle = view * 0.4 + (0 if model.trained_by == "us" else pi / 2)
+        model.embedder.fingerprint = [cos(angle), sin(angle)]
 
 
 def _picture():
@@ -274,7 +281,8 @@ def test_forget_delete_all_teaching_save_cannot_restore_rows_galleries_or_result
         request = None
         try:
             status = await teaching.start(name, "item", add_to_existing=target == "item")
-            for _ in range(10):
+            for view in range(10):
+                _show_item_view(pipeline, view)
                 teaching.picture(pipeline.process(picture).teaching)
             await _wait_thread(waiting)
             request = asyncio.create_task(service.forget(existing.id if target == "item" else None))
@@ -571,6 +579,7 @@ def test_forget_delete_all_older_picture_gets_one_empty_answer_but_can_teach_ano
                 assert teaching.get(status.id).collected == 1
 
                 brain.now = 2
+                _show_item_view(pipeline, 1)
                 headset.frame(2, _drawn_jpeg())
                 fresh = await headset.receive()
                 assert [item["entity_id"] for item in fresh["items"]] == [other.id]
@@ -1238,7 +1247,8 @@ def test_forget_delete_all(tmp_path, monkeypatch):
                 assert response.status_code == 202
                 enrolment_id = response.json()["id"]
                 assert (await headset.receive())["status"] == "collecting"
-                for _ in range(10):
+                for view in range(10):
+                    _show_item_view(pipeline, view)
                     await picture(headset, worker)
                 assert (await headset.receive())["status"] == "saving"
                 assert (await headset.receive())["status"] == "learned"

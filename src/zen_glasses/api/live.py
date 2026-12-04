@@ -199,7 +199,9 @@ def create_live_router(
 
     def notify(status: Status) -> None:
         # The service runs this on the event loop, including after the memory worker finishes.
-        payload = Enrolment(id=status.id, status=status.status, message=status.message).model_dump()
+        payload = Enrolment(
+            id=status.id, status=status.status, message=status.message, hint=status.hint
+        ).model_dump(exclude_none=True)
         if headset_status is not None:
             headset_status.put_nowait(payload)
         for page in audience.values():
