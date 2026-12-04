@@ -88,6 +88,40 @@ def test_security_pairing_code_pair_addresses_show_the_same_page(page_client):
     assert page.content == slash.content
 
 
+def test_security_pairing_code_pages_keep_a_real_origin(page_client):
+    # In Fetch's same-origin mode, no-referrer makes a POST send Origin: null.
+    response = page_client.post(
+        "/api/pair", headers={"Origin": "null"}, json={"code": page_client.app.state.pairing.code}
+    )
+    assert response.status_code == 403
+
+    class ReferrerMeta(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.policies = []
+
+        def handle_starttag(self, tag, attrs):
+            attributes = dict(attrs)
+            if tag == "meta" and (attributes.get("name") or "").lower() == "referrer":
+                self.policies.append(attributes.get("content"))
+
+    laptop_client = TestClient(
+        page_client.app,
+        base_url=f"https://localhost:{load_settings().port}",
+        client=("127.0.0.1", 50000),
+        follow_redirects=False,
+    )
+    pages = {"/pair/": page_client.get("/pair/"), "/": laptop_client.get("/")}
+
+    invalid_policies = []
+    for path, page in pages.items():
+        assert page.status_code == 200, path
+        meta = ReferrerMeta()
+        meta.feed(page.text)
+        invalid_policies.extend((path, policy) for policy in meta.policies if policy != "same-origin")
+    assert not invalid_policies, f'Expected referrer policy "same-origin", got {invalid_policies}'
+
+
 def test_security_pairing_code_all_static_files_are_accounted_for():
     from zen_glasses.api.pages import PAGE_FILES
 
