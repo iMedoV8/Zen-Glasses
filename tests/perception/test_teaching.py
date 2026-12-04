@@ -125,6 +125,61 @@ def test_teach_start_checks_visible_size_focus_and_starts_clock_after_prompts(
     assert pipeline.process(sharp_picture).teaching.error
 
 
+def test_teach_start_switches_after_three_consecutive_frames_to_the_nearest_dot_box(
+    teaching_pipeline, sharp_picture
+):
+    pipeline, detector = teaching_pipeline
+    pipeline.add_item(1, "Phone", "phone", [sharp_picture])
+    pipeline.add_item(2, "Cup", "cup", [sharp_picture])
+    capture = begin(pipeline, "button")
+    # The phone misses the dot itself but its centre is 26 pixels away, within 12% of 248.
+    near_dot = (133, 92, 167, 156)
+    detector.boxes = [("cup", (4, 70, 126, 178)), ("phone", near_dot)]
+    assert pipeline.process(sharp_picture).teaching is None
+    detector.boxes = []
+    assert pipeline.process(sharp_picture).teaching is None
+    detector.boxes = [("cup", (4, 70, 126, 178)), ("phone", near_dot)]
+    for _ in range(2):
+        assert pipeline.process(sharp_picture).teaching is None
+        assert capture.kind == "button"
+    pipeline.process(sharp_picture)
+    assert capture.kind == "phone"
+    assert capture.box == near_dot
+
+
+def test_teach_start_switches_on_the_first_dot_box_after_prompt_grace(teaching_pipeline, sharp_picture):
+    pipeline, detector = teaching_pipeline
+    pipeline.add_item(1, "Phone", "phone", [sharp_picture])
+    now = [0.0]
+    capture = begin(pipeline, "button", clock=lambda: now[0])
+    detector.on_prompts = lambda: now.__setitem__(0, 8.0)
+    assert pipeline.process(sharp_picture).teaching is None
+    detector.on_prompts = lambda: None
+    detector.boxes = [("phone", MID)]
+    now[0] = 9.25
+    assert pipeline.process(sharp_picture).teaching is None
+    assert capture.kind == "button"
+    now[0] = 9.5
+    update = pipeline.process(sharp_picture).teaching
+    assert capture.kind == "phone"
+    assert update.example
+
+
+def test_teach_start_keeps_kind_after_seeing_its_box_even_if_it_was_blurry(teaching_pipeline, sharp_picture):
+    pipeline, detector = teaching_pipeline
+    pipeline.add_item(1, "Phone", "phone", [sharp_picture])
+    now = [0.0]
+    capture = begin(pipeline, "cup", clock=lambda: now[0])
+    detector.boxes = [("cup", MID), ("phone", MID)]
+    assert pipeline.process(np.zeros_like(sharp_picture)).teaching is None
+    now[0] = 2
+    detector.boxes = [("phone", MID)]
+    for _ in range(3):
+        assert pipeline.process(sharp_picture).teaching is None
+    assert "lost track" in pipeline.process(sharp_picture).teaching.error
+    assert capture.kind == "cup"
+
+
 def test_mine_model_switch_shared_key_embeds_once_and_prepares_both_galleries(
     teaching_pipeline, sharp_picture
 ):

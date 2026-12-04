@@ -2,7 +2,7 @@
 
 import logging
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import count
 from math import ceil, floor
 from threading import Event, Lock
@@ -24,7 +24,6 @@ from zen_glasses.perception.teaching import (
     DUPLICATE_OVERLAP,
     MIN_SIDE,
     MODEL_FAILURE,
-    TIMEOUT,
     Capture,
     CaptureUpdate,
     make_example,
@@ -285,7 +284,7 @@ class PerceptionPipeline:
             collecting = item_capture is not None and not item_capture.complete.is_set()
             if collecting and not item_capture.before_prompts():
                 items = self._recognize(frame, model, None, arrived_at)[0]
-                teaching = CaptureUpdate(item_capture, error=TIMEOUT)
+                teaching = CaptureUpdate(item_capture, error=item_capture.timeout_message())
             else:
                 items, teaching = self._recognize(frame, model, item_capture, arrived_at)
             people = []
@@ -293,7 +292,9 @@ class PerceptionPipeline:
                 people, face_teaching = self.faces.recognize(frame, arrived_at, face_capture)
                 if face_capture is not None:
                     teaching = face_teaching
-            return FrameResult(items, model.name, model.trained_by, teaching, people)
+        if teaching is not None and teaching.previous_kind is not None:
+            self.refresh_prompts()
+        return FrameResult(items, model.name, model.trained_by, teaching, people)
 
     def _prompt_words(self, taught_kinds: Iterable[str], capture_kind: str | None = None) -> list[str]:
         words = set(taught_kinds) | self._everyday_kinds
@@ -384,15 +385,22 @@ class PerceptionPipeline:
     def _collect(self, capture, frame, boxes, kinds, ids, width, height) -> CaptureUpdate | None:
         if capture is None or capture.complete.is_set() or capture.cancelled.is_set():
             return None
-        if capture.seconds_left() <= 0:
-            return CaptureUpdate(capture, error=TIMEOUT)
-        box, error = capture.follow(boxes, kinds, ids, width, height)
+        left = capture.seconds_left()
+        if left <= 0:
+            return CaptureUpdate(capture, error=capture.timeout_message())
+        kind = capture.kind
+        box, error = capture.follow(boxes, kinds, ids, width, height, left)
+        update = None
         if error is not None:
-            return CaptureUpdate(capture, error=error)
-        if box is None or min(box[2] - box[0], box[3] - box[1]) < MIN_SIDE:
-            return None
-        try:
-            result = make_example(capture, _crop(frame, box), self.models_by_key())
-        except Exception:
-            return CaptureUpdate(capture, error=MODEL_FAILURE)
-        return result if capture.seconds_left() > 0 else CaptureUpdate(capture, error=TIMEOUT)
+            update = CaptureUpdate(capture, error=error)
+        elif box is not None and min(box[2] - box[0], box[3] - box[1]) >= MIN_SIDE:
+            try:
+                update = make_example(capture, _crop(frame, box), self.models_by_key())
+            except Exception:
+                update = CaptureUpdate(capture, error=MODEL_FAILURE)
+            else:
+                if capture.seconds_left() <= 0:
+                    update = CaptureUpdate(capture, error=capture.timeout_message())
+        if capture.kind != kind:
+            update = replace(update or CaptureUpdate(capture), previous_kind=kind)
+        return update

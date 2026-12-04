@@ -16,7 +16,7 @@ from zen_glasses.memory.store import MemoryStore, NameTaken, NewExample, clean_n
 from zen_glasses.perception.faces import FACE_MODEL_FAILURE, FACE_TIMEOUT, FaceCapture, FaceCaptureUpdate
 from zen_glasses.perception.fingerprints import FACE_EXAMPLES, read_face_fingerprint
 from zen_glasses.perception.pipeline import ModelNotReady, PerceptionPipeline
-from zen_glasses.perception.teaching import MODEL_FAILURE, TIMEOUT, Capture, CaptureUpdate, read_fingerprint
+from zen_glasses.perception.teaching import MODEL_FAILURE, Capture, CaptureUpdate, read_fingerprint
 
 logger = logging.getLogger(__name__)
 WANTED = 10
@@ -187,7 +187,11 @@ class ItemEnrolments:
                 kind = clean_name(kind).casefold()
             except ValueError:
                 raise ValueError("An item kind must be 1–60 characters with no control characters.") from None
-        capture = FaceCapture(self.clock) if type == "person" else Capture(self.clock)
+        capture = (
+            FaceCapture(self.clock)
+            if type == "person"
+            else Capture(self.clock, allow_kind_switch=not add_to_existing)
+        )
         starting = _Starting(capture, type)
         guard = self.word_guard
         if guard is not None and not guard.acquire(blocking=False):
@@ -270,7 +274,8 @@ class ItemEnrolments:
         if teaching is not None and teaching.status.status == "collecting":
             left = teaching.capture.seconds_left()
             if left is not None and left <= 0:
-                self._finish(teaching, FACE_TIMEOUT if teaching.type == "person" else TIMEOUT)
+                message = FACE_TIMEOUT if teaching.type == "person" else teaching.capture.timeout_message()
+                self._finish(teaching, message)
 
     def picture(self, update: CaptureUpdate | None) -> None:
         if update is None:
@@ -291,6 +296,13 @@ class ItemEnrolments:
             or teaching.status.status != "collecting"
         ):
             return
+        if update.previous_kind is not None:
+            message = (
+                f"I can't see a {update.previous_kind}, so I'm learning the {update.capture.kind} "
+                f"on the dot as {teaching.name}."
+            )
+            teaching.status = replace(teaching.status, message=message)
+            self.notify(teaching.status)
         if update.error is not None:
             self._finish(teaching, update.error)
             return

@@ -14,12 +14,23 @@ from zen_glasses.perception.matcher import ObjectMatcher
 from zen_glasses.perception.tracker import MAX_MISSED_FRAMES, MIN_OVERLAP, Box, iou
 
 TEACH_SECONDS = 10
+DOT_GRACE_SECONDS = 1.5
+DOT_FRAMES = 3
+DOT_RADIUS = 0.12  # Fraction of the shorter side of the picture.
 MIN_SIDE = 64
 MIN_SHARPNESS = 50
 DUPLICATE_OVERLAP = 0.95  # Starting rule for almost identical boxes. It has not been measured.
 LOST = "I lost track of the item. Try again with just that item in view."
 TIMEOUT = "I did not get 10 clear pictures in time. Try again."
+DOT_NOT_FOUND = (
+    "I couldn't find it on the dot. Hold it closer, or use a common word like bottle, cup, phone or keys."
+)
 MODEL_FAILURE = "I could not make examples for the item. Try again."
+
+
+def _centre_distance_squared(box: Box, x: float, y: float) -> float:
+    x1, y1, x2, y2 = box
+    return ((x1 + x2) / 2 - x) ** 2 + ((y1 + y2) / 2 - y) ** 2
 
 
 def make_fingerprint(model: ObjectMatcher, rgb: np.ndarray) -> bytes:
@@ -37,7 +48,7 @@ def decode_closeup(jpeg: bytes) -> np.ndarray:
 
 
 class Capture:
-    def __init__(self, clock: Callable[[], float]):
+    def __init__(self, clock: Callable[[], float], *, allow_kind_switch: bool = True):
         self.clock = clock
         self.cancelled = Event()
         self.complete = Event()
@@ -49,6 +60,10 @@ class Capture:
         self.box: Box | None = None
         self._missed = 0
         self._alone = True  # no other object of this kind has been seen
+        self._allow_kind_switch = allow_kind_switch
+        self._saw_dot = Event()
+        self._dot_track: tuple[int, str] | None = None
+        self._dot_streak = 0
 
     def registered(self) -> None:
         with self._timing:
@@ -72,19 +87,49 @@ class Capture:
                 self._deadline = self.clock() + TEACH_SECONDS
                 self._first = False
 
+    def timeout_message(self) -> str:
+        return TIMEOUT if self.box is not None or self._saw_dot.is_set() else DOT_NOT_FOUND
+
+    def _dot_target(
+        self, boxes: list[Box], kinds: list[str], ids: list[int], width: int, height: int, left: float
+    ) -> int | None:
+        x, y = width / 2, height / 2
+        radius_squared = (DOT_RADIUS * min(width, height)) ** 2
+        candidates = []
+        for index, box in enumerate(boxes):
+            x1, y1, x2, y2 = box
+            distance = _centre_distance_squared(box, x, y)
+            if distance <= radius_squared or (x1 <= x <= x2 and y1 <= y <= y2):
+                candidates.append((distance, index))
+        if not candidates:
+            self._dot_streak = 0
+            return None
+        self._saw_dot.set()
+        if not self._allow_kind_switch:
+            return None
+        _, nearest = min(candidates)
+        track = (ids[nearest], kinds[nearest])
+        self._dot_streak = self._dot_streak + 1 if track == self._dot_track else 1
+        self._dot_track = track
+        if self._dot_streak >= DOT_FRAMES or left <= TEACH_SECONDS - DOT_GRACE_SECONDS:
+            return nearest
+        return None
+
     def follow(
-        self, boxes: list[Box], kinds: list[str], ids: list[int], width: int, height: int
+        self, boxes: list[Box], kinds: list[str], ids: list[int], width: int, height: int, left: float
     ) -> tuple[Box | None, str | None]:
         same_kind = [i for i, kind in enumerate(kinds) if kind == self.kind]
         if self.box is None:
-            if not same_kind:
-                return None, None
-            nearest = min(
-                same_kind,
-                key=lambda i: (
-                    (boxes[i][0] + boxes[i][2] - width) ** 2 + (boxes[i][1] + boxes[i][3] - height) ** 2
-                ),
-            )
+            if same_kind:
+                nearest = min(
+                    same_kind, key=lambda i: _centre_distance_squared(boxes[i], width / 2, height / 2)
+                )
+            else:
+                nearest = self._dot_target(boxes, kinds, ids, width, height, left)
+                if nearest is None:
+                    return None, None
+                self.kind = kinds[nearest]
+                same_kind = [i for i, kind in enumerate(kinds) if kind == self.kind]
             self.track_id, self.box = ids[nearest], boxes[nearest]
 
         possible = [i for i in same_kind if iou(self.box, boxes[i]) >= MIN_OVERLAP]
@@ -107,6 +152,7 @@ class CaptureUpdate:
     capture: Capture
     example: tuple[bytes, dict[str, tuple[str, bytes]]] | None = None
     error: str | None = None
+    previous_kind: str | None = None
 
 
 def make_example(
