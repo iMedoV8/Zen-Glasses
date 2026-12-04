@@ -8,9 +8,9 @@ const PAIRING_RETRY = 2000;
 const BREAK_AFTER = 10 * 60 * 1000;
 const NOTICE_TIME = 8000;
 const REPLY_TIME = 10000;
+const REPLY_DEDUP_TIME = 2000;
 const TEACHING_DONE_TIME = 4000;
-const TEACH_HINT_STEADY = 800;
-const TEACH_HINT_COOLDOWN = 4000;
+const TEACHING_RECONNECT_LIMIT = 2000;
 const TEACH_HINT = "Hold an item on the dot · say “Hey Zen, this is my …”";
 const SPEECH_UNAVAILABLE = "Voice: laptop speech model not ready";
 const CAMERA_ERRORS = {
@@ -41,14 +41,12 @@ let noticeTimer;
 let latency = NaN;
 let seenMine = false;
 let spoken = null; // The latest reply or reminder: { lead, text, until }.
+const assistantReplies = new Map();
 let micState = "off";
 let warnedSpeechUnavailable = false;
 let teaching = null;
 let teachingTimer;
-let teachingHintTimer;
-let lastSpokenHint;
-let lastSpokenHintAt = -Infinity;
-let teachingResultId = null;
+const teachingVersions = new Map();
 let breakTimer;
 let statusTimer;
 let modelTimer;
@@ -86,11 +84,18 @@ view.setFit(fit);
 const camera = new Camera(view.videos, cameraChanged);
 const live = new LiveConnection("/ws/glasses", {
   opened() {
-    live.send({ type: "hello", device: "phone-headset", mode: "headset" });
+    if (teaching) teachingTimer = window.setTimeout(clearTeaching, TEACHING_RECONNECT_LIMIT);
     sender.start();
+    live.send({ type: "hello", device: "phone-headset", mode: "headset" });
   },
   closed() {
     sender.stop();
+    window.clearTimeout(teachingTimer);
+    if (teaching) {
+      teaching = { ...teaching, status: "reconnecting", message: "", hint: undefined };
+      view.showTeaching(teaching);
+    }
+    voice.cancelSpeech();
     view.clear();
     problem = "";
     showStatus();
@@ -101,23 +106,25 @@ const live = new LiveConnection("/ws/glasses", {
     showStatus();
   },
 });
-const sender = new PictureSender(view.videos[0], sendPicture, fail);
+const sender = new PictureSender(view.videos[0], (picture) => live.send(picture), fail);
 const voice = new Voice({
   state(state) {
     micState = state;
+    if (state === "unavailable") spoken = null;
     view.showMic(state);
     showStatus();
   },
-  reply(answer) {
-    const said = answer.heard ? `\u201c${answer.heard}\u201d` : "Zen";
-    spoken = { lead: { icon: answer.heard ? "mic" : "speech", text: said }, text: answer.reply, until: performance.now() + REPLY_TIME };
-    showStatus();
-  },
-  diagnostics({ heard, wakes, uploadErrors, dropped }, speechUnavailable) {
-    const wakeCount = `${wakes} ${wakes === 1 ? "wake" : "wakes"}`;
-    const errorCount = `${uploadErrors} ${uploadErrors === 1 ? "error" : "errors"}`;
-    const text = speechUnavailable ? SPEECH_UNAVAILABLE :
-      `Voice: ${heard} heard · ${wakeCount} · ${errorCount} · ${dropped} dropped`;
+  reply: showReply,
+  diagnostics({ heard, wakes, commands, uploadErrors, dropped }, speechUnavailable, mode) {
+    let text;
+    if (mode === "live") text = `Voice: live · ${wakes} wakes · ${commands} commands · ${dropped} dropped`;
+    else if (mode === "clips") text = "Voice: clips mode";
+    else if (speechUnavailable) text = SPEECH_UNAVAILABLE;
+    else {
+      const wakeCount = `${wakes} ${wakes === 1 ? "wake" : "wakes"}`;
+      const errorCount = `${uploadErrors} ${uploadErrors === 1 ? "error" : "errors"}`;
+      text = `Voice: ${heard} heard · ${wakeCount} · ${errorCount} · ${dropped} dropped`;
+    }
     for (const eye of fitVoice) {
       if (eye.textContent !== text) eye.textContent = text;
     }
@@ -129,28 +136,37 @@ const voice = new Voice({
   problem: (text) => showNotice(text),
 });
 
-function sendPicture(picture) {
-  if (!live.send(picture)) return false;
-  live.expectAnswer();
-  return true;
+function showReply(answer) {
+  const said = answer.heard ? `\u201c${answer.heard}\u201d` : "Zen";
+  spoken = { lead: { icon: answer.heard ? "mic" : "speech", text: said }, text: answer.reply, until: performance.now() + REPLY_TIME };
+  showStatus();
 }
 
 function showAnswer(message) {
   if (message.type === "enrolment") return showTeaching(message);
   if (message.type === "cloud") return view.showCloud(message.state);
+  if (message.type === "voice") return voice.receiveVoiceState(message.state);
   if (message.type === "reminder") {
     view.showReminder(message.trigger?.id, message.text);
     spoken = { lead: { icon: "bell", text: message.trigger?.name ?? "Reminder" }, text: message.text, until: performance.now() + NOTICE_TIME };
     return showStatus();
   }
   if (message.type === "assistant") {
-    if (spoken?.text === message.reply) return; // The voice reply already shows it.
-    spoken = { lead: { icon: "speech", text: "Zen" }, text: message.reply, until: performance.now() + REPLY_TIME };
-    return showStatus();
+    const { reply } = message;
+    if (typeof reply !== "string" || !reply) return;
+    const now = performance.now();
+    for (const [text, until] of assistantReplies) {
+      if (until <= now) assistantReplies.delete(text);
+    }
+    if (assistantReplies.has(reply)) return;
+    assistantReplies.set(reply, now + REPLY_DEDUP_TIME);
+    showReply(message);
+    if (message.speak === true) voice.speak(reply);
+    return;
   }
   if (message.type !== "detections" && message.type !== "error") return;
   const picture = sender.answer(message);
-  if (picture) live.answered();
+  if (message.frame_id != null && !picture) return; // The frame has already timed out.
   if (message.type === "error") {
     view.clear();
     problem = message.code === "MODEL_NOT_READY" ? "Getting ready…" : message.message;
@@ -163,49 +179,23 @@ function showAnswer(message) {
 }
 
 function showTeaching(message) {
-  const previous = teaching;
-  const sameEnrolment = previous && previous.id === message.id;
-  if (!sameEnrolment) resetTeachingHints();
-  if (teachingResultId !== message.id) teachingResultId = null;
+  const version = message.version ?? 0; // The earlier brain can still send unversioned progress.
+  if (version < (teachingVersions.get(message.id) ?? 0)) return;
+  teachingVersions.set(message.id, version);
 
   window.clearTimeout(teachingTimer);
   teaching = message;
   view.showTeaching(message);
   if (message.status === "learned" || message.status === "failed") {
-    resetTeachingHints();
-    // Keep the result ID after the panel hides so a late copy stays silent.
-    if (teachingResultId !== message.id) {
-      teachingResultId = message.id;
-      if (message.message && !voice.isSpeaking) voice.speak(message.message);
-    }
+    voice.speakTeachingResult(message.id, message.message);
     if (message.status === "learned") seenMine = true;
-    teachingTimer = window.setTimeout(() => {
-      teaching = null;
-      view.showTeaching(null);
-    }, TEACHING_DONE_TIME);
-    return;
+    teachingTimer = window.setTimeout(clearTeaching, TEACHING_DONE_TIME);
   }
-
-  const hint = message.status === "collecting" ? message.hint : null;
-  // Repeated progress messages for the same hint leave its timer in place.
-  if (hint && sameEnrolment && previous.status === "collecting" && hint === previous.hint) return;
-  window.clearTimeout(teachingHintTimer);
-  if (!hint || hint === lastSpokenHint) return;
-
-  const delay = Math.max(TEACH_HINT_STEADY, lastSpokenHintAt + TEACH_HINT_COOLDOWN - performance.now());
-  teachingHintTimer = window.setTimeout(() => {
-    const text = teaching.message;
-    if (!text || voice.isSpeaking) return;
-    lastSpokenHint = hint;
-    lastSpokenHintAt = performance.now();
-    voice.speak(text);
-  }, delay);
 }
 
-function resetTeachingHints() {
-  window.clearTimeout(teachingHintTimer);
-  lastSpokenHint = undefined;
-  lastSpokenHintAt = -Infinity;
+function clearTeaching() {
+  teaching = null;
+  view.showTeaching(null);
 }
 
 async function showModel() {
@@ -231,7 +221,9 @@ function showStatus() {
   view.showLink(open ? "live" : wasLive ? "off" : "connecting", sender.fps(), latency);
   // Labels disappear at once when the laptop is lost, so nothing out of date stays (Decision 22).
   const lost = !open && wasLive;
-  view.showAlert(lost ? "Connection lost" : "", lost ? connection.reason || "Reconnecting… labels paused" : "");
+  const showLostAlert = lost && !teaching; // The centre alert would cover the teaching card.
+  view.showAlert(showLostAlert ? "Connection lost" : "",
+    showLostAlert ? connection.reason || "Reconnecting… labels paused" : "");
 
   const now = performance.now();
   if (spoken && spoken.until < now) spoken = null;
@@ -239,12 +231,15 @@ function showStatus() {
   let text = "";
   let lead = null;
   if (portrait) text = "Turn the phone sideways.";
-  else if (lost) text = "";
+  else if (lost) text = teaching ? connection.reason : "";
   else if (micState === "needs-tap") text = "Tap to turn the mic back on";
   else if (!open) text = connection.reason || "Connecting to the laptop…";
   else if (notice === SPEECH_UNAVAILABLE) text = notice;
   else if (problem) text = problem;
   else if (micState === "awake") ({ text, lead } = { text: "Listening\u2026", lead: { icon: "mic", text: "Say a command" } });
+  else if (micState === "thinking") text = "Thinking…";
+  else if (micState === "restarting") text = "Voice restarting";
+  else if (micState === "unavailable") text = "Voice unavailable";
   else if (spoken) ({ text, lead } = spoken);
   else if (notice) text = notice;
   else if (!seenMine && !teaching) text = TEACH_HINT;
@@ -332,15 +327,12 @@ function stop() {
   window.clearInterval(modelTimer);
   window.removeEventListener("devicemotion", noteMotion);
   window.clearTimeout(teachingTimer);
-  resetTeachingHints();
-  teachingResultId = null;
   notice = "";
   problem = "";
   wasLive = false;
   latency = NaN;
   spoken = null;
-  teaching = null;
-  view.showTeaching(null);
+  clearTeaching();
   view.showAlert("");
   live.stop();
   sender.stop();

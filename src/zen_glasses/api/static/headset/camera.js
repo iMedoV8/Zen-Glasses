@@ -1,5 +1,8 @@
 import { nextDelay } from "/headset/maths.js";
 
+const FRAME_LIMIT = 4000;
+const VIDEO_READY_LIMIT = 5000;
+
 function stopTracks(stream) {
   for (const track of stream.getTracks()) track.stop();
 }
@@ -81,6 +84,8 @@ export class PictureSender {
     this.context = this.canvas.getContext("2d");
     this.timer = null;
     this.waiting = null;
+    this.active = false;
+    this.notReadySince = null;
     this.lastSend = -Infinity;
     this.frameId = 0;
     this.answers = [];
@@ -88,13 +93,16 @@ export class PictureSender {
 
   start() {
     this.stop();
+    this.active = true;
     this.schedule();
   }
 
   stop() {
+    this.active = false;
     window.clearTimeout(this.timer);
     this.timer = null;
     this.waiting = null;
+    this.notReadySince = null;
     this.answers = [];
     this.canvas.width = 0;
     this.canvas.height = 0;
@@ -110,9 +118,18 @@ export class PictureSender {
   sendPicture() {
     const { videoWidth: width, videoHeight: height, readyState } = this.video;
     if (!width || !height || readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
-      this.schedule(50);
+      const now = performance.now();
+      this.notReadySince ??= now;
+      const remaining = VIDEO_READY_LIMIT - (now - this.notReadySince);
+      if (remaining > 0) {
+        this.schedule(Math.min(50, remaining));
+      } else {
+        this.stop();
+        this.captureFailed("Camera not ready. Tap Start again.");
+      }
       return;
     }
+    this.notReadySince = null;
 
     let jpeg;
     let capturedAt;
@@ -135,22 +152,33 @@ export class PictureSender {
     }
 
     const id = ++this.frameId;
-    const sent = this.send({ type: "frame", frame_id: id, ts: Date.now(), jpeg_b64: jpeg });
-    if (sent) {
-      this.waiting = { id, capturedAt };
-      this.lastSend = performance.now();
+    this.lastSend = performance.now();
+    let sent = false;
+    try {
+      sent = this.send({ type: "frame", frame_id: id, ts: Date.now(), jpeg_b64: jpeg });
+    } catch {
+      // A failed send has no outcome. Try again at the normal picture rate.
     }
+    if (!this.active) return; // send() may have handled a lost connection and stopped us.
+    if (!sent) return this.schedule();
+
+    this.waiting = { id, capturedAt };
+    this.timer = window.setTimeout(() => {
+      this.waiting = null;
+      this.schedule();
+    }, FRAME_LIMIT);
   }
 
   answer(message) {
     const frame = this.waiting;
-    const matches = message.type === "detections" && message.frame_id === frame?.id;
-    if (!frame || (!matches && message.type !== "error")) return null;
+    if (!frame || message.frame_id !== frame.id) return null;
 
+    window.clearTimeout(this.timer);
     this.waiting = null;
     const now = performance.now();
     this.answers.push(now);
-    this.schedule(nextDelay(this.lastSend, now));
+    const retry = message.code === "BUSY" && Number.isFinite(message.retry_ms) ? message.retry_ms : 0;
+    this.schedule(Math.max(nextDelay(this.lastSend, now), retry));
     return frame;
   }
 

@@ -36,6 +36,7 @@ PAGE_ADDRESSES = {
     "/headset/camera.js": "text/javascript",
     "/headset/cards.js": "text/javascript",
     "/headset/voice.js": "text/javascript",
+    "/headset/audio-worklet.js": "text/javascript",
     "/js/live.js": "text/javascript",
     "/audience": "text/html",
     "/audience/": "text/html",

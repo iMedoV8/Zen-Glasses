@@ -1,7 +1,7 @@
 import { BrainError, goToPair, liveUrl, request } from "/js/api.js";
 
 const OPEN_LIMIT = 3000;
-const ANSWER_LIMIT = 4000;
+const SILENCE_LIMIT = 6000;
 const RETRY_DELAY = 1000;
 const EXPLAIN_AFTER = 5000;
 
@@ -17,6 +17,7 @@ export class LiveConnection {
     this.path = path;
     this.handlers = handlers;
     this.socket = null;
+    this.generation = 0;
     this.isOpen = false;
     this.wasOpen = false;
     this.stopped = true;
@@ -24,18 +25,21 @@ export class LiveConnection {
     this.explain = false;
     this.brainAnswered = false;
     this.checking = false;
+    this.visibilityChanged = () => this.watchSilence();
   }
 
   start() {
     this.stop();
     this.stopped = false;
     this.wasOpen = false;
+    document.addEventListener("visibilitychange", this.visibilityChanged);
     this.beginOutage();
     this.connect();
   }
 
   stop() {
     this.stopped = true;
+    document.removeEventListener("visibilitychange", this.visibilityChanged);
     window.clearTimeout(this.retryTimer);
     this.endOutage();
     this.dropSocket();
@@ -45,22 +49,20 @@ export class LiveConnection {
   send(message) {
     if (!this.isOpen) return false;
     if (this.socket.readyState !== WebSocket.OPEN) {
-      this.lost(this.socket); // Its close event can come much later.
+      this.lost(this.generation); // Its close event can come much later.
       return false;
     }
     this.socket.send(JSON.stringify(message));
     return true;
   }
 
-  /** Reconnect if answered() is not called in time. */
-  expectAnswer() {
-    const { socket } = this;
-    window.clearTimeout(this.answerTimer);
-    this.answerTimer = window.setTimeout(() => this.lost(socket), ANSWER_LIMIT);
-  }
-
-  answered() {
-    window.clearTimeout(this.answerTimer);
+  watchSilence() {
+    window.clearTimeout(this.silenceTimer);
+    if (!this.isOpen || document.hidden) return;
+    const { generation } = this;
+    this.silenceTimer = window.setTimeout(() => {
+      if (!document.hidden) this.lost(generation);
+    }, SILENCE_LIMIT);
   }
 
   connect() {
@@ -75,19 +77,22 @@ export class LiveConnection {
       throw error;
     }
     this.socket = socket;
-    this.openTimer = window.setTimeout(() => this.lost(socket), OPEN_LIMIT);
+    const { generation } = this;
+    this.openTimer = window.setTimeout(() => this.lost(generation), OPEN_LIMIT);
 
     socket.addEventListener("open", () => {
-      if (socket !== this.socket) return;
+      if (generation !== this.generation) return;
       window.clearTimeout(this.openTimer);
       this.isOpen = true;
       this.wasOpen = true;
       this.endOutage();
+      this.watchSilence();
       this.showState();
       this.handlers.opened();
     });
     socket.addEventListener("message", (event) => {
-      if (socket !== this.socket) return;
+      if (generation !== this.generation) return;
+      this.watchSilence();
       let message;
       try {
         message = JSON.parse(event.data);
@@ -96,11 +101,11 @@ export class LiveConnection {
       }
       this.handlers.message(message);
     });
-    socket.addEventListener("close", () => this.lost(socket));
+    socket.addEventListener("close", () => this.lost(generation));
   }
 
-  lost(socket) {
-    if (socket !== this.socket) return;
+  lost(generation) {
+    if (generation !== this.generation) return;
     const { isOpen } = this;
     this.dropSocket();
     if (isOpen) {
@@ -114,10 +119,11 @@ export class LiveConnection {
 
   dropSocket() {
     const { socket } = this;
-    this.socket = null; // Later events from the old connection are ignored.
+    this.generation += 1; // Later events from the old connection are ignored.
+    this.socket = null;
     this.isOpen = false;
     window.clearTimeout(this.openTimer);
-    window.clearTimeout(this.answerTimer);
+    window.clearTimeout(this.silenceTimer);
     if (socket) socket.close();
   }
 

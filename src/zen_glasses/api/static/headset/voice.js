@@ -1,8 +1,8 @@
-import { request } from "/js/api.js";
+import { liveUrl, request } from "/js/api.js";
 
-/* Talking to Zen (task 404): say "Hey Zen …", or tap the view and speak.
+/* Talking to Zen: say "Hey Zen …", or tap the view and speak.
  *
- * The phone holds speech only long enough to send it to the laptop. Each
+ * The worklet streams audio to the paired laptop. In clip mode, each
  * wake check sends at most 6 seconds as a small WAV clip. The laptop's own speech model checks it for "Hey Zen" and drops
  * anything else (POST /api/assistant/listen; it never uses the cloud for this).
  * After "Hey Zen" alone, or after a tap, the next stretch is a command
@@ -19,8 +19,19 @@ const SHORTEST = 0.45; // Shorter stretches are noise.
 const LONGEST_WAKE = 6; // The laptop refuses longer wake clips.
 const LONGEST_COMMAND = 12;
 const AWAKE_TIME = 7000; // After "Hey Zen" or a tap, wait this long for the command.
+const UPLOAD_LIMIT = 8000;
 
 const SPEAK_TIMEOUT = 15000; // Safari may miss the end event.
+const AUDIO_OPEN_LIMIT = 3000;
+const AUDIO_RETRY_DELAYS = [1000, 2000, 4000];
+const AUDIO_BUFFER_LIMIT = 32000; // One second of mono PCM16 at 16 kHz.
+const LIVE_STATES = {
+  idle: "listening",
+  listening: "awake",
+  thinking: "thinking",
+  restarting: "restarting",
+  unavailable: "unavailable",
+};
 
 function wav(samples) {
   const view = new DataView(new ArrayBuffer(44 + samples.length * 2));
@@ -43,7 +54,7 @@ function wav(samples) {
 }
 
 export class Voice {
-  /** handlers: state(state), reply(answer), problem(text), diagnostics(counts, speechUnavailable). */
+  /** handlers: state(state), reply(answer), problem(text), diagnostics(counts, speechUnavailable, mode). */
   constructor(handlers) {
     this.handlers = handlers;
     this.active = false;
@@ -53,7 +64,14 @@ export class Voice {
     this.commandWindow = null;
     this.queue = [];
     this.sendingSession = null;
+    this.pendingTeaching = new Map();
+    this.spokenTeaching = new Set();
     this.counts = { heard: 0, wakes: 0, uploadErrors: 0, dropped: 0 };
+    this.liveCounts = { wakes: 0, commands: 0, dropped: 0 };
+    this.voiceMode = null;
+    this.audioState = "idle";
+    this.failedAudioOpens = 0;
+    this.audioRetryStep = 0;
     this.speechUnavailable = false;
     this.resetClip();
   }
@@ -139,16 +157,41 @@ export class Voice {
       }
       this.stream = stream;
       const track = stream.getAudioTracks()[0];
+      const context = this.context;
+      let worklet = null;
+      if (this.voiceMode !== "clips" && context.audioWorklet && window.AudioWorkletNode &&
+          typeof WebSocket === "function") {
+        try {
+          if (this.workletContext !== context) {
+            this.workletContext = context;
+            this.workletReady = context.audioWorklet.addModule("/headset/audio-worklet.js");
+          }
+          await this.workletReady;
+          if (session !== this.session || document.hidden) return false;
+          if (this.voiceMode !== "clips") {
+            worklet = new window.AudioWorkletNode(context, "zen-audio", {
+              channelCount: 1, channelCountMode: "explicit", outputChannelCount: [1],
+            });
+            worklet.port.onmessage = ({ data }) => {
+              if (this.processor === worklet) this.sendAudioFrame(data);
+            };
+            this.voiceMode = "live";
+            this.reportDiagnostics();
+          }
+        } catch {
+          if (session !== this.session || document.hidden) return false;
+          this.useClips();
+        }
+      }
       this.track = track;
-      this.micContext = this.context;
-      this.source = this.context.createMediaStreamSource(stream);
-      // ScriptProcessor works in Safari without an extra file.
-      this.processor = this.context.createScriptProcessor(4096, 1, 1);
-      this.processor.onaudioprocess = (event) => {
-        if (track === this.track) this.hear(event.inputBuffer.getChannelData(0));
-      };
-      this.source.connect(this.processor);
-      this.processor.connect(this.context.destination);
+      this.micContext = context;
+      this.source = context.createMediaStreamSource(stream);
+      if (worklet) {
+        this.connectProcessor(worklet);
+        if (!this.audioSocket && this.audioRetryTimer == null) this.openAudioSocket();
+      } else {
+        this.connectClipProcessor();
+      }
 
       const trackChanged = (event) => {
         if (track !== this.track) return;
@@ -169,11 +212,145 @@ export class Voice {
 
   releaseMic() {
     this.track = null;
-    if (this.processor) this.processor.onaudioprocess = null;
-    this.processor?.disconnect();
-    this.source?.disconnect();
+    this.disconnectProcessor();
     for (const track of this.stream?.getTracks() ?? []) track.stop();
-    this.stream = this.processor = this.source = this.micContext = null;
+    this.stream = this.source = this.micContext = null;
+  }
+
+  connectProcessor(processor) {
+    this.processor = processor;
+    this.source.connect(processor);
+    processor.connect(this.micContext.destination);
+  }
+
+  connectClipProcessor() {
+    const track = this.track;
+    const processor = this.micContext.createScriptProcessor(4096, 1, 1);
+    processor.onaudioprocess = (event) => {
+      if (track === this.track) this.hear(event.inputBuffer.getChannelData(0));
+    };
+    this.connectProcessor(processor);
+  }
+
+  disconnectProcessor() {
+    if (!this.processor) return;
+    if (this.processor.port) this.processor.port.onmessage = null;
+    else this.processor.onaudioprocess = null;
+    this.processor.disconnect();
+    this.source?.disconnect();
+    this.processor = null;
+  }
+
+  openAudioSocket() {
+    if (!this.active || document.hidden || this.voiceMode !== "live") return;
+    let socket;
+    try {
+      socket = new WebSocket(liveUrl("/ws/audio"));
+    } catch {
+      this.retryAudio(false);
+      return;
+    }
+    this.audioSocket = socket;
+    let opened = false;
+    const lost = (event) => {
+      if (this.audioSocket !== socket) return;
+      this.closeAudioSocket();
+      this.retryAudio(opened && event?.code !== 4409);
+    };
+    this.audioOpenTimer = window.setTimeout(lost, AUDIO_OPEN_LIMIT);
+    socket.addEventListener("close", lost);
+    socket.addEventListener("open", () => {
+      if (this.audioSocket !== socket || document.hidden) return;
+      window.clearTimeout(this.audioOpenTimer);
+      socket.send(JSON.stringify({ type: "hello", rate: RATE, format: "pcm16le", frame_ms: 20 }));
+      opened = true;
+      this.audioRecovering = false;
+      if (this.speechStarted) this.sendAudioControl("speaking");
+      this.refreshState();
+    });
+  }
+
+  closeAudioSocket() {
+    window.clearTimeout(this.audioOpenTimer);
+    window.clearTimeout(this.audioRetryTimer);
+    this.audioRetryTimer = null;
+    this.pendingFrame = null;
+    const socket = this.audioSocket;
+    this.audioSocket = null;
+    socket?.close();
+  }
+
+  retryAudio(wasOpen) {
+    if (wasOpen) {
+      this.failedAudioOpens = 0;
+      this.audioRetryStep = 0;
+    } else if (++this.failedAudioOpens === AUDIO_RETRY_DELAYS.length) {
+      this.useClips();
+      return;
+    }
+    this.audioState = "idle";
+    this.audioRecovering = true;
+    this.refreshState();
+    const step = Math.min(this.audioRetryStep++, AUDIO_RETRY_DELAYS.length - 1);
+    this.audioRetryTimer = window.setTimeout(() => {
+      this.audioRetryTimer = null;
+      this.openAudioSocket();
+    }, AUDIO_RETRY_DELAYS[step]);
+  }
+
+  useClips() {
+    this.closeAudioSocket();
+    this.voiceMode = "clips";
+    if (this.processor?.port) {
+      this.disconnectProcessor();
+      this.connectClipProcessor();
+    }
+    this.reportDiagnostics();
+    this.refreshState();
+  }
+
+  sendAudioControl(type) {
+    const socket = this.audioSocket;
+    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type }));
+  }
+
+  sendAudioFrame(frame) {
+    const socket = this.audioSocket;
+    if (!this.active || document.hidden || !this.micRunning() || socket?.readyState !== WebSocket.OPEN) return;
+    let waiting = this.pendingFrame;
+    const now = performance.now();
+    // WebSocket cannot take back bytes it has accepted. Keep only the freshest
+    // frame waiting on our side, and drop it if it is stale when the link drains.
+    if (waiting && (now - waiting.at >= 1000 || socket.bufferedAmount + 2 * frame.byteLength > AUDIO_BUFFER_LIMIT)) {
+      waiting = null;
+      this.liveCounts.dropped += 1;
+      this.reportDiagnostics();
+    }
+    if (socket.bufferedAmount + frame.byteLength > AUDIO_BUFFER_LIMIT) {
+      this.pendingFrame = { frame, at: now };
+      return;
+    }
+    this.pendingFrame = null;
+    if (waiting) socket.send(waiting.frame);
+    socket.send(frame);
+  }
+
+  receiveVoiceState(state) {
+    if (!this.active || document.hidden || this.voiceMode === "clips" || !Object.hasOwn(LIVE_STATES, state)) return;
+    if (state === "unavailable") {
+      this.setState("unavailable");
+      this.handlers.problem("Voice unavailable");
+      this.useClips();
+      return;
+    }
+    if (state !== this.audioState) {
+      if (state === "listening") this.liveCounts.wakes += 1;
+      if (state === "thinking") this.liveCounts.commands += 1;
+      this.audioState = state;
+      this.reportDiagnostics();
+    }
+    if (state === "listening" && this.speech) this.cancelSpeech();
+    this.refreshState();
   }
 
   stop() {
@@ -184,18 +361,24 @@ export class Voice {
     this.commandWindow = null;
     this.queue.length = 0;
     this.resetClip();
+    this.cancelSpeech();
+    this.closeAudioSocket();
+    this.audioState = "idle";
+    this.audioRecovering = false;
+    this.failedAudioOpens = 0;
+    this.audioRetryStep = 0;
     this.releaseMic();
     // Keep the unlocked context for when the page is shown again.
     if (wasActive) this.context?.suspend().catch(() => {});
-    this.stopSpeech();
-    this.refreshState();
   }
 
   /** Tap to talk (Decision 15), or restore sound after an interruption. */
   wake() {
     const needsTap = this.state === "needs-tap";
     this.unlock();
-    if (needsTap || !this.micRunning() || this.speech || this.sendingSession === this.session) return;
+    if (needsTap || !this.micRunning()) return;
+    if (this.voiceMode === "live") return this.sendAudioControl("talk");
+    if (this.speech || this.sendingSession === this.session) return;
     this.openCommandWindow();
     this.refreshState();
   }
@@ -217,6 +400,7 @@ export class Voice {
       return;
     }
     if (this.speech) return this.setState("speaking");
+    if (this.voiceMode === "live") return this.setState(this.audioRecovering ? "restarting" : LIVE_STATES[this.audioState]);
     if (this.windowAt(performance.now()) || (this.clipWindow && !this.clipWindow.used)) {
       return this.setState("awake");
     }
@@ -303,18 +487,29 @@ export class Voice {
   }
 
   reportDiagnostics() {
-    this.handlers.diagnostics(this.counts, this.speechUnavailable);
+    const live = this.voiceMode === "live";
+    this.handlers.diagnostics(live ? this.liveCounts : this.counts, !live && this.speechUnavailable, this.voiceMode);
   }
 
   async upload(samples, command) {
     const form = new FormData();
     const cap = (command ? LONGEST_COMMAND : LONGEST_WAKE) * RATE;
     form.append("audio", wav(samples.subarray(0, cap)), "speech.wav");
-    const response = await request(command ? "/api/assistant/voice" : "/api/assistant/listen", {
-      method: "POST",
-      form,
-    });
-    return response.json();
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), UPLOAD_LIMIT);
+    try {
+      const response = await request(command ? "/api/assistant/voice" : "/api/assistant/listen", {
+        method: "POST",
+        form,
+        signal: controller.signal,
+      });
+      return await response.json();
+    } catch (error) {
+      if (controller.signal.aborted) throw new Error("Zen took too long to hear that. Try again.");
+      throw error;
+    } finally {
+      window.clearTimeout(timer);
+    }
   }
 
   async sendNext() {
@@ -357,22 +552,45 @@ export class Voice {
     }
   }
 
-  get isSpeaking() {
-    return Boolean(this.speech);
+  speakTeachingResult(id, text) {
+    if (!text || !window.speechSynthesis || this.spokenTeaching.has(id)) return;
+    this.pendingTeaching.set(id, text);
+    if (!this.speech) this.nextSpeech();
+  }
+
+  nextSpeech() {
+    const result = this.pendingTeaching.entries().next();
+    if (result.done) return this.sendNext();
+    const [id, text] = result.value;
+    this.pendingTeaching.delete(id);
+    this.spokenTeaching.add(id); // A reconnect can repeat the same result.
+    this.speak(text);
+  }
+
+  cancelSpeech() {
+    this.pendingTeaching.clear();
+    this.stopSpeech();
+    this.sendNext();
   }
 
   stopSpeech() {
-    if (!this.speech) return;
+    if (this.clearSpeech()) window.speechSynthesis.cancel();
+  }
+
+  clearSpeech() {
+    if (!this.speech) return false;
     window.clearTimeout(this.speechTimer);
-    this.speech.onend = this.speech.onerror = null;
+    this.speech.onstart = this.speech.onend = this.speech.onerror = null;
     this.speech = null;
-    window.speechSynthesis.cancel();
+    this.speechStarted = false;
+    this.sendAudioControl("quiet");
+    return true;
   }
 
   speak(text) {
     const synth = window.speechSynthesis;
     if (!synth) return;
-    synth.cancel();
+    this.stopSpeech();
     this.resetClip();
     const line = new SpeechSynthesisUtterance(text);
     this.speech = line;
@@ -381,16 +599,20 @@ export class Voice {
     line.rate = 1.05;
     const done = () => {
       if (this.speech !== line) return;
-      window.clearTimeout(this.speechTimer);
-      this.speech = null;
-      this.sendNext();
+      this.clearSpeech();
+      this.nextSpeech();
+    };
+    line.onstart = () => {
+      if (this.speech !== line) return;
+      this.speechStarted = true;
+      this.sendAudioControl("speaking");
     };
     line.onend = done;
     line.onerror = done;
     this.speechTimer = window.setTimeout(() => {
       if (this.speech !== line) return;
       this.stopSpeech();
-      this.sendNext();
+      this.nextSpeech();
     }, SPEAK_TIMEOUT);
     synth.speak(line);
   }

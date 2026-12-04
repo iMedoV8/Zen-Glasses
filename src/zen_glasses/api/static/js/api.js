@@ -1,6 +1,6 @@
 const TOKEN_KEY = "zen.token";
 const RETURN_PAGES = new Set(["/headset/", "/audience/", "/memory/"]);
-const LIVE_PATHS = new Set(["/ws/glasses", "/ws/audience"]);
+const LIVE_PATHS = new Set(["/ws/glasses", "/ws/audience", "/ws/audio"]);
 
 export class BrainError extends Error {
   constructor(status, code, message, retryAfter = null) {
@@ -35,7 +35,7 @@ function apiUrl(path) {
   return url;
 }
 
-async function send(url, { method = "GET", json, form }, token = null) {
+async function send(url, { method = "GET", json, form, signal }, token = null) {
   const headers = new Headers();
   if (token) headers.set("Authorization", `Bearer ${token}`);
   let body = form;
@@ -46,7 +46,7 @@ async function send(url, { method = "GET", json, form }, token = null) {
 
   let response;
   try {
-    response = await fetch(url, { method, headers, body, mode: "same-origin", redirect: "error" });
+    response = await fetch(url, { method, headers, body, signal, mode: "same-origin", redirect: "error" });
   } catch {
     throw new BrainError(0, "CONNECTION_LOST", "Lost the laptop. Check Wi-Fi.");
   }
