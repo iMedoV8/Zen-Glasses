@@ -403,7 +403,10 @@ Brain → page:
   no label or entity ID, and no fingerprint, sighting or reminder.
 - Teaching goes from `collecting` to `saving` after 10 clear close-ups for an item or 10 face
   fingerprints for a person. It becomes `learned` after the save succeeds and recognition is
-  updated. A timeout, a lost subject or a save error results in `failed`.
+  updated. While an item is out of view, teaching pauses and continues when the same item comes back
+  (its fingerprint must match on 2 pictures in a row); it fails after 30 seconds without a new
+  close-up, after 3 minutes in total, on "cancel teaching", or on a save error. A person still fails
+  after 10 seconds or when the face is lost.
   The headset and audience can receive these updates between pictures. A slow audience page keeps
   its latest unsent teaching status separately from its latest picture.
 
