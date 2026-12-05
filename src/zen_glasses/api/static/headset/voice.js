@@ -1,4 +1,5 @@
 import { liveUrl, request } from "/js/api.js";
+import { diag } from "/headset/diag.js";
 
 /* Talking to Zen: say "Hey Zen …", or tap the view and speak.
  *
@@ -104,7 +105,9 @@ export class Voice {
       const context = new Context();
       this.context = context;
       context.addEventListener("statechange", () => {
-        if (context !== this.context || !this.active || document.hidden) return;
+        if (context !== this.context) return;
+        diag("audio_context", context.state);
+        if (!this.active || document.hidden) return;
         this.refreshState();
         if (context.state === "suspended" || context.state === "interrupted") this.resumeContext();
       });
@@ -135,6 +138,12 @@ export class Voice {
       this.refreshState();
       return this.micRunning();
     }
+    if (this.handlers.cameraRecovering?.()) {
+      this.micDeferred = true;
+      this.refreshState();
+      return false;
+    }
+    this.micDeferred = false;
     if (!this.opening) {
       const session = this.session;
       this.releaseMic();
@@ -145,6 +154,10 @@ export class Voice {
     return this.opening;
   }
 
+  cameraReady() {
+    if (this.micDeferred) this.recoverMic();
+  }
+
   async openMic(session) {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -152,7 +165,7 @@ export class Voice {
         video: false,
       });
       if (session !== this.session || document.hidden) {
-        for (const track of stream.getTracks()) track.stop();
+        for (const track of stream.getAudioTracks()) track.stop();
         return false;
       }
       this.stream = stream;
@@ -184,6 +197,7 @@ export class Voice {
         }
       }
       this.track = track;
+      diag("mic_start", track.readyState);
       this.micContext = context;
       this.source = context.createMediaStreamSource(stream);
       if (worklet) {
@@ -193,12 +207,14 @@ export class Voice {
         this.connectClipProcessor();
       }
 
-      const trackChanged = (event) => {
+      const events = { ended: "mic_ended", mute: "mic_muted", unmute: "mic_unmuted" };
+      const trackChanged = ({ type }) => {
         if (track !== this.track) return;
+        diag(events[type], track.readyState);
         this.refreshState();
-        if (event.type === "ended" || event.type === "mute") this.recoverMic();
+        if (type === "ended") this.recoverMic();
       };
-      for (const event of ["ended", "mute", "unmute"]) track.addEventListener(event, trackChanged);
+      for (const event of Object.keys(events)) track.addEventListener(event, trackChanged);
       this.refreshState();
       return this.micRunning();
     } catch {
@@ -213,7 +229,7 @@ export class Voice {
   releaseMic() {
     this.track = null;
     this.disconnectProcessor();
-    for (const track of this.stream?.getTracks() ?? []) track.stop();
+    for (const track of this.stream?.getAudioTracks() ?? []) track.stop();
     this.stream = this.source = this.micContext = null;
   }
 
@@ -264,6 +280,7 @@ export class Voice {
       window.clearTimeout(this.audioOpenTimer);
       socket.send(JSON.stringify({ type: "hello", rate: RATE, format: "pcm16le", frame_ms: 20 }));
       opened = true;
+      diag("socket_open", "audio");
       this.audioRecovering = false;
       if (this.speechStarted) this.sendAudioControl("speaking");
       this.refreshState();
@@ -277,7 +294,10 @@ export class Voice {
     this.pendingFrame = null;
     const socket = this.audioSocket;
     this.audioSocket = null;
-    socket?.close();
+    if (socket) {
+      diag("socket_close", "audio");
+      socket.close();
+    }
   }
 
   retryAudio(wasOpen) {
@@ -358,6 +378,7 @@ export class Voice {
     this.active = false;
     this.session += 1;
     this.opening = null;
+    this.micDeferred = false;
     this.commandWindow = null;
     this.queue.length = 0;
     this.resetClip();
@@ -410,6 +431,7 @@ export class Voice {
   setState(state) {
     if (this.state === state) return;
     this.state = state;
+    diag("voice_state", state);
     this.handlers.state(state);
   }
 
@@ -573,18 +595,20 @@ export class Voice {
     this.sendNext();
   }
 
-  stopSpeech() {
-    if (this.clearSpeech()) window.speechSynthesis.cancel();
+  stopSpeech(reason = "cancelled") {
+    this.finishSpeech(reason, true);
   }
 
-  clearSpeech() {
-    if (!this.speech) return false;
+  finishSpeech(reason, cancel = false) {
+    if (!this.speech) return;
     window.clearTimeout(this.speechTimer);
     this.speech.onstart = this.speech.onend = this.speech.onerror = null;
     this.speech = null;
     this.speechStarted = false;
+    if (cancel) window.speechSynthesis.cancel();
+    diag("speech_end", reason);
+    if (this.active) this.handlers.resumeVideo?.();
     this.sendAudioControl("quiet");
-    return true;
   }
 
   speak(text) {
@@ -597,21 +621,22 @@ export class Voice {
     this.refreshState();
     line.lang = "en-US";
     line.rate = 1.05;
-    const done = () => {
+    const done = (reason) => {
       if (this.speech !== line) return;
-      this.clearSpeech();
+      this.finishSpeech(reason);
       this.nextSpeech();
     };
     line.onstart = () => {
       if (this.speech !== line) return;
       this.speechStarted = true;
+      diag("speech_start");
       this.sendAudioControl("speaking");
     };
-    line.onend = done;
-    line.onerror = done;
+    line.onend = () => done("ended");
+    line.onerror = () => done("error");
     this.speechTimer = window.setTimeout(() => {
       if (this.speech !== line) return;
-      this.stopSpeech();
+      this.stopSpeech("timeout");
       this.nextSpeech();
     }, SPEAK_TIMEOUT);
     synth.speak(line);
