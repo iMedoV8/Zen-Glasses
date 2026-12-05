@@ -3,6 +3,7 @@ import { LiveConnection } from "/js/live.js";
 import { Camera, PictureSender } from "/headset/camera.js";
 import { HeadsetView } from "/headset/cards.js";
 import { Voice } from "/headset/voice.js";
+import { diag, sampleMemory, setDiagnosticSender } from "/headset/diag.js";
 
 const PAIRING_RETRY = 2000;
 const BREAK_AFTER = 10 * 60 * 1000;
@@ -11,6 +12,7 @@ const REPLY_TIME = 10000;
 const REPLY_DEDUP_TIME = 2000;
 const TEACHING_DONE_TIME = 4000;
 const TEACHING_RECONNECT_LIMIT = 2000;
+const TEACHING_STATES = new Set(["preparing", "collecting", "saving", "learned", "failed"]);
 const TEACH_HINT = "Hold an item on the dot · say “Hey Zen, this is my …”";
 const SPEECH_UNAVAILABLE = "Voice: laptop speech model not ready";
 const CAMERA_ERRORS = {
@@ -50,6 +52,7 @@ const teachingVersions = new Map();
 let breakTimer;
 let statusTimer;
 let modelTimer;
+let memoryTimer;
 let wakeLock = null;
 
 const FIT_KEY = "zen.fit";
@@ -81,18 +84,27 @@ const fitVoice = root.querySelectorAll("[data-fit-voice]");
 let fit = loadFit();
 let fitOpen = false;
 view.setFit(fit);
-const camera = new Camera(view.videos, cameraChanged);
+const camera = new Camera(view.videos, cameraChanged, (restarting) => {
+  if (restarting) view.clear();
+  else voice.cameraReady();
+  showStatus();
+}, fail);
 const live = new LiveConnection("/ws/glasses", {
   opened() {
     if (teaching) teachingTimer = window.setTimeout(clearTeaching, TEACHING_RECONNECT_LIMIT);
+    if (!live.send({ type: "hello", device: "phone-headset", mode: "headset" })) return;
+    diag("socket_open", "glasses");
+    setDiagnosticSender((message) => live.send(message));
     sender.start();
-    live.send({ type: "hello", device: "phone-headset", mode: "headset" });
   },
   closed() {
+    setDiagnosticSender(null);
+    diag("socket_close", "glasses");
     sender.stop();
     window.clearTimeout(teachingTimer);
     if (teaching) {
       teaching = { ...teaching, status: "reconnecting", message: "", hint: undefined };
+      diag("teaching_status", "reconnecting");
       view.showTeaching(teaching);
     }
     voice.cancelSpeech();
@@ -106,8 +118,10 @@ const live = new LiveConnection("/ws/glasses", {
     showStatus();
   },
 });
-const sender = new PictureSender(view.videos[0], (picture) => live.send(picture), fail);
+const sender = new PictureSender(camera, (picture) => live.send(picture));
 const voice = new Voice({
+  cameraRecovering: () => camera.restarting,
+  resumeVideo: () => camera.resumePaused(),
   state(state) {
     micState = state;
     if (state === "unavailable") spoken = null;
@@ -165,6 +179,9 @@ function showAnswer(message) {
     return;
   }
   if (message.type !== "detections" && message.type !== "error") return;
+  // An older brain gives this reply for diagnostics it does not understand.
+  if (message.type === "error" && message.frame_id == null && message.code === "VALIDATION_ERROR" &&
+      message.message === "Send a valid hello, frame or tap.") return;
   const picture = sender.answer(message);
   if (message.frame_id != null && !picture) return; // The frame has already timed out.
   if (message.type === "error") {
@@ -184,6 +201,9 @@ function showTeaching(message) {
   teachingVersions.set(message.id, version);
 
   window.clearTimeout(teachingTimer);
+  if (teaching?.status !== message.status && TEACHING_STATES.has(message.status)) {
+    diag("teaching_status", message.status);
+  }
   teaching = message;
   view.showTeaching(message);
   if (message.status === "learned" || message.status === "failed") {
@@ -211,7 +231,6 @@ async function showModel() {
 function cameraChanged(isOn) {
   pageCameraSign.hidden = !isOn;
   view.showCamera(isOn);
-  if (!isOn && running) fail("The camera stopped. Press Start.");
 }
 
 function showStatus() {
@@ -222,8 +241,9 @@ function showStatus() {
   // Labels disappear at once when the laptop is lost, so nothing out of date stays (Decision 22).
   const lost = !open && wasLive;
   const showLostAlert = lost && !teaching; // The centre alert would cover the teaching card.
-  view.showAlert(showLostAlert ? "Connection lost" : "",
-    showLostAlert ? connection.reason || "Reconnecting… labels paused" : "");
+  const cameraAlert = camera.restarting ? "Camera restarting…" : "";
+  view.showAlert(cameraAlert || (showLostAlert ? "Connection lost" : ""),
+    !cameraAlert && showLostAlert ? connection.reason || "Reconnecting… labels paused" : "");
 
   const now = performance.now();
   if (spoken && spoken.until < now) spoken = null;
@@ -245,7 +265,7 @@ function showStatus() {
   else if (!seenMine && !teaching) text = TEACH_HINT;
   view.showMessage(text, lead);
   // Screen readers read this one. The two pictures cover it.
-  const said = lost ? "Connection lost. Reconnecting." : lead ? `${lead.text}: ${text}` : text;
+  const said = cameraAlert || (lost ? "Connection lost. Reconnecting." : lead ? `${lead.text}: ${text}` : text);
   if (pageMessage.textContent !== said) pageMessage.textContent = said;
 }
 
@@ -300,7 +320,7 @@ async function begin() {
   running = true;
   setup.hidden = true;
   root.hidden = false;
-  for (const video of view.videos) video.play().catch(() => {}); // Muted videos can also start by themselves.
+  camera.activate();
   view.layout();
   if (motionAllowed) {
     window.addEventListener("devicemotion", noteMotion);
@@ -311,6 +331,9 @@ async function begin() {
   breakTimer = window.setTimeout(() => showNotice("10 minutes so far. Take a short break."), BREAK_AFTER);
   statusTimer = window.setInterval(showStatus, 500);
   modelTimer = window.setInterval(showModel, 15000); // Follows a model switch on the laptop.
+  memoryTimer = window.setInterval(() => {
+    if (running && !document.hidden) sampleMemory();
+  }, 10000);
   keepAwake(number);
   showModel();
   live.start();
@@ -325,6 +348,7 @@ function stop() {
   window.clearTimeout(breakTimer);
   window.clearInterval(statusTimer);
   window.clearInterval(modelTimer);
+  window.clearInterval(memoryTimer);
   window.removeEventListener("devicemotion", noteMotion);
   window.clearTimeout(teachingTimer);
   notice = "";
@@ -334,6 +358,8 @@ function stop() {
   spoken = null;
   clearTeaching();
   view.showAlert("");
+  if (live.isOpen) diag("socket_close", "glasses stopped");
+  setDiagnosticSender(null);
   live.stop();
   sender.stop();
   view.clear();
@@ -412,6 +438,7 @@ root.addEventListener("click", (event) => {
 });
 
 document.addEventListener("visibilitychange", () => {
+  diag(document.hidden ? "page_hidden" : "page_visible");
   if (document.hidden) stop();
   else if (wanted) begin();
 });
