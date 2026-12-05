@@ -24,6 +24,7 @@ from zen_glasses.api.messages import (
     HEADSET_MESSAGE,
     DetectionItem,
     Detections,
+    Diag,
     Enrolment,
     Frame,
     FramePreview,
@@ -52,6 +53,8 @@ HEARTBEAT_SECONDS = 1
 WRITE_TIMEOUT = 5
 BUSY_RETRY_MS = 250
 WRITER_QUEUE_SIZE = 8
+DIAG_PER_SECOND = 20
+DIAG_REPORT_SECONDS = 5
 
 
 class _FrameWorker:
@@ -287,8 +290,12 @@ def create_live_router(
         if headsets >= settings.max_headsets:
             raise HTTPException(429, "A headset is already connected.")
         headsets += 1
+        opened_at = None
+        close_code = 1006  # No close code reached the app.
         try:
             await websocket.accept()
+            opened_at = monotonic()
+            print("headset socket: open", flush=True)
             connection = teaching.connected() if teaching is not None else None
             snapshot = teaching.snapshot() if teaching is not None else None
             writer = headset_writer = _HeadsetWriter()
@@ -313,29 +320,35 @@ def create_live_router(
             )
             try:
                 done, _ = await asyncio.wait((sender, receiver), return_when=asyncio.FIRST_COMPLETED)
-                for task in done:
-                    if not task.cancelled():
-                        task.result()
+                if sender in done and not sender.cancelled():
+                    close_code = sender.result() or close_code
+                if receiver in done and not receiver.cancelled():
+                    close_code = receiver.result()
             finally:
                 writer.stop()
                 receiver.cancel()
                 await asyncio.gather(receiver, return_exceptions=True)
-        except WebSocketDisconnect:
-            pass
+        except WebSocketDisconnect as exc:
+            close_code = exc.code
         finally:
             headset_writer = None
             headsets -= 1
+            if opened_at is not None:
+                lifetime = monotonic() - opened_at
+                print(f"headset socket: closed code={close_code} after={lifetime:.2f}s", flush=True)
 
     return router
 
 
-async def _write_until_closed(websocket: WebSocket, run) -> None:
+async def _write_until_closed(websocket: WebSocket, run) -> int | None:
     try:
         await run(websocket)
     except TimeoutError:
         with suppress(TimeoutError, WebSocketDisconnect, RuntimeError):
             async with asyncio.timeout(WRITE_TIMEOUT):
                 await websocket.close(code=1011)
+                return 1011
+    return None
 
 
 async def _write(websocket: WebSocket, message: dict) -> bool:
@@ -509,14 +522,16 @@ def _frame_error(frame_id: int, code, message: str, *, retry_ms: int | None = No
     )
 
 
-def _invalid_message(text: str | None) -> dict:
-    error = LiveError(code="VALIDATION_ERROR", message="Send a valid hello, frame or tap.").model_dump(
-        exclude_none=True
-    )
+def _invalid_message(text: str | None) -> dict | None:
     try:
         incoming = json.loads(text or "")
     except (ValueError, RecursionError):
-        return error
+        incoming = None
+    if isinstance(incoming, dict) and incoming.get("type") == "diag":
+        return None
+    error = LiveError(code="VALIDATION_ERROR", message="Send a valid hello, frame or tap.").model_dump(
+        exclude_none=True
+    )
     if isinstance(incoming, dict) and incoming.get("type") == "frame":
         identifier = incoming.get("frame_id")
         error["frame_id"] = identifier if type(identifier) is int else None
@@ -534,8 +549,12 @@ async def _receive_frames(
     writer: _HeadsetWriter,
     reminders: LiveReminders | None,
     forget: LiveForget | None,
-) -> None:
+) -> int:
     accepted_at: deque[float] = deque(maxlen=settings.max_frames_per_second)
+    diag_accepted_at: deque[float] = deque(maxlen=DIAG_PER_SECOND)
+    diag_dropped = 0
+    diag_reported_at = float("-inf")
+    token = websocket.query_params.get("token")
     measurements = _Measurements()
     connected = True
     first_picture = True
@@ -672,20 +691,38 @@ async def _receive_frames(
         while True:
             incoming = await websocket.receive()
             if incoming["type"] == "websocket.disconnect":
-                return
+                return incoming["code"]
             arrived_at = monotonic()
-            version = forget.version if forget is not None else 0
-            seen_at = memory.store.clock() if memory is not None else None
             try:
                 message = HEADSET_MESSAGE.validate_json(incoming.get("text") or "")
             except ValidationError:
-                await send(_invalid_message(incoming.get("text")))
+                error = _invalid_message(incoming.get("text"))
+                if error is not None:
+                    await send(error)
+                continue
+
+            if isinstance(message, Diag):
+                if len(diag_accepted_at) == DIAG_PER_SECOND and arrived_at - diag_accepted_at[0] < 1:
+                    diag_dropped += 1
+                    if arrived_at - diag_reported_at >= DIAG_REPORT_SECONDS:
+                        print(f"page diag: dropped {diag_dropped}", flush=True)
+                        diag_reported_at = arrived_at
+                        diag_dropped = 0
+                    continue
+                diag_accepted_at.append(arrived_at)
+                detail = message.detail.replace(token, "[redacted]") if token else message.detail
+                print(
+                    f"page diag: page={message.page} t={message.t} event={message.event} detail={detail}",
+                    flush=True,
+                )
                 continue
 
             if isinstance(message, Hello) and session is not None:
                 session.device = message.device[:100]
             if not isinstance(message, Frame):
                 continue
+            version = forget.version if forget is not None else 0
+            seen_at = memory.store.clock() if memory is not None else None
             if len(accepted_at) == accepted_at.maxlen and arrived_at - accepted_at[0] < 1 - JITTER_SECONDS:
                 await send_picture(
                     message.frame_id,

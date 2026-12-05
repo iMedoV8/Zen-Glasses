@@ -1,3 +1,4 @@
+import asyncio
 from base64 import b64encode
 from contextlib import ExitStack
 from time import monotonic
@@ -7,6 +8,7 @@ import pytest
 from fastapi import WebSocket
 from fastapi.testclient import TestClient
 from starlette.testclient import WebSocketDenialResponse
+from test_recognition import Socket
 
 from zen_glasses.api import live
 from zen_glasses.api.app import create_app
@@ -34,6 +36,139 @@ def _connect(paired_client, role="glasses"):
 
 def _frame(frame_id=1042, jpeg_b64=JPEG):
     return {"type": "frame", "frame_id": frame_id, "ts": 1794048000123, "jpeg_b64": jpeg_b64}
+
+
+def _diag(**fields):
+    return {"type": "diag", "page": "ab12cd34", "t": 42, "event": "camera_start", "detail": "", **fields}
+
+
+def test_reliable_demo_twice_page_diag_keeps_all_four_frame_slots(paired_client, monkeypatch, capsys):
+    monkeypatch.setattr(live, "monotonic", lambda: 0.0)
+    with _connect(paired_client, "audience") as audience, _connect(paired_client) as headset:
+        headset.send_json(_diag(detail="Ready 1.0_ms:/-"))
+        headset.send_json(_diag(t=86_400_000, event="memory"))
+        for frame_id in range(4):
+            headset.send_json(_frame(frame_id))
+            detections = headset.receive_json()
+            assert (detections["type"], detections.get("frame_id")) == ("detections", frame_id)
+            assert audience.receive_json() == detections
+            assert audience.receive_json()["frame_id"] == frame_id
+
+    assert [line for line in capsys.readouterr().out.splitlines() if line.startswith("page diag:")] == [
+        "page diag: page=ab12cd34 t=42 event=camera_start detail=Ready 1.0_ms:/-",
+        "page diag: page=ab12cd34 t=86400000 event=memory detail=",
+    ]
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"event": "unknown_event"},
+        {"detail": "x" * 61},
+        {"detail": "line\nbreak"},
+        {"detail": "tab\tcharacter"},
+        {"detail": 123},
+        {"t": "42"},
+        {"t": 42.0},
+        {"t": True},
+        {"t": -1},
+        {"t": 86_400_001},
+        {"page": "abc1234"},
+        {"page": "abc123456"},
+        {"page": "AB12cd34"},
+        {"page": 12345678},
+        {"jpeg_b64": JPEG},
+    ],
+)
+def test_security_upload_checks_invalid_page_diag_is_silent(paired_client, fields, capsys):
+    with _connect(paired_client) as headset:
+        headset.send_json(_diag(**fields))
+        headset.send_json(_frame())
+        reply = headset.receive_json()
+        assert (reply["type"], reply.get("frame_id")) == ("detections", 1042)
+
+    assert "page diag:" not in capsys.readouterr().out
+
+
+def test_reliable_demo_twice_page_diag_limits_each_connection(paired_client, monkeypatch, capsys):
+    now = [0.5]
+    monkeypatch.setattr(live, "monotonic", lambda: now[0])
+
+    def burst(headset, count):
+        for _ in range(count):
+            headset.send_json(_diag())
+        headset.send_json(_frame())
+        assert headset.receive_json()["type"] == "detections"
+        return [line for line in capsys.readouterr().out.splitlines() if line.startswith("page diag:")]
+
+    line = "page diag: page=ab12cd34 t=42 event=camera_start detail="
+    with _connect(paired_client) as headset:
+        assert burst(headset, 25) == [line] * 20 + ["page diag: dropped 1"]
+        now[0] = 1.0
+        assert burst(headset, 2) == []
+        now[0] = 5.5
+        assert burst(headset, 21) == [line] * 20 + ["page diag: dropped 7"]
+
+    with _connect(paired_client) as headset:
+        assert burst(headset, 1) == [line]
+
+
+def test_reliable_demo_twice_headset_socket_logs_lifetime_and_peer_code(paired_client, monkeypatch, capsys):
+    now = [100.0]
+    monkeypatch.setattr(live, "monotonic", lambda: now[0])
+    client, token = paired_client
+
+    async def run():
+        async with Socket(client.app, token, "glasses") as headset:
+            assert capsys.readouterr().out.splitlines() == ["headset socket: open"]
+            now[0] = 102.5
+            headset.incoming.put_nowait({"type": "websocket.disconnect", "code": 1001, "reason": token})
+            await asyncio.wait_for(headset.task, 3)
+
+    asyncio.run(run())
+    assert capsys.readouterr().out.splitlines() == ["headset socket: closed code=1001 after=2.50s"]
+
+
+def test_reliable_demo_twice_headset_socket_logs_server_close_code(paired_client, monkeypatch, capsys):
+    now = [100.0]
+    monkeypatch.setattr(live, "monotonic", lambda: now[0])
+    monkeypatch.setattr(live, "WRITE_TIMEOUT", 0.01)
+    client, token = paired_client
+
+    async def run():
+        headset = Socket(client.app, token, "glasses")
+        send = headset.outgoing.put
+
+        async def slow_send(message):
+            if message["type"] == "websocket.send":
+                now[0] = 105.0
+                await asyncio.Event().wait()
+            await send(message)
+
+        monkeypatch.setattr(headset.outgoing, "put", slow_send)
+        async with headset:
+            headset.frame(1, JPEG)
+            closing = await asyncio.wait_for(headset.outgoing.get(), 3)
+            assert (closing["type"], closing["code"]) == ("websocket.close", 1011)
+            await asyncio.wait_for(headset.task, 3)
+
+    asyncio.run(run())
+    assert capsys.readouterr().out.splitlines() == [
+        "headset socket: open",
+        "headset socket: closed code=1011 after=5.00s",
+    ]
+
+
+def test_privacy_stays_on_laptop_page_diag_omits_pairing_token(paired_client, capsys, caplog):
+    _, token = paired_client
+    with _connect(paired_client) as headset:
+        headset.send_json(_diag(detail=f"value {token}"))
+        headset.send_json(_frame())
+        assert headset.receive_json()["type"] == "detections"
+
+    output = capsys.readouterr().out
+    assert token not in output + caplog.text
+    assert "page diag: page=ab12cd34 t=42 event=camera_start detail=value [redacted]" in output
 
 
 def test_security_pairing_code_headset_and_audience_message_shapes(paired_client):
