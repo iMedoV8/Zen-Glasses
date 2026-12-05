@@ -15,31 +15,50 @@ const sentAt = [];
 let send = null;
 let timer;
 let flushing = false;
+const loadedAt = Date.now();
+
+function clock() {
+  try {
+    const now = typeof performance !== "undefined" ? performance.now?.() : undefined;
+    if (Number.isFinite(now)) return now;
+  } catch {
+    // Use elapsed wall time if the browser does not provide a performance clock.
+  }
+  return Math.max(0, Date.now() - loadedAt);
+}
 
 export function setDiagnosticSender(sender) {
   send = sender;
-  window.clearTimeout(timer);
-  flush();
+  try {
+    window.clearTimeout(timer);
+    flush();
+  } catch {
+    // Leave queued messages for the next flush.
+  }
 }
 
 export function diag(event, detail = "") {
-  if (!EVENTS.has(event)) return;
-  // Callers supply fixed states or numbers. Strip URLs before replacing punctuation.
-  const safe = typeof detail === "string" ? detail
-    .replace(/(?:\b[a-z][a-z\d+.-]*:\/\/|\b(?:blob|data|mailto):|\bwww\.)\S+/gi, "")
-    .replace(/[^a-z\d ._:/-]/gi, "_").slice(0, 60) : "";
-  if (queue.length === QUEUE_LIMIT) queue.shift();
-  queue.push({ type: "diag", page, t: Math.round(performance.now()), event, detail: safe });
-  flush();
+  try {
+    if (!EVENTS.has(event)) return;
+    // Callers supply fixed states or numbers. Strip URLs before replacing punctuation.
+    const safe = typeof detail === "string" ? detail
+      .replace(/(?:\b[a-z][a-z\d+.-]*:\/\/|\b(?:blob|data|mailto):|\bwww\.)\S+/gi, "")
+      .replace(/[^a-z\d ._:/-]/gi, "_").slice(0, 60) : "";
+    if (queue.length === QUEUE_LIMIT) queue.shift();
+    queue.push({ type: "diag", page, t: Math.round(clock()), event, detail: safe });
+    flush();
+  } catch {
+    // Diagnostics must never interrupt the page.
+  }
 }
 
 function flush() {
   if (flushing || !send || !queue.length) return;
-  window.clearTimeout(timer);
   flushing = true;
   try {
+    window.clearTimeout(timer);
     while (send && queue.length) {
-      const now = performance.now();
+      const now = clock();
       while (sentAt.length && now - sentAt[0] >= SECOND) sentAt.shift();
       if (sentAt.length === RATE_LIMIT) {
         timer = window.setTimeout(flush, Math.ceil(SECOND - (now - sentAt[0])));
@@ -67,22 +86,46 @@ const ERROR_NAMES = new Set([
 // wording and bounded numeric error codes. Arbitrary messages contribute only an error name.
 const BROWSER_MESSAGE = /^(?:Cannot read propert(?:y|ies) of (?:undefined|null)|undefined is not an object|null is not an object|The operation (?:was aborted|is insecure|failed with error [0-9]{1,6})|Load failed|Failed to fetch|Script error)(?=$|[ .:(])/;
 
-export function diagnosticError(error) {
+export function diagnosticErrorName(error) {
   try {
-    const name = ERROR_NAMES.has(error?.name) ? error.name : "Error";
-    const prefix = typeof error?.message === "string" ? BROWSER_MESSAGE.exec(error.message)?.[0] : "";
-    return prefix ? `${name}: ${prefix.slice(0, 40)}` : name;
+    const name = error?.name;
+    return ERROR_NAMES.has(name) ? name : "Error";
   } catch {
     return "Error";
   }
 }
 
-export function sampleMemory() {
-  const used = performance.memory?.usedJSHeapSize;
-  if (Number.isFinite(used)) diag("memory", `${Math.round(used / 1024 ** 2)} MB`);
+export function diagnosticError(error) {
+  const name = diagnosticErrorName(error);
+  try {
+    const message = error?.message;
+    const prefix = typeof message === "string" ? BROWSER_MESSAGE.exec(message)?.[0] : "";
+    return prefix ? `${name}: ${prefix.slice(0, 40)}` : name;
+  } catch {
+    return name;
+  }
 }
 
-window.addEventListener("error", (event) => diag("js_error", diagnosticError(event.error ?? event)));
-window.addEventListener("unhandledrejection", (event) => diag("promise_rejection", diagnosticError(event.reason)));
-const navigation = performance.getEntriesByType?.("navigation")[0];
-diag("page_start", navigation?.type === "reload" ? "reload" : "navigate");
+export function sampleMemory() {
+  try {
+    const used = performance.memory?.usedJSHeapSize;
+    if (Number.isFinite(used)) diag("memory", `${Math.round(used / 1024 ** 2)} MB`);
+  } catch {
+    // Memory statistics are optional.
+  }
+}
+
+try {
+  window.addEventListener("error", (event) => diag("js_error", diagnosticError(event.error ?? event)));
+  window.addEventListener("unhandledrejection", (event) => diag("promise_rejection", diagnosticError(event.reason)));
+} catch {
+  // Call sites can still report errors without global listeners.
+}
+
+let navigation = "navigate";
+try {
+  if (performance.getEntriesByType?.("navigation")?.[0]?.type === "reload") navigation = "reload";
+} catch {
+  // Navigation timing is optional.
+}
+diag("page_start", navigation);

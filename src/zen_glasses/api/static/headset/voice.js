@@ -356,7 +356,8 @@ export class Voice {
   }
 
   receiveVoiceState(state) {
-    if (!this.active || document.hidden || this.voiceMode === "clips" || !Object.hasOwn(LIVE_STATES, state)) return;
+    if (!this.active || document.hidden || this.voiceMode === "clips" ||
+        !Object.prototype.hasOwnProperty.call(LIVE_STATES, state)) return;
     if (state === "unavailable") {
       this.setState("unavailable");
       this.handlers.problem("Voice unavailable");
