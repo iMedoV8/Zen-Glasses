@@ -32,7 +32,43 @@ class Tap(Message):
     track_id: int
 
 
-HEADSET_MESSAGE = TypeAdapter(Annotated[Hello | Frame | Tap, Field(discriminator="type")])
+class Diag(Message):
+    type: Literal["diag"]
+    page: str = Field(min_length=8, max_length=8, pattern=r"^[a-z0-9]{8}$")
+    t: int = Field(ge=0, le=86_400_000)
+    event: Literal[
+        "page_start",
+        "page_hidden",
+        "page_visible",
+        "socket_open",
+        "socket_close",
+        "camera_start",
+        "camera_ended",
+        "camera_muted",
+        "camera_unmuted",
+        "camera_restart",
+        "camera_failed",
+        "video_pause",
+        "video_stalled",
+        "video_frozen",
+        "video_play_failed",
+        "mic_start",
+        "mic_ended",
+        "mic_muted",
+        "mic_unmuted",
+        "audio_context",
+        "speech_start",
+        "speech_end",
+        "teaching_status",
+        "voice_state",
+        "js_error",
+        "promise_rejection",
+        "memory",
+    ]
+    detail: str = Field(max_length=60, pattern=r"^[A-Za-z0-9 ._:/-]*$")
+
+
+HEADSET_MESSAGE = TypeAdapter(Annotated[Hello | Frame | Tap | Diag, Field(discriminator="type")])
 
 
 class AudioHello(Message):

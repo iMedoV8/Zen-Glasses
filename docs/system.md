@@ -376,7 +376,14 @@ With it, the brain answers 200 with what it really deleted:
 { "type": "hello", "device": "phone-headset", "mode": "headset" }
 { "type": "frame", "frame_id": 1042, "ts": 1794048000123, "jpeg_b64": "/9j/4AAQ…" }
 { "type": "tap", "track_id": 7 }
+{ "type": "diag", "page": "ab12cd34", "t": 42, "event": "camera_start", "detail": "" }
 ```
+
+`diag` carries event names and technical status codes only, never pictures, audio, spoken or typed words, or names.
+`page` is eight lowercase ASCII letters or digits. `t` is an integer from `0` to `86400000` in
+milliseconds since page load. `event` is one of the [diagnostic event names](../src/zen_glasses/api/messages.py).
+`detail` can be empty or use up to 60 characters from `[A-Za-z0-9 ._:/-]`.
+The brain silently drops invalid diagnostics and logs up to 20 valid events per second per connection.
 
 Brain → page:
 
