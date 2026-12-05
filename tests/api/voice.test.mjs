@@ -17,6 +17,7 @@ async function headset({
   sampleRate = 48000, blocked = false, page = false, heartbeat = true, ready = true, frameSendFails = false,
   streaming = false, audioOutcomes = [], workletFails = false,
   cameraOutcomes = [], videoFrames = false, eyes = 1, navigation = "navigate", memory,
+  autoStart = true, motion, unlockError, clearView, stopError, performanceOverrides,
 } = {}) {
   const requests = [];
   const tracks = [];
@@ -33,6 +34,7 @@ async function headset({
   const detections = [];
   const alerts = [];
   const cancellations = [];
+  const pageMessages = [];
   const workletModules = [];
   const micConstraints = [];
   const cameras = [];
@@ -95,10 +97,19 @@ async function headset({
   const document = new EventTarget();
   document.hidden = false;
   const startButton = new EventTarget();
+  let started;
+  const addStartListener = startButton.addEventListener.bind(startButton);
+  startButton.addEventListener = (type, listener) => addStartListener(type, (event) => {
+    started = listener(event);
+    started?.catch(() => {}); // A failed click is asserted through the page below.
+  });
   const root = new EventTarget();
   root.querySelectorAll = (selector) => selector === "[data-fit-voice]" ? fit : [];
   const setup = {};
-  const pageMessage = {};
+  const pageMessage = {
+    get textContent() { return pageMessages.at(-1); },
+    set textContent(text) { pageMessages.push(text); },
+  };
   const nodes = {
     "#headset-start": startButton, "#headset-view": root, "#headset-setup": setup, "#headset-message": pageMessage,
   };
@@ -113,6 +124,7 @@ async function headset({
   const window = new EventTarget();
   Object.assign(window, {
     AudioContext,
+    DeviceMotionEvent: motion,
     AudioWorkletNode: streaming ? class {
       port = {};
       disconnected = false;
@@ -136,6 +148,7 @@ async function headset({
     clearInterval: (id) => timers.delete(id),
     speechSynthesis: {
       speak(line) {
+        if (unlockError && line.text === "") throw unlockError;
         spoken.push(line);
         playing = line;
       },
@@ -239,7 +252,9 @@ async function headset({
             micConstraints.push({ ...audio });
           } else {
             cameras.push({ track, stream, constraints, at: now });
-            if (cameraOutcomes.shift() === "fail") throw new Error("Camera busy");
+            const outcome = cameraOutcomes.shift();
+            if (outcome === "fail") throw new Error("Camera busy");
+            if (typeof outcome === "function") return outcome(stream);
           }
           return stream;
         },
@@ -249,6 +264,7 @@ async function headset({
       constructor(text) { this.text = text; }
     },
   });
+  Object.defineProperties(sandbox.performance, performanceOverrides ?? {});
   const fake = (exports) => new vm.SyntheticModule(Object.keys(exports), function () {
     for (const [key, value] of Object.entries(exports)) this.setExport(key, value);
   }, { context: sandbox });
@@ -261,6 +277,7 @@ async function headset({
     return api;
   }
   let voice;
+  let begin;
   if (page) {
     for (let index = 0; index < eyes; index += 1) {
       const video = new EventTarget();
@@ -288,6 +305,7 @@ async function headset({
       };
       if (videoFrames) {
         video.requestVideoFrameCallback = (callback) => {
+          if (videoFrames === "unavailable") throw new TypeError("Video callbacks are unavailable");
           const id = window.setInterval(() => {
             if (video.frozen || video.paused || !video.srcObject) return;
             window.clearInterval(id);
@@ -310,7 +328,7 @@ async function headset({
           videos = [...videos];
           setFit() {}
           layout() {}
-          clear() {}
+          clear() { clearView?.(pageMessage.textContent); }
           showLink() {}
           showAlert(title) { alerts.push(title); }
           showTeaching(message) { teaching.push(message); }
@@ -323,10 +341,15 @@ async function headset({
         },
       }),
     };
-    const pageModule = new vm.SourceTextModule(source("headset"), { context: sandbox });
+    const fault = stopError ? `
+      const stopNormally = stop;
+      stop = () => { stopNormally(); throw new TypeError("Unexpected cleanup failure"); };
+    ` : "";
+    const pageModule = new vm.SourceTextModule(`${source("headset")}\nexport { begin };\n${fault}`, { context: sandbox });
     await pageModule.link((path) => modules[path] ?? moduleAt(path));
     await pageModule.evaluate();
-    startButton.dispatchEvent(new Event("click"));
+    begin = pageModule.namespace.begin;
+    if (autoStart) startButton.dispatchEvent(new Event("click"));
     await settle();
     if (!frameSendFails) advance(0);
   } else {
@@ -369,12 +392,18 @@ async function headset({
 
   return {
     voice, requests, states, diagnostics, replies, spoken, tracks, fit, messages, sockets,
-    teaching, detections, alerts, cancellations, setup, pageMessage, startButton,
+    teaching, detections, alerts, cancellations, setup, pageMessage, pageMessages, startButton, begin,
+    start: () => {
+      startButton.dispatchEvent(new Event("click"));
+      return started;
+    },
     receive: (message) => sockets.findLast((socket) => socket.url.pathname === "/ws/glasses").receive(message),
     audioSockets: () => sockets.filter((socket) => socket.url.pathname === "/ws/audio"),
     worklet: () => worklet,
     workletModules, micConstraints, cameras, videos, window,
     diag: (event, detail) => diagnosticsModule?.namespace.diag(event, detail),
+    sampleMemory: () => diagnosticsModule?.namespace.sampleMemory(),
+    setDiagnosticSender: (send) => diagnosticsModule?.namespace.setDiagnosticSender(send),
     sendError: () => frameSendError,
     audio: () => audio,
     blockResume: (value) => { blocked = value; },
@@ -389,6 +418,8 @@ async function headset({
       document.hidden = !value;
       document.dispatchEvent(new Event("visibilitychange"));
     },
+    pageHide: () => window.dispatchEvent(new Event("pagehide")),
+    pageShow: () => window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true })),
     tap: () => root.dispatchEvent(new Event("click")),
   };
 }
@@ -991,6 +1022,7 @@ test("hiding the page stops the mic and clears queued clips, then showing it reo
   h.visible(false);
   assert.equal(h.tracks[0].readyState, "ended");
   h.visible(true);
+  h.advance(300);
   await settle();
   assert.equal(h.tracks[1].readyState, "live");
   h.requests[0].answer({ wake: true });
@@ -1154,6 +1186,7 @@ test("hiding the page closes live audio and stops the mic, and showing it starts
   h.advance(10000);
   assert.equal(h.audioSockets().length, 1);
   h.visible(true);
+  h.advance(300);
   await settle();
   h.advance(0);
   assert.notEqual(audioSocket(h), socket);
@@ -1396,6 +1429,7 @@ test("camera recovery waits for visibility and showing the page rechecks capture
   h.advance(4000);
   assert.equal(h.cameras.length, 1);
   h.visible(true);
+  h.advance(300);
   await settle();
   h.advance(0);
   assert.equal(h.cameras.length, 2);
@@ -1547,4 +1581,299 @@ test("the old brain's diagnostics rejection leaves running headset messages alon
     type: "error", code: "VALIDATION_ERROR", message: "Send a valid hello, frame or tap.", frame_id: null,
   });
   assert.notEqual(h.messages.at(-1), "Send a valid hello, frame or tap.");
+});
+
+test("Start opens the camera when voice unlock throws", async () => {
+  const h = await headset({ page: true, autoStart: false, unlockError: new TypeError("Sound unavailable") });
+  await h.start().catch(() => {});
+  await settle();
+  assert.equal(h.cameras.length, 1);
+  assert.equal(h.setup.hidden, true);
+});
+
+test("Start asks for motion in the tap and continues after four seconds without permission", async () => {
+  let asked = false;
+  const h = await headset({ page: true, autoStart: false, motion: {
+    requestPermission() {
+      asked = true;
+      return new Promise(() => {});
+    },
+  } });
+  h.start();
+  assert.equal(asked, true);
+  h.advance(3999);
+  await settle();
+  assert.equal(h.cameras.length, 0);
+  h.advance(1);
+  await settle();
+  assert.equal(h.cameras.length, 1);
+  h.advance(0);
+  assert.equal(h.pageMessage.textContent, "Motion is off. Cards stay on when you turn.");
+});
+
+test("showing the page again keeps waiting for the motion prompt before opening the camera", async () => {
+  let grantMotion;
+  const cleanups = [];
+  const h = await headset({ page: true, autoStart: false,
+    motion: { requestPermission: () => new Promise((resolve) => { grantMotion = resolve; }) },
+    clearView: (message) => cleanups.push(message),
+  });
+  h.start();
+  h.visible(false);
+  h.visible(true);
+  await settle();
+  assert.equal(h.cameras.length, 0);
+  assert.deepEqual(cleanups, []);
+  grantMotion("granted");
+  await settle();
+  assert.equal(h.cameras.length, 1);
+  assert.equal(h.setup.hidden, true);
+  assert.equal(h.videos[0].srcObject, h.cameras[0].stream);
+});
+
+test("permission resolving while hidden lets the tap open one camera when the page returns", async () => {
+  let grantMotion;
+  const h = await headset({ page: true, autoStart: false,
+    motion: { requestPermission: () => new Promise((resolve) => { grantMotion = resolve; }) },
+  });
+  let tapFinished = false;
+  const starting = h.start().then(() => { tapFinished = true; });
+  h.visible(false);
+  grantMotion("granted");
+  await settle();
+  h.advance(2999);
+  await settle();
+  assert.equal(tapFinished, false);
+  assert.equal(h.cameras.length, 0);
+  h.visible(true);
+  await starting;
+  assert.equal(h.cameras.length, 1);
+  assert.equal(h.videos[0].srcObject, h.cameras[0].stream);
+});
+
+test("Start becomes retryable after waiting three seconds for the page to return", async () => {
+  let grantMotion;
+  const h = await headset({ page: true, autoStart: false,
+    motion: { requestPermission: () => new Promise((resolve) => { grantMotion = resolve; }) },
+  });
+  const starting = h.start();
+  h.visible(false);
+  grantMotion("granted");
+  await settle();
+  h.advance(2999);
+  await settle();
+  assert.equal(h.startButton.disabled, true);
+  h.advance(1);
+  await starting;
+  h.visible(true);
+  h.advance(300);
+  await settle();
+  assert.equal(h.startButton.disabled, false);
+  assert.equal(h.pageMessage.textContent, "The page stayed hidden. Tap Start again.");
+  assert.equal(h.cameras.length, 0);
+});
+
+test("begin returns the same promise while the camera is opening", async () => {
+  let grantCamera;
+  const h = await headset({ page: true, autoStart: false, cameraOutcomes: [
+    (stream) => new Promise((resolve) => { grantCamera = () => resolve(stream); }),
+  ] });
+  const starting = h.begin();
+  await settle();
+  assert.equal(h.begin(), starting);
+  assert.equal(h.cameras.length, 1);
+  grantCamera();
+  await starting;
+  assert.equal(h.videos[0].srcObject, h.cameras[0].stream);
+});
+
+test("prompt visibility changes during camera permission leave the camera request in flight", async () => {
+  let grantCamera;
+  const h = await headset({ page: true, autoStart: false, cameraOutcomes: [
+    (stream) => new Promise((resolve) => { grantCamera = () => resolve(stream); }),
+  ] });
+  const starting = h.start();
+  await settle();
+  assert.equal(h.cameras.length, 1);
+  h.visible(false);
+  h.visible(true);
+  h.pageShow();
+  h.advance(300);
+  await settle();
+  assert.equal(h.cameras.length, 1);
+  grantCamera();
+  await starting;
+  assert.equal(h.videos[0].srcObject, h.cameras[0].stream);
+});
+
+test("a real hide stops capture and the page waits 300 ms before restarting once", async () => {
+  const h = await headset({ page: true });
+  const firstSocket = glasses(h);
+  h.visible(false);
+  assert.equal(h.cameras[0].track.readyState, "ended");
+  assert.equal(firstSocket.closeCount, 1);
+  h.visible(true);
+  h.pageShow();
+  h.advance(299);
+  await settle();
+  assert.equal(h.cameras.length, 1);
+  h.advance(1);
+  await settle();
+  h.advance(0);
+  assert.equal(h.cameras.length, 2);
+  assert.equal(h.videos[0].srcObject, h.cameras[1].stream);
+  assert.notEqual(glasses(h), firstSocket);
+});
+
+test("returning from pagehide resumes after the interrupted tap's camera request settles", async () => {
+  let grantCamera;
+  const h = await headset({ page: true, autoStart: false, cameraOutcomes: [
+    (stream) => new Promise((resolve) => { grantCamera = () => resolve(stream); }),
+  ] });
+  const starting = h.start();
+  await settle();
+  h.visible(false);
+  h.pageHide();
+  h.visible(true);
+  h.pageShow();
+  h.advance(300);
+  await settle();
+  assert.equal(h.cameras.length, 1);
+  grantCamera();
+  await starting;
+  assert.equal(h.cameras[0].track.readyState, "ended");
+  h.advance(299);
+  await settle();
+  assert.equal(h.cameras.length, 1);
+  h.advance(1);
+  await settle();
+  assert.equal(h.cameras.length, 2);
+  assert.equal(h.videos[0].srcObject, h.cameras[1].stream);
+});
+
+test("Start reports an unexpected failure in stop and makes Start usable again", async () => {
+  const h = await headset({ page: true, autoStart: false, stopError: true });
+  h.startButton.disabled = true;
+  await h.begin().catch(() => {});
+  assert.equal(h.pageMessage.textContent, "Start failed (TypeError). Tap Start again.");
+  assert.equal(h.setup.hidden, false);
+  assert.equal(h.startButton.disabled, false);
+});
+
+test("an individual cleanup failure leaves the other cleanup and camera startup working", async () => {
+  let broken = false;
+  const h = await headset({ page: true, autoStart: false, clearView() {
+    if (broken) throw new TypeError("Cannot clear the cards");
+  } });
+  await h.start();
+  await settle();
+  const originalStream = h.cameras[0].track;
+  broken = true;
+  await h.begin().catch(() => {});
+  assert.equal(originalStream.readyState, "ended");
+  assert.equal(h.cameras.length, 2);
+});
+
+test("Start times out camera permission at ten seconds and stops a stream granted after timeout", async () => {
+  let grantCamera;
+  const h = await headset({ page: true, autoStart: false, cameraOutcomes: [
+    (stream) => new Promise((resolve) => { grantCamera = () => resolve(stream); }),
+  ] });
+  h.start();
+  await settle();
+  assert.equal(h.cameras.length, 1);
+  h.advance(9999);
+  await settle();
+  assert.equal(h.pageMessage.textContent, "Opening the camera…");
+  h.advance(1);
+  await settle();
+  assert.equal(h.pageMessage.textContent, "The camera did not open. Tap Start again.");
+  assert.equal(h.startButton.disabled, false);
+  await h.start();
+  await settle();
+  const currentStream = h.cameras[1].stream;
+  grantCamera();
+  await settle();
+  assert.equal(h.cameras[0].track.readyState, "ended");
+  assert.equal(h.videos[0].srcObject, currentStream);
+});
+
+test("Start preserves the camera permission-denied message", async () => {
+  const h = await headset({ page: true, cameraOutcomes: [() => { throw new DOMException("denied", "NotAllowedError"); }] });
+  assert.equal(h.pageMessage.textContent, "Allow the camera in your browser, then press Start.");
+  assert.equal(h.startButton.disabled, false);
+});
+
+test("Start publishes setup messages in order and announces the camera before cleanup", async () => {
+  let duringCleanup;
+  const h = await headset({ page: true, autoStart: false, motion: { requestPermission: () => "granted" },
+    clearView: (message) => { duringCleanup = message; }, cameraOutcomes: [() => new Promise(() => {})],
+  });
+  h.start();
+  await settle();
+  assert.deepEqual(h.pageMessages.slice(1), ["Starting…", "Asking for motion…", "Opening the camera…"]);
+  assert.equal(duringCleanup, "Opening the camera…");
+});
+
+test("Start queues a sanitized voice unlock error before the glasses socket opens", async () => {
+  const h = await headset({ page: true, autoStart: false, unlockError: new TypeError(
+    "Cannot read properties of undefined (private name) https://laptop.test/?token=123",
+  ) });
+  const starting = h.start();
+  assert.equal(h.sockets.length, 0);
+  await starting.catch(() => {});
+  await settle();
+  assert.deepEqual(glasses(h)?.sent, []);
+  h.advance(0);
+  assert.equal(glasses(h).sent[0].type, "hello");
+  assert.deepEqual(diagMessages(h).filter(({ event }) => event === "js_error").map(({ detail }) => detail), [
+    "TypeError: Cannot read properties of undefined",
+  ]);
+});
+
+test("startup diagnostics tolerate unavailable or throwing optional performance APIs", async () => {
+  const unavailable = () => { throw new TypeError("Unavailable"); };
+  const h = await headset({ page: true, performanceOverrides: {
+    getEntriesByType: { get: unavailable }, memory: { get: unavailable },
+  } });
+  assert.doesNotThrow(h.sampleMemory);
+  assert.equal(diagMessages(h)[0].detail, "navigate");
+});
+
+test("diagnostics survive a missing clock and a throwing sender and flush when reconnected", async () => {
+  const h = await headset({ page: true, autoStart: false, performanceOverrides: { now: { value: undefined } } });
+  assert.doesNotThrow(() => h.setDiagnosticSender(() => { throw new Error("Socket closed"); }));
+  assert.doesNotThrow(() => h.diag("js_error", "TypeError"));
+  const sent = [];
+  h.setDiagnosticSender((message) => { sent.push(message); return true; });
+  assert.deepEqual(sent.map(({ event }) => event), ["page_start", "js_error"]);
+  assert.ok(sent.every(({ t }) => Number.isInteger(t) && t >= 0));
+});
+
+test("older WebKit can clear the cards layer during startup", async () => {
+  const cards = new vm.SourceTextModule(source("cards"));
+  await cards.link(() => new vm.SourceTextModule(source("maths")));
+  await cards.evaluate();
+  const layer = { textContent: "old cards" };
+  const eye = { layer, turningPill: { hidden: false } };
+  const view = { eyes: [eye], hideCards() {}, turning: true, tracks: new Map([[1, {}]]) };
+  cards.namespace.HeadsetView.prototype.clear.call(view);
+  assert.equal(layer.textContent, "");
+  assert.equal(eye.turningPill.hidden, true);
+  assert.equal(view.tracks.size, 0);
+});
+
+test("a throwing video frame callback falls back to watching playback during startup", async () => {
+  const h = await headset({ page: true, autoStart: false, videoFrames: "unavailable" });
+  await h.begin().catch(() => {});
+  h.advance(1000);
+  assert.equal(glasses(h)?.readyState, 1);
+  assert.equal(h.videos[0].paused, false);
+});
+
+test("headset startup modules avoid newer Safari APIs", () => {
+  const newerApis = /\.\s*(?:at|hasOwn|replaceAll|replaceChildren)\s*\(|\bstructuredClone\s*\(|\b(?:crypto\s*\.\s*randomUUID|Promise\s*\.\s*withResolvers|AbortSignal\s*\.\s*(?:timeout|any))\b|\(\?<[=!]/;
+  for (const name of ["headset", "camera", "voice", "diag", "cards", "/js/live.js", "/js/api.js"]) {
+    assert.doesNotMatch(source(name), newerApis, name);
+  }
 });

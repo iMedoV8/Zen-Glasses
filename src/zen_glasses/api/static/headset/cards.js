@@ -424,7 +424,7 @@ export class HeadsetView {
   clear() {
     this.hideCards(true);
     for (const eye of this.eyes) {
-      eye.layer.replaceChildren();
+      eye.layer.textContent = "";
       eye.turningPill.hidden = true;
     }
     this.turning = false;

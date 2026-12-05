@@ -2,6 +2,7 @@ import { diag, diagnosticError } from "/headset/diag.js";
 import { nextDelay } from "/headset/maths.js";
 
 const FRAME_LIMIT = 4000;
+const CAMERA_OPEN_LIMIT = 10000;
 const VIDEO_READY_LIMIT = 5000;
 const INTERRUPTED_LIMIT = 1500;
 const FREEZE_LIMIT = 2000;
@@ -19,6 +20,8 @@ function stopTracks(stream) {
 function hasPicture(video) {
   return video.videoWidth > 0 && video.videoHeight > 0 && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
 }
+
+export class CameraError extends Error {}
 
 export class Camera {
   constructor(videos, showCamera, showRecovery, fail) {
@@ -38,8 +41,21 @@ export class Camera {
     this.mono = mono;
     this.attempts = [];
     const number = this.startNumber;
+    let timer;
+    let timedOut = false;
     try {
-      const stream = await this.open(mono);
+      const opening = this.open(mono).then((stream) => {
+        // getUserMedia cannot be canceled. Release a stream granted after the deadline.
+        if (timedOut) stopTracks(stream);
+        return stream;
+      });
+      const deadline = new Promise((_, reject) => {
+        timer = window.setTimeout(() => {
+          timedOut = true;
+          reject(new CameraError("The camera did not open. Tap Start again."));
+        }, CAMERA_OPEN_LIMIT);
+      });
+      const stream = await Promise.race([opening, deadline]);
       if (number !== this.startNumber || document.hidden) {
         stopTracks(stream);
         return false;
@@ -50,14 +66,16 @@ export class Camera {
       if (number !== this.startNumber) return false;
       diag("camera_failed", diagnosticError(error));
       throw error;
+    } finally {
+      window.clearTimeout(timer);
     }
   }
 
   async open(mono) {
     const media = navigator.mediaDevices;
-    if (!media?.getUserMedia) throw new Error("Camera access is unavailable on this page.");
-    if (!mono && !media.getSupportedConstraints().facingMode) {
-      throw new Error("Stereo needs a rear camera.");
+    if (!media?.getUserMedia) throw new CameraError("Camera access is unavailable on this page.");
+    if (!mono && !media.getSupportedConstraints?.()?.facingMode) {
+      throw new CameraError("Stereo needs a rear camera.");
     }
 
     const facingMode = mono ? { ideal: "environment" } : { exact: "environment" };
@@ -67,17 +85,20 @@ export class Camera {
       video: { facingMode, width: { ideal: 1280 }, height: { ideal: 960 }, frameRate: { ideal: 60 } },
       audio: false,
     });
-    const tracks = stream.getVideoTracks();
-    if (!tracks.some((track) => track.readyState === "live")) {
+    try {
+      const tracks = stream.getVideoTracks();
+      if (!tracks.some((track) => track.readyState === "live")) {
+        throw new CameraError("No live camera is available.");
+      }
+      if (!mono && tracks.some((track) => {
+        const direction = track.getSettings?.()?.facingMode;
+        return direction && direction !== "environment";
+      })) {
+        throw new CameraError("Stereo needs a rear camera.");
+      }
+    } catch (error) {
       stopTracks(stream);
-      throw new Error("No live camera is available.");
-    }
-    if (!mono && tracks.some((track) => {
-      const direction = track.getSettings().facingMode;
-      return direction && direction !== "environment";
-    })) {
-      stopTracks(stream);
-      throw new Error("Stereo needs a rear camera.");
+      throw error;
     }
     return stream;
   }
@@ -152,18 +173,30 @@ export class Camera {
     };
     const events = Object.keys(VIDEO_EVENTS);
     for (const event of events) video.addEventListener(event, interrupted);
-    if (typeof video.requestVideoFrameCallback === "function") {
-      const next = (now) => {
-        if (capture !== this.capture) return;
-        if (!document.hidden && !video.paused) this.noteFrame(eye, now);
-        eye.callback = video.requestVideoFrameCallback(next);
-      };
-      eye.callback = video.requestVideoFrameCallback(next);
-    }
+    const scheduleFrame = () => {
+      try {
+        if (typeof video.requestVideoFrameCallback === "function") {
+          eye.callback = video.requestVideoFrameCallback(next);
+        }
+      } catch {
+        // The playback check also works by reading currentTime.
+        eye.callback = null;
+      }
+    };
+    const next = (now) => {
+      if (capture !== this.capture) return;
+      if (!document.hidden && !video.paused) this.noteFrame(eye, now);
+      scheduleFrame();
+    };
+    scheduleFrame();
     capture.cleanup.push(() => {
       for (const event of events) video.removeEventListener(event, interrupted);
       window.clearTimeout(eye.resumeTimer);
-      if (eye.callback != null) video.cancelVideoFrameCallback?.(eye.callback);
+      try {
+        if (eye.callback != null) video.cancelVideoFrameCallback?.(eye.callback);
+      } catch {
+        // The callback drops itself once this capture is no longer current.
+      }
     });
     this.playEye(capture, eye);
   }

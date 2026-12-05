@@ -1,11 +1,14 @@
 import { BrainError, request } from "/js/api.js";
 import { LiveConnection } from "/js/live.js";
-import { Camera, PictureSender } from "/headset/camera.js";
+import { Camera, CameraError, PictureSender } from "/headset/camera.js";
 import { HeadsetView } from "/headset/cards.js";
 import { Voice } from "/headset/voice.js";
-import { diag, sampleMemory, setDiagnosticSender } from "/headset/diag.js";
+import { diag, diagnosticError, diagnosticErrorName, sampleMemory, setDiagnosticSender } from "/headset/diag.js";
 
 const PAIRING_RETRY = 2000;
+const MOTION_LIMIT = 4000;
+const START_VISIBLE_LIMIT = 3000;
+const PAGE_SETTLE_DELAY = 300;
 const BREAK_AFTER = 10 * 60 * 1000;
 const NOTICE_TIME = 8000;
 const REPLY_TIME = 10000;
@@ -33,6 +36,9 @@ const mono = new URLSearchParams(window.location.search).get("mono") === "1";
 let wanted = false;
 let running = false;
 let runNumber = 0; // Work that finishes after a newer start or stop is dropped.
+let startTapInProgress = false;
+let starting = null;
+let resumeTimer;
 let motionAllowed = false;
 let motionNoticeShown = false;
 let connection = { state: "connecting", reason: "" };
@@ -269,25 +275,49 @@ function showStatus() {
   if (pageMessage.textContent !== said) pageMessage.textContent = said;
 }
 
-function showNotice(text) {
+function showNotice(text, next) {
   notice = text;
   window.clearTimeout(noticeTimer);
   noticeTimer = window.setTimeout(() => {
     notice = "";
+    if (next) return next();
     showStatus();
   }, NOTICE_TIME);
   showStatus();
 }
 
 async function askForMotion() {
-  const Motion = window.DeviceMotionEvent;
-  if (!Motion) return false;
-  if (typeof Motion.requestPermission !== "function") return true;
+  let timer;
   try {
-    return (await Motion.requestPermission()) === "granted"; // iPhone asks only after a tap.
-  } catch {
+    const Motion = window.DeviceMotionEvent;
+    if (!Motion) return false;
+    if (typeof Motion.requestPermission !== "function") return true;
+    const permission = Motion.requestPermission(); // iPhone asks only after a tap.
+    const deadline = new Promise((resolve) => { timer = window.setTimeout(resolve, MOTION_LIMIT); });
+    return (await Promise.race([permission, deadline])) === "granted";
+  } catch (error) {
+    reportJsError(error);
     return false;
+  } finally {
+    if (timer != null) window.clearTimeout(timer);
   }
+}
+
+function waitForVisible() {
+  return new Promise((resolve) => {
+    const timer = window.setTimeout(finish, START_VISIBLE_LIMIT);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    function onVisibilityChange() {
+      if (!document.hidden) finish();
+    }
+
+    function finish() {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      resolve();
+    }
+  });
 }
 
 async function keepAwake(number) {
@@ -305,78 +335,114 @@ function noteMotion(event) {
   view.noteMotion(event.rotationRate);
 }
 
-async function begin() {
-  stop();
-  const number = runNumber;
-  startButton.disabled = true;
-  pageMessage.textContent = "Opening the camera…";
-  try {
-    if (!(await camera.start(mono)) || number !== runNumber) return;
-  } catch (error) {
-    if (number === runNumber) fail(CAMERA_ERRORS[error.name] ?? error.message ?? "Could not open the camera.");
-    return;
+function begin() {
+  if (!starting) {
+    starting = Promise.resolve().then(openHeadset).finally(() => { starting = null; });
   }
+  return starting;
+}
 
-  running = true;
-  setup.hidden = true;
-  root.hidden = false;
-  camera.activate();
-  view.layout();
-  if (motionAllowed) {
-    window.addEventListener("devicemotion", noteMotion);
-  } else if (!motionNoticeShown) {
-    motionNoticeShown = true;
-    showNotice("Motion is off. Cards stay on when you turn.");
+async function openHeadset() {
+  let number;
+  try {
+    pageMessage.textContent = "Opening the camera…";
+    startButton.disabled = true;
+    stop();
+    number = runNumber;
+    try {
+      if (!(await camera.start(mono)) || number !== runNumber) return;
+    } catch (error) {
+      if (number !== runNumber) return;
+      const message = CAMERA_ERRORS[diagnosticErrorName(error)] ??
+        (error instanceof CameraError ? error.message : null);
+      if (!message) throw error;
+      reportJsError(error);
+      fail(message);
+      return;
+    }
+
+    running = true;
+    setup.hidden = true;
+    root.hidden = false;
+    camera.activate();
+    view.layout();
+    if (motionAllowed) window.addEventListener("devicemotion", noteMotion);
+    breakTimer = window.setTimeout(() => showNotice("10 minutes so far. Take a short break."), BREAK_AFTER);
+    statusTimer = window.setInterval(showStatus, 500);
+    modelTimer = window.setInterval(showModel, 15000); // Follows a model switch on the laptop.
+    memoryTimer = window.setInterval(() => {
+      if (running && !document.hidden) sampleMemory();
+    }, 10000);
+    keepAwake(number);
+    showModel().catch((error) => {
+      if (number === runNumber) failStart(error);
+    });
+    live.start();
+    voice.start().catch(reportJsError); // Audio can finish opening after the camera is live.
+    const fitHint = !fit.saved && !mono
+      ? () => showNotice("Hold the view for a second to fit it to your VR box.") : null;
+    if (!motionAllowed && !motionNoticeShown) {
+      motionNoticeShown = true;
+      showNotice("Motion is off. Cards stay on when you turn.", fitHint);
+    } else {
+      fitHint?.();
+    }
+  } catch (error) {
+    if (number === undefined || number === runNumber) failStart(error);
   }
-  breakTimer = window.setTimeout(() => showNotice("10 minutes so far. Take a short break."), BREAK_AFTER);
-  statusTimer = window.setInterval(showStatus, 500);
-  modelTimer = window.setInterval(showModel, 15000); // Follows a model switch on the laptop.
-  memoryTimer = window.setInterval(() => {
-    if (running && !document.hidden) sampleMemory();
-  }, 10000);
-  keepAwake(number);
-  showModel();
-  live.start();
-  voice.start();
-  if (!fit.saved && !mono) showNotice("Hold the view for a second to fit it to your VR box.");
+}
+
+function reportJsError(error) {
+  diag("js_error", diagnosticError(error));
+}
+
+function cleanUp(step) {
+  try {
+    step();
+  } catch (error) {
+    reportJsError(error);
+  }
 }
 
 function stop() {
   running = false;
   runNumber += 1;
-  window.clearTimeout(noticeTimer);
-  window.clearTimeout(breakTimer);
-  window.clearInterval(statusTimer);
-  window.clearInterval(modelTimer);
-  window.clearInterval(memoryTimer);
-  window.removeEventListener("devicemotion", noteMotion);
-  window.clearTimeout(teachingTimer);
+  for (const timer of [noticeTimer, breakTimer, teachingTimer, resumeTimer]) cleanUp(() => window.clearTimeout(timer));
+  resumeTimer = undefined;
+  for (const timer of [statusTimer, modelTimer, memoryTimer]) cleanUp(() => window.clearInterval(timer));
+  cleanUp(() => window.removeEventListener("devicemotion", noteMotion));
   notice = "";
   problem = "";
   wasLive = false;
   latency = NaN;
   spoken = null;
-  clearTeaching();
-  view.showAlert("");
-  if (live.isOpen) diag("socket_close", "glasses stopped");
-  setDiagnosticSender(null);
-  live.stop();
-  sender.stop();
-  view.clear();
-  view.showMessage("");
-  camera.stop();
-  voice.stop();
-  wakeLock?.release().catch(() => {});
+  cleanUp(clearTeaching);
+  cleanUp(() => view.showAlert(""));
+  cleanUp(() => { if (live.isOpen) diag("socket_close", "glasses stopped"); });
+  cleanUp(() => setDiagnosticSender(null));
+  cleanUp(() => live.stop());
+  cleanUp(() => sender.stop());
+  cleanUp(() => view.clear());
+  cleanUp(() => view.showMessage(""));
+  cleanUp(() => camera.stop());
+  cleanUp(() => voice.stop());
+  const lock = wakeLock;
   wakeLock = null;
+  cleanUp(() => lock?.release().catch(reportJsError));
 }
 
 function fail(text) {
   wanted = false;
-  stop();
+  cleanUp(stop);
   root.hidden = true;
   setup.hidden = false;
   startButton.disabled = false;
   pageMessage.textContent = text;
+}
+
+function failStart(error) {
+  reportJsError(error);
+  fail(`Start failed (${diagnosticErrorName(error)}). Tap Start again.`);
 }
 
 async function checkPairing() {
@@ -391,11 +457,32 @@ async function checkPairing() {
 }
 
 startButton.addEventListener("click", async () => {
-  startButton.disabled = true;
-  wanted = true;
-  voice.unlock(); // Sound and speech need this tap on iPhone.
-  motionAllowed = await askForMotion();
-  if (wanted && !document.hidden) begin();
+  if (startTapInProgress || starting) return;
+  startTapInProgress = true;
+  try {
+    startButton.disabled = true;
+    wanted = true;
+    pageMessage.textContent = "Starting…";
+    try {
+      // Sound and speech need this tap. A slow audio unlock must not delay motion permission.
+      Promise.resolve(voice.unlock()).catch(reportJsError);
+    } catch (error) {
+      reportJsError(error);
+    }
+    pageMessage.textContent = "Asking for motion…";
+    motionAllowed = await askForMotion();
+    if (document.hidden) await waitForVisible();
+    if (document.hidden) {
+      fail("The page stayed hidden. Tap Start again.");
+      return;
+    }
+    if (wanted) await begin();
+  } catch (error) {
+    failStart(error);
+  } finally {
+    startTapInProgress = false;
+    scheduleResume();
+  }
 });
 
 // Tap anywhere on the view to talk (Decision 15). Press and hold to fit the view to the VR box.
@@ -437,14 +524,31 @@ root.addEventListener("click", (event) => {
   voice.wake();
 });
 
+function canResume() {
+  return wanted && !running && !startTapInProgress && !document.hidden;
+}
+
+function scheduleResume() {
+  if (!canResume() || resumeTimer != null) return;
+  const number = runNumber;
+  resumeTimer = window.setTimeout(async () => {
+    resumeTimer = undefined;
+    // If an earlier camera request was interrupted, let that startup finish first.
+    await starting;
+    if (number === runNumber && canResume()) begin();
+  }, PAGE_SETTLE_DELAY);
+}
+
 document.addEventListener("visibilitychange", () => {
   diag(document.hidden ? "page_hidden" : "page_visible");
+  // iOS permission prompts can hide and show the page while the tap is still opening it.
+  if (startTapInProgress) return;
   if (document.hidden) stop();
-  else if (wanted) begin();
+  else scheduleResume();
 });
 window.addEventListener("pagehide", stop);
 window.addEventListener("pageshow", (event) => {
-  if (event.persisted && wanted && !document.hidden) begin(); // The browser kept the page in memory.
+  if (event.persisted) scheduleResume(); // The browser kept the page in memory.
 });
 window.addEventListener("resize", () => {
   view.layout();
