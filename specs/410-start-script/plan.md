@@ -1,6 +1,6 @@
 # Implementation Plan: Start in one click
 
-**Branch**: `task/409-start-script` | **Date**: 2026-12-05 | **Spec**: [spec.md](spec.md)
+**Branch**: `task/410-start-script` | **Date**: 2026-12-05 | **Spec**: [spec.md](spec.md)
 
 ## Design
 
