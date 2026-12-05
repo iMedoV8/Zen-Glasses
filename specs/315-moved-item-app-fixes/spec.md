@@ -6,7 +6,7 @@
 
 **Created**: 2026-12-06
 
-**Status**: Draft, for the team lead
+**Status**: Approved by the team lead on 2026-12-06, with the cap of 50 views (refused when full). The approval covers the recommendations under "Gaps found": build before Decision 23 merges, and the two requirement wording changes.
 
 **Input**: Decision 9 of the moved-item plan the team lead approved on 6 December 2026: "App fixes as a separate small task: teaching again in a new place adds views, and the cutoff is set from camera pictures. Measured on the same moved-item check."
 
@@ -162,7 +162,7 @@ No accuracy target is promised. The numbers are reported as they come, including
 
 ## Assumptions
 
-- The cap is 50 views per item (proposed here; the team lead decides). Gallery search compares a fingerprint with every view, which stays far below a millisecond at this size.
+- The cap is 50 views per item (the team lead approved it on 2026-12-06). Gallery search compares a fingerprint with every view, which stays far below a millisecond at this size.
 - The rule for "names right" is the existing `pick_threshold` code, unchanged. Untaught pictures are never "right", so a name for them lowers the share of names right.
 - The live check uses the laptop camera, one person, and the team's own everyday objects (for example two lookalike bottles and one untaught object). It is a check of the app, not a reported result of the ladder.
 - The test copy (`test/full-app`) is not touched; its brain is run by another session.
