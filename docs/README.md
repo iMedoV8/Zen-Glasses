@@ -132,6 +132,16 @@ Still open: **which cloud company** (quick test "Cloud provider": Gemini or Groq
 5. To pair, open `https://<laptop-ip>:8000/pair` in a browser on the same network. Type the six-digit code from the terminal and press **Pair**. If the address has an allowed `next` page (`/headset/`, `/audience/` or `/memory/`), the browser goes there. Otherwise it says "Paired." A phone must trust the certificate first ([steps 4 and 5 of Phase 4.1](implementation-plan.md#phase-41-quick-test-phone-streaming-and-a-rough-headset-no-code)). After 5 wrong codes in a row, wait 60 seconds and use the new code from the terminal. Restarting the brain ends every pairing, so pair again with its new code. Without a browser, send `{"code":"123456"}` (with your code) to `POST /api/pair`.
 6. For the headset page, open `https://<laptop-ip>:8000/headset/` in Safari on the iPhone and choose *Share → Add to Home Screen*. Open it from the new icon, pair again if it asks, and press **Start** before putting the phone in the box. To test it in your hand or with a laptop webcam, open `/headset/?mono=1`. **Do not use reminders with this page yet.** The brain marks them as sent, but the page cannot show them until task 404. This page has not been tested on a real iPhone yet.
 
+### Start in one click
+
+After `make setup` and the mkcert steps above, double-click **Start Zen Glasses.command** in Finder.
+Or run `uv run python scripts/start.py` from the repository root. When the laptop page opens,
+scan its QR code with your iPhone on the same Wi-Fi. Press Ctrl+C in the terminal to stop.
+
+- `--fake` uses example detections without loading models.
+- `--check` runs `make check`.
+- `--no-browser` prints the laptop address so you can open it yourself.
+
 Real detections use local files. The brain checks their checksums and never downloads them. `/api/health` shows
 which models are ready, and the terminal says why one is not.
 
