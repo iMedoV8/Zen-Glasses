@@ -1,6 +1,6 @@
 # Zen Glasses: rules for agents working in this repository
 
-Zen Glasses is a course project for CS366 Introduction to Artificial Intelligence. A phone in a VR box becomes Apple-Vision-style glasses that remember what the wearer sees and remind them based on what they are looking at. Its core is a model **we train** to recognise a specific item among near-identical lookalikes (deep metric learning on Stanford Online Products, then on our own lookalike recordings).
+Zen Glasses is a course project for CS366 Introduction to Artificial Intelligence. A phone in a VR box becomes Apple-Vision-style glasses that remember what the wearer sees and remind them based on what they are looking at. Its core is a model **we train** to recognise a specific item among near-identical lookalikes (deep metric learning on Stanford Online Products, then on public objects filmed in many places, CORe50, Decision 24).
 
 The team is three students at a normal university level; keep everything simple enough for them to follow. "The team lead" is the person who maintains this repository; decisions these files call theirs are theirs. The team lead also does the training and the brain; the other two are the data worker and the screens worker. The course grades the problem (10%), public data and preparation (20%), model building with tuning and cross-validation (40%), evaluation (20%) and the report (10%). The instructor values **training and training techniques** most.
 
@@ -32,7 +32,7 @@ The rules that gate every change are in [RULES.md](RULES.md).
 |---|---|---|
 | Language and runner | Python 3.12, `uv` | In use |
 | Training | PyTorch + timm; DINOv3-small ([Decision 2](docs/design.md#decisions); DINOv2-small kept for comparison); the training ladder rungs 0–8 ([training and data §2](docs/training-and-data.md#2-the-training-ladder)); Optuna; cross-validation | Decided |
-| Datasets | Stanford Online Products; our own Zen Lookalikes (released with a datasheet); headset clips; voice command set | Decided |
+| Datasets | Stanford Online Products; CORe50 and PODS (public; they replace our own Zen Lookalikes, Decision 24); room backgrounds for augmentation (ARKitScenes, Hypersim); headset clips; voice command set | Decided |
 | Seeing | YOLO-World (objects); OpenCV YuNet + SFace (faces); all pretrained | Decided |
 | Voice | Cloud speech-to-text (faster-whisper on the laptop as the backup) → cloud language model with tool calling → simple fixed-phrase rules; typing always works | Decided (Decision 13, Decision 14) |
 | Cloud | Cloud speech-to-text, a cloud language model and a cloud vision model, only on request; free tiers allowed | Decided (Decision 13); provider Open (quick test "Cloud provider": Gemini free tier vs Groq free tier) |
@@ -40,7 +40,7 @@ The rules that gate every change are in [RULES.md](RULES.md).
 | Pages | Plain HTML, CSS and JavaScript served by the FastAPI brain: `/headset` (an iPhone Home Screen web app), `/audience`, `/memory`, `/pair`; HTTPS with a mkcert certificate; Streamlit lab app for training only | Decided (Decision 16, Decision 17) |
 | Quality | ruff, pytest, gitleaks, GitHub Actions (`checks.yml`, `release.yml`) | In use |
 | Package layout | `src/zen_glasses/` (the pages are in `api/static/`), `configs/`, `tests/` ([system §2](docs/system.md#2-code-folders)) | Decided |
-| Where training runs | Kaggle or Colab notebooks, the team lead's Legion laptop (NVIDIA GPU), or Amazon SageMaker training jobs (paid) for rungs 5 and 6 and the rung 4 check they need; the trained model runs on the demo laptop (M5 MacBook Air) | Decided (Decision 11) |
+| Where training runs | Kaggle or Colab notebooks, the team lead's Legion laptop (NVIDIA GPU), or Amazon SageMaker training jobs (paid) for rungs 5 to 8 and the rung 4 check they need (rungs 7 and 8 added by Decision 24); the trained model runs on the demo laptop (M5 MacBook Air) | Decided (Decision 11) |
 | Hand tracking, Ollama, LFW check | Not used | Cut (Decisions 9 and 14) |
 
 ## Build order
@@ -86,7 +86,7 @@ A spec links to the requirement tags it covers; it never restates them. A change
 ## Rules of this repository (do not break these)
 
 - **The training ladder comes first.** No feature, screen or polish task takes time from it.
-- **Test sets are touched once.** Tuning and model choice use validation data only. Splits are by product (public data) or by session (our data), and a test checks there is no overlap.
+- **Test sets are touched once.** Tuning and model choice use validation data only. Splits are by product (SOP), by object (PODS) or by session (CORe50 and headset clips; the same CORe50 objects appear in every session on purpose, but no picture or session is in two splits), and a test checks there is no overlap.
 - **Every reported number is repeatable**: a config in `configs/`, fixed seeds, the commit, and the output file.
 - **Pretrained vs trained by us is always labelled**, in code, in the app and in the report.
 - **No data, weights, recordings or secrets in git.** Small result tables (`results/*.csv`) and report figures are allowed. A test checks this.

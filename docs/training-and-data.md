@@ -14,7 +14,7 @@
 | Input | Object crops cut out by the detector (YOLO-World), resized to 224 × 224 pixels |
 | Output | A 128-number fingerprint after our projection head (384 numbers for frozen DINOv3-small) |
 | Decision | Name = the saved item with the highest similarity, if above the threshold, and only one object per lookalike group per frame |
-| Main score | Recall@1 on products never seen in training, and on our lookalike groups; MAP@R as a second score |
+| Main score | Recall@1 on products never seen in training, and on lookalikes in places never seen (CORe50, [Decision 24](design.md#decisions)); MAP@R as a second score |
 | Cost of a mistake | A wrong name is worse than no name, so the threshold keeps precision at 0.95 or more |
 
 ## 2. The training ladder
@@ -49,11 +49,18 @@ flowchart LR
 | 3 | Fine-tune last 2 blocks | Value of fine-tuning | Last 2 blocks + head | Triplet | Random | Standard | SOP |
 | 4 | + Batch-hard mining | Value of hard examples | as 3 | Triplet | Batch-hard | Standard | SOP |
 | 5 | Loss comparison | Which objective fits | as 4 | Contrastive · Triplet · Multi-similarity · ArcFace · SupCon | Loss-specific | Standard | SOP |
-| 6 | Fine-tuning style | How much to adapt | last-2 · full · LoRA (r ∈ {4,8,16}), ± LLRD | Best of 5 | Best of 5 | Standard | SOP |
-| 7 | Head-camera augmentation | Robustness to headset footage | Best of 6 | Best of 5 | Best of 5 | + motion blur, low light, tilt, crop jitter | SOP |
-| 8 | Stage 2 on our data | Adaptation to the wearer's items | Best of 7 (lower LR) | Best of 5 | Best of 5 | as 7 | Zen Lookalikes s1–s2 |
+| 6 | Fine-tuning style | How much to adapt | last-2 · full · LoRA (r ∈ {4,8,16}), ± LLRD; then the winner blended with the original weights | Best of 5 | Best of 5 | Standard | SOP |
+| 7 | Head-camera augmentation | Robustness to headset footage and moved items | Best of 6 | Best of 5 | Best of 5 | + motion blur, low light, tilt, crop jitter, room backgrounds, lamp colours | SOP + room backgrounds |
+| 8 | Stage 2 on objects in many places | Adaptation to known items seen in new places | Best of 7 (lower LR) | Best of 5 | Best of 5 | as 7 | CORe50, 7 training sessions |
 
-Rung 2 note: a linear probe classifies training classes. For retrieval on unseen classes, its input features are used with the probe's learned scaling, as in the prototype's baseline B. Rung 2 is reported on Zen Lookalikes (known classes) and on SOP with that caveat stated.
+**Changed by [Decision 24](design.md#decisions) (training for moved items), before any rung 6 score:**
+- **Rung 6 blending (WiSE-FT, Wortsman et al. 2022):** the winner's backbone weights are mixed with the original DINOv3 weights: new = (1 − a) × original + a × trained, for a = 0.25, 0.5 and 0.75. The winner's head (the small layers after the backbone) is kept. No extra training. Keeping the trained head on a blended backbone is our own variant and has not been tested before. **Order:** (1) the 10 full runs, each choosing its best epoch on SOP validation as Decision 21 planned; (2) the winner chosen by the average rule in §3.2; (3) its 3 folds and seeds 0, 1 and 2; (4) its seed-0 model blended at the three mix levels and compared with the unblended model (a = 1) by the average rule; (5) the chosen mix applied to seeds 1 and 2 as well, for the reported numbers. If a LoRA version wins, its add-on weights are merged into the backbone first.
+- **Rung 7** adds the background swap and lamp colour casts in §2.4, as one version.
+- **Rung 8** trains on CORe50's 7 training sessions instead of Zen Lookalikes (§4), and is tuned on the moved-item check session. There is no leave-one-session-out, so the test sessions are never trained on. Positive pairs (pictures that should match) are the same object in different sessions.
+- **Which score is used where:** rung 6 runs choose their best epoch on SOP validation (as already planned); its winner and its blend are chosen by the average rule. Rung 7 and rung 8 runs choose their settings and best epoch by the average itself (`selection: mean`).
+- Until the code task for Decision 24 lands, `configs/rung7.yaml` and `configs/rung8.yaml` still name Zen Lookalikes; that task changes them.
+
+Rung 2 note: a linear probe classifies training classes. For retrieval on unseen classes, its input features are used with the probe's learned scaling, as in the prototype's baseline B. Rung 2 is reported on SOP with that caveat stated, and on the CORe50 moved-item check (known objects).
 
 **Words used here:** *frozen* = used as-is, not trained; *kNN* = nearest neighbour; *linear probe* = a simple classifier on top of frozen features; *blocks* = the backbone's 12 stacked layers; *batch-hard mining* = training on the hardest same-item and different-item pictures in each batch; *LoRA* = training small add-on matrices instead of the whole model (`r` sets their size); *LLRD* (layer-wise learning-rate decay) = early layers change less than later ones; *augmentation* = extra training pictures made by blurring, darkening or tilting real ones.
 
@@ -79,6 +86,10 @@ Implementation: `pytorch-metric-learning` (Musgrave et al.) is proposed, so we d
 | Random resized crop | scale 0.4–1.0, aspect 0.75–1.33 | Partial views, distance |
 | JPEG compression | quality 40–90 | Phone streaming at 640 px |
 | Gaussian noise | σ 0–0.05 | Phone sensor noise |
+| Background swap ([Decision 24](design.md#decisions)) | Half the time (p = 0.5); only when at least 90% of the photo's border is near-white. The near-white area joined to the border is the background; it is replaced by a random room photo (§4) | An item moved to a new, busy place |
+| Lamp colour cast ([Decision 24](design.md#decisions)) | Half the time (p = 0.5); the red, green and blue values scaled as under lamps of 2,700–6,500 K | Warm and cool indoor lamps (plain colour jitter does not model these; Afifi and Brown 2019) |
+
+The values for the two rows added by Decision 24 are starting values. They may change once, after the team lead looks at the grid of swapped pictures, and are then fixed before the rung 7 run; they are not searched.
 
 Standard augmentation (rungs 0–6): random resized crop (scale 0.6–1.0), horizontal flip, colour jitter (0.2).
 
@@ -94,16 +105,16 @@ The team lead chose DINOv3-small as the backbone for rungs 1–8 ([Decision 2](d
 | Optimiser | AdamW, weight decay 0.05 (searched 0.01–0.1) |
 | Learning rate | Head 1e-3, backbone 1e-5 (searched log-uniform 1e-6–1e-4); cosine schedule, 1 epoch warm-up |
 | LLRD | Decay 0.65–0.9 per block (rung 6) |
-| Epochs | Up to 20 on SOP; early stopping on validation Recall@1 (patience 3) |
+| Epochs | Up to 20 on SOP; early stopping on validation Recall@1 (patience 3); rungs 7 and 8 use the average with the moved-item check (§3.2) |
 | Mixed precision | bfloat16 / float16 where supported |
 | Seeds | Search with seed 0; final configuration with seeds {0, 1, 2} |
-| Checkpoint | Best validation Recall@1 |
+| Checkpoint | Best validation Recall@1; rungs 7 and 8: best average with the moved-item check (§3.2) |
 
 **Rung 4's loss and bf16** (the team lead decided on 2026-11-30 to keep the loss and report this): rung 4's similarity matrix is calculated inside autocast, where it should use bf16 on the GPU, while rung 3's loss should use float32. This follows from PyTorch's CUDA lists and was not run on CUDA. A small check without training suggested a limited effect on the gradients, but the effect on Recall@1 was **not measured**. The report must therefore say that any difference between rungs 3 and 4 may not come only from batch-hard mining. Details: [`specs/117-rung4-tuned-config/spec.md`](../specs/117-rung4-tuned-config/spec.md).
 
 ### 3.1 Settings search (`train-tune-on-validation`)
 
-- Optuna TPE sampler, median pruner, at most 20 trials for **each version**, on a **class subset** of SOP training (about 30% of products) to fit the time budget. The objective is validation Recall@1. Each of rung 5's 5 losses and rung 6's 10 styles is a version. The other searched rungs have one version ([Decision 21](design.md#decisions)).
+- Optuna TPE sampler, median pruner, at most 20 trials for **each version**, on a **class subset** of SOP training (about 30% of products) to fit the time budget. The objective is validation Recall@1 (for rungs 7 and 8, its average with the moved-item check, [Decision 24](design.md#decisions)). Each of rung 5's 5 losses and rung 6's 10 styles is a version. The other searched rungs have one version ([Decision 21](design.md#decisions)).
 - The search space of each rung is stored in its config. The search never reads test data: the launcher refuses `split: test` in search mode.
 
 ### 3.2 Cross-checks (cross-validation)
@@ -111,7 +122,8 @@ The team lead chose DINOv3-small as the backbone for rungs 1–8 ([Decision 2](d
 - SOP: 3 class-disjoint folds over the training products, for the final setting of rungs 3–7 (mean ± spread of validation Recall@1). In rungs 5 and 6, that is **only the winner**. The test set is scored once.
 - **Choosing the winner in rungs 5 and 6** ([Decision 21](design.md#decisions)): every version gets one full run with its best search settings. The highest validation Recall@1 from these full runs wins. Search scores do not choose the winner, because they come from 30% of the products and 3 epochs. Only then does the winner get its 3 folds and its seeds 0, 1 and 2.
 - **If SupCon wins rung 5:** all 10 rung 6 versions may use only 16 or 32 products per batch (at most 32 × 4 pictures). This was decided before any rung 5 or 6 score, because full fine-tuning with SupCon ran out of memory at 64 × 4 in the paid tests. Make this change in all 10 configs before any rung 6 search. Otherwise, the rung 6 search choices stay as they are.
-- Zen Lookalikes: leave-one-session-out over the training sessions (s1, s2, s3) to tune rung 8. Session s4 stays test-only.
+- **Winner rule for rungs 6, 7 and 8** ([Decision 24](design.md#decisions)): the highest **average** of SOP validation Recall@1 and moved-item Recall@1 (§4) chooses the winner. This replaces "the highest validation Recall@1" above for rungs 6–8 only. Rung 5's winner stays as chosen.
+- CORe50: rung 8 is tuned on the moved-item check session. Sessions 3, 7 and 10 stay test-only.
 
 ### 3.3 Time budget (estimates, checked in quick test "Training time")
 
@@ -125,70 +137,51 @@ The team lead chose DINOv3-small as the backbone for rungs 1–8 ([Decision 2](d
 
 ### 3.4 Threshold and export (`train-threshold`)
 
-- One threshold per live model: maximise F1 for "named correctly vs not named" with precision ≥ 0.95 on validation (SOP validation for the generic model; s3 for the stage-2 model).
+- One threshold per live model: maximise F1 for "named correctly vs not named" with precision ≥ 0.95 on validation (SOP validation for the generic model; the CORe50 check session for the stage-2 model).
 - Export to `artifacts/zen-ft/`: `model.safetensors`, `manifest.json` (name, `trained_by: "us"`, size, threshold, sha256, source run, scores) and a gallery for our trained items. `artifacts/dinov3-frozen/` is exported the same way for the trained/untrained switch.
 - Export refuses a model whose validation Recall@1 is below rung 1's.
 
-## 4. Recording Zen Lookalikes
+## 4. Data for moved items (replaces recording Zen Lookalikes)
 
-Our own dataset of lookalike items. Objects only: **no people, faces or voices**.
+[Decision 24](design.md#decisions) (6 December 2026) replaced our own Zen Lookalikes recordings with public data. The planned recording rules are kept in the git history and in the [datasheet](datasheets/zen-lookalikes.md), marked not recorded.
 
-**Items**
-- At least **4 lookalike groups** of 3–4 items each, all owned by the team (for example steel water bottles, white chargers, black earbud cases, keys on similar rings).
-- Plus 6–10 **distinct items** (bag, medicine box, mug) for reminders and "did I" trials.
-- Each item has an ID `<group>_<owner>_<n>`, with owners as m1–m4 (for example `bottle_m1_a`). No real names.
-- Quick test "Lookalike difficulty" checks a group is hard: the untrained DINOv3-small's Recall@1 within the group must be clearly below 1.0.
+**CORe50** ([official page](https://vlomonaco.github.io/core50/index.html), Lomonaco and Maltoni, 2017; CC BY 4.0, stated on that page): 50 household objects in 10 kinds (5 lookalikes per kind, for example 5 cups or 5 phones). Each is held in a hand and filmed in 11 sessions, each with its own background and light (8 indoors, 3 outdoors), from the holder's eye level, close to our head-worn view. Hands appear; no faces are expected, and any picture showing a face is removed. Its 128 × 128 object crops (350 × 350 originals also exist) are resized to 224.
 
-**Sessions**
+| Sessions | Use |
+|---|---|
+| 3, 7, 10 | **Test only**, the dataset's standard test sessions; scored once per final model |
+| One of the other 8, drawn with seed 0 and written in `splits/core50_v1/` before any score | **Moved-item check**: queries for choosing winners (§3.2) and tuning rung 8 |
+| The remaining 7 | Rung 8 training. One of them, also drawn with seed 0 and written in the split file before any score, is the **teaching session** of the moved-item check |
 
-| Session | Place | Light | Use |
-|---|---|---|---|
-| s1 | Desk | Daylight | Train |
-| s2 | Kitchen | Warm lamp | Train |
-| s3 | Another room | Mixed | Validation |
-| s4 | A place never used before | Unseen | **Test only: recorded last, untouched until the final evaluation** |
+**Moved-item check** (validation, never a test): the gallery (the saved teaching pictures) holds pictures of all 50 objects from the teaching session, as if the wearer taught them there, so the other 4 objects of each kind are lookalike distractors. The exact gallery pictures are fixed in the split file. Queries are the same objects in the check session. Recall@1 chooses winners; Recall@5 and MAP@R are reported too, with the product interval of §8 (drawn by object).
 
-**Clips**
-- One item per clip, 10–20 seconds, turning slowly or walking around it, near and far, on a table and in a hand (hand only, never a face).
-- 2–3 clips per item per session. Phone rear camera, 1080p, 30 frames per second, sound off.
-- Folder: `raw/<session>/<item_id>/<clip>.mov`; labels come from folder names.
-- **If a person appears, the clip is deleted and recorded again.**
+**PODS** ([dataset card](https://huggingface.co/datasets/chaenayo/PODS), Sundaram et al., ICLR 2025): 100 household objects in 5 kinds; its authors keep 14 objects per kind (70) for test, each with 3 teaching pictures and queries under four conditions: `in_distribution`, `pose`, `distractors` (clutter) and `pose_and_distractors`. Only the 70 test objects are used, once per rung's final model; it never picks a winner.
 
-**Cleaning pipeline** (`data-crop-objects`, `data-no-leaks`)
+**Room backgrounds** for rung 7: a sample of about 10,000 frames from ARKitScenes (real homes filmed with an iPad; Apple's non-commercial licence) and a subset of Hypersim renders (photorealistic rooms; CC BY-SA 3.0). Before use and before any upload, on the laptop: every photo where YOLO-World finds a person or YuNet finds a face is removed, and so is every photo where either check fails to run. Detectors can miss people, so a person then looks through every kept ARKitScenes frame (contact sheets of 100 small pictures) and removes any with a person, a face, a reflection of a person or a personal screen. Hypersim renders contain no people by design but go through the same filter. Only the list of kept files and the counts are saved. They are never shared.
 
-```mermaid
-flowchart LR
-    v[raw clips] --> f[frames at 5 fps] --> d[YOLO-World crop<br/>prompt = item kind] --> b[blur filter<br/>Laplacian variance] --> h[dedup<br/>perceptual hash] --> s[split by session] --> r[report: counts, removals, sample grids]
-```
+**Headset clips** stay as planned (§5): a small test set of real footage through the glasses, plus a few teaching pictures of the clips' items taken in another room.
 
-| Step | Setting | Written in the report |
-|---|---|---|
-| Frame extraction | 5 per second | Frames per clip |
-| Detection crop | Highest-score box for the clip's kind; square, 10% padding | Frames with no detection |
-| Blur filter | Threshold from the 10th percentile of a hand-checked sample | Removed per item |
-| Duplicate removal | Hamming distance ≤ 4 within a clip | Removed per item |
-| Size check | Short side ≥ 64 px | Removed count |
-| Split | By session | Pictures per split per item |
-
-Problems met while cleaning go into the data report (the data milestone asks for them).
+**Pictures in the report:** a few example pictures may appear in the report and slides, with credit, only where the dataset's licence allows it (CORe50 CC BY 4.0, PODS MIT, Hypersim CC BY-SA 3.0; check ARKitScenes' and SOP's terms first). No set of pictures is shared.
 
 ## 5. All datasets
 
 | Dataset | Used for | Personal data? | Licence / terms | Where it lives | In git? |
 |---|---|---|---|---|---|
 | Stanford Online Products (SOP) | Main training, validation, test on unseen products (59,551 train / 60,502 test pictures) | No (product photos) | Research use. The official page (<https://cvgl.stanford.edu/projects/lifted_struct/>, checked 2026-11-28) states no licence; cite Song et al., CVPR 2016; never redistribute the pictures | `datasets/sop/`, from `uv run python -m zen_glasses.data.sop --config configs/data_sop.yaml` | Split files only (`splits/sop_v1/`) |
-| Zen Lookalikes | Stage-2 training and the real-world test | No (objects only) | Planned release under CC BY 4.0 (team lead decides) | `datasets/zen_lookalikes/` | No (released separately) |
+| CORe50 | Moved-item check, rung 8 training, test on places never seen | No (objects; hands only) | CC BY 4.0 according to a citing paper; confirm on the official page before the download | `datasets/core50/` | Split files only (`splits/core50_v1/`) |
+| PODS | Final test with clutter and new poses | No (objects) | MIT (Hugging Face card); confirm before the download | `datasets/pods/` | Split files only (`splits/pods_v1/`) |
+| Room backgrounds (ARKitScenes sample, Hypersim subset) | Rung 7 background swap | Filtered: photos with a person or face removed | ARKitScenes: Apple non-commercial licence; Hypersim: CC BY-SA 3.0; never redistributed | `datasets/backgrounds/` | Kept-file list only |
 | Headset clips | Test only: footage through the glasses | Possibly (consenting teammates) | Not released | `datasets/headset_clips/` on the recorder's laptop | No |
 | Voice command set | Testing the assistant | Voices of consenting teammates | Text may be committed; audio never | `datasets/voice/` | Text only |
 | Fake data | The quick end-to-end test | No | — | `data_fake/` | No (regenerated) |
 
-**Splits** (`data-no-leaks`): SOP keeps its official class-disjoint train/test split; validation is 10% of training products with a fixed seed. Our data is split by session. Split files are versioned (`splits/sop_v1/`, `splits/lookalikes_v1/`); a changed split becomes `v2`, never an edit of `v1`. A test proves nothing appears in two splits.
+**Splits** (`data-no-leaks`): SOP keeps its official class-disjoint train/test split; validation is 10% of training products with a fixed seed. CORe50 and the headset clips are split by session; PODS keeps its own object split. Split files are versioned (`splits/sop_v1/`, `splits/core50_v1/`, `splits/pods_v1/`); a changed split becomes `v2`, never an edit of `v1`. A test proves nothing appears in two splits.
 
 **Headset clips:** 10+ walk-throughs of 30–90 seconds through the headset, in rooms where our items are placed. Labels per clip: `start_ms, end_ms, item_id, visible`, by one person and checked by a second. Only consenting teammates may appear.
 
 **Voice command set:** about 50 commands covering the fixed command list, with different wordings, plus 20 or more hostile phrases. A text file `id, text, expected_tool, expected_args` is committed. Each teammate records the set once on their own laptop; recordings are never committed and are deleted after the evaluation.
 
-**Datasheet:** Zen Lookalikes has a datasheet ([datasheets/zen-lookalikes.md](datasheets/zen-lookalikes.md)) following "Datasheets for Datasets" (Gebru et al.). SOP is described and cited in the report.
+**Datasheets:** we no longer release a dataset of our own ([Decision 24](design.md#decisions)). SOP, CORe50, PODS and the background sets are described and cited in the report, following the questions of "Datasheets for Datasets" (Gebru et al.). The planned Zen Lookalikes datasheet is kept as a record only.
 
 ## 6. Consent
 
@@ -197,7 +190,6 @@ Problems met while cleaning go into the data report (the data milestone asks for
 | Being enrolled as a person in the glasses | No ([Decision 18](design.md#decisions)) |
 | Appearing in headset clips | Yes: a simple yes, spoken or in a message |
 | Voice recordings for the voice set | Yes: a simple yes, spoken or in a message |
-| Items recorded for Zen Lookalikes | The owner agrees the item may be published |
 
 Tell each person this before recording them, then ask for a yes. No signed form is needed.
 
@@ -223,18 +215,18 @@ If they say no, or do not answer, do not record them.
 | Data | Where | Deleted when |
 |---|---|---|
 | SOP | Laptops / training machine. During SageMaker training, only training and validation pictures, in private S3, after the team lead approves that upload | May be kept. S3 copies: when the work is finished and the downloads are checked |
-| Zen Lookalikes | Recorder's laptop → team's private shared drive until release | Kept and released (objects only) |
+| CORe50, PODS, room backgrounds | Laptops / training machine. During SageMaker training, only CORe50's 7 training sessions and its check session, and the filtered backgrounds, in private S3, after the team lead approves that upload | May be kept for the course. S3 copies: when the work is finished and the downloads are checked. Never redistributed |
 | Headset clips, voice audio | One laptop each, disk encryption on, never uploaded | Voice: right after the voice evaluation. Clips: at course end |
 | The brain's memory (`data/` on the demo laptop) | Never uploaded | 7-day keep (teaching close-ups are kept until forgotten, [Decision 20](design.md#decisions)); "forget" on request; everything at course end |
 | Face enrolments | The demo laptop | On "forget"; at course end at the latest |
 | Splits, configs, results | Git | — (no personal data) |
 | Model weights | `runs/`, `artifacts/` (not in git) | Checksums recorded |
 
-Training runs in Kaggle or Colab notebooks, or on the team lead's Legion laptop for the rungs that fit ([Decision 11](design.md#decisions); [how](README.md#training-in-a-notebook-kaggle-or-colab)). Only SOP and Zen Lookalikes are uploaded there, never faces, voices or headset clips. Each notebook clones the repository at one commit, runs one config, and saves `metadata.json` (config, seeds, commit, versions, device, split hashes) with its outputs; the run folder is downloaded back into `runs/`. Either service may be used, whichever has GPU time left; the device is recorded.
+Training runs in Kaggle or Colab notebooks, or on the team lead's Legion laptop for the rungs that fit ([Decision 11](design.md#decisions); [how](README.md#training-in-a-notebook-kaggle-or-colab)). Only SOP's training and validation pictures, CORe50's training and check sessions and the filtered backgrounds are uploaded there, never faces, voices, headset clips, CORe50's test sessions or PODS. Each notebook clones the repository at one commit, runs one config, and saves `metadata.json` (config, seeds, commit, versions, device, split hashes) with its outputs; the run folder is downloaded back into `runs/`. Either service may be used, whichever has GPU time left; the device is recorded.
 
-**Amazon SageMaker** may run rungs 5 and 6, plus rung 4's tuned setting for a fair comparison ([Decision 11](design.md#decisions)). It gets only SOP's training and validation pictures, in private storage, and never the test pictures, the test list, faces, voices or headset clips. The storage must block public access and encrypt its files. The training job's role can only read the packages and write its own results. On 2026-11-30 the team lead decided not to check SOP's terms for this storage, because this is a local course project. **Nobody has confirmed that the terms allow it, and the pictures must never be shared publicly.** No upload or paid job starts before the team lead approves that exact plan and its highest cost. Each run records its commit, config, seed, software image, computer, GPU and starting weights. When the work is finished and the downloads are checked, the team lead deletes the copies in S3. [How to use it](README.md#training-on-amazon-sagemaker-paid); plan: [`specs/119-sagemaker-training`](../specs/119-sagemaker-training/plan.md).
+**Amazon SageMaker** may run rungs 5 and 6, plus rung 4's tuned setting for a fair comparison ([Decision 11](design.md#decisions)), and rungs 7 and 8 ([Decision 24](design.md#decisions)). It gets only SOP's training and validation pictures and, for rungs 7 and 8, CORe50's 7 training sessions, its check session and the filtered backgrounds, all in private storage. It never gets SOP's test pictures or test list, CORe50's test sessions, PODS, faces, voices or headset clips. Rung 6's moved-item scores are computed on the laptop from the downloaded models. The storage must block public access and encrypt its files. The training job's role can only read the packages and write its own results. On 2026-11-30 the team lead decided not to check SOP's terms for this storage, because this is a local course project. **Nobody has confirmed that the terms allow it, and the pictures must never be shared publicly.** No upload or paid job starts before the team lead approves that exact plan and its highest cost. Each run records its commit, config, seed, software image, computer, GPU and starting weights. When the work is finished and the downloads are checked, the team lead deletes the copies in S3. [How to use it](README.md#training-on-amazon-sagemaker-paid); plan: [`specs/119-sagemaker-training`](../specs/119-sagemaker-training/plan.md).
 
-**Releasing Zen Lookalikes** (on Hugging Face or Kaggle, with its datasheet) needs three things first: the team lead approves; every item owner agrees; a person checks every crop for people, faces, reflections of people, addresses or personal screens. Nothing else is released.
+**Release:** no dataset is released ([Decision 24](design.md#decisions)). Public datasets are never redistributed; only our split files, configs and result tables are in git.
 
 ## 8. How we measure, fairly
 
@@ -246,22 +238,24 @@ Training runs in Kaggle or Colab notebooks, or on the team lead's Legion laptop 
 | Does pretraining matter with our data size? | Rung 0 vs rung 3 |
 | Which loss works best for lookalike items? | Rung 5 |
 | How much of the backbone should be adapted? | Rung 6 |
-| Does head-camera augmentation reduce the gap on headset footage? | Rung 6 vs 7, clean vs headset |
-| Does a short stage 2 on our items help, and at what cost on unseen products? | Rung 7 vs 8 on s4 and SOP test |
+| Does it still find an item after it moves? | Moved-item check and CORe50 test sessions, every rung |
+| Does head-camera augmentation reduce the gap on headset footage and moved items? | Rung 6 vs 7: clean vs headset, SOP vs moved-item check |
+| Does a short stage 2 on objects in many places help, and at what cost on unseen products? | Rung 7 vs 8 on CORe50 test sessions and SOP test |
 | Can new items be learned from a few pictures without retraining? | Few-shot curve |
 | Do the live features work in realistic trials? | Live trials (§9) |
 
-Expectations stated before training (they may turn out wrong, and we report it): rung 3 beats rung 1 on lookalike Recall@1; batch-hard beats random mining; rung 7 narrows the clean–headset gap; rung 8 improves s4 lookalike Recall@1 by 5 points or more while SOP test drops by 2 points or less.
+Expectations stated before training (they may turn out wrong, and we report it): rung 3 beats rung 1 on lookalike Recall@1; batch-hard beats random mining; rung 7 narrows the clean–headset gap. Added by [Decision 24](design.md#decisions) before any rung 6 score: blending beats the unblended rung 6 winner on the moved-item check (a validation result: Recall@1, same gallery); rung 7 narrows the gap between SOP validation and the moved-item check, compared with rung 6's final model; rung 8 improves CORe50 test-session Recall@1 by 5 points or more while SOP test drops by 2 points or less.
 
 **Test sets**
 
 | Test set | Content | How it is searched |
 |---|---|---|
 | SOP test | 60,502 pictures of 11,316 unseen products | Each picture searches all the others (the standard SOP protocol) |
-| Lookalike test (s4) | Unseen room; all items | Queries = s4 crops; gallery = examples from s1–s2 (like teaching, then using) |
-| Headset test | Labelled frames through the glasses | Queries = headset crops; gallery as the lookalike test |
+| CORe50 test (sessions 3, 7, 10) | Places never used for training or choosing; all 50 objects | Queries = test-session pictures; gallery = the teaching session of the moved-item check (like teaching, then using) |
+| PODS test | Its 70 test objects; clutter and new poses | Queries = its 4 test splits; gallery = its 3 teaching pictures per object |
+| Headset test | Labelled frames through the glasses | Queries = headset crops; gallery = teaching pictures of the same items taken in another room |
 
-s4 and the headset clips are recorded last and not opened until the final evaluation.
+CORe50's test sessions, PODS's test objects and the headset clips are not opened until the final evaluation.
 
 **Scores**
 
@@ -270,7 +264,8 @@ s4 and the headset clips are recorded last and not opened until the final evalua
 | **Recall@1** (main) | Share of searches whose closest result is the right item |
 | Recall@5 | … the right item is in the 5 closest |
 | MAP@R | A stricter ranking score (Musgrave et al., 2020) |
-| **Lookalike Recall@1** (main for the lookalike and headset tests) | Recall@1 with the gallery limited to the query's own lookalike group |
+| **Moved-item Recall@1** (chooses winners in rungs 6–8 with SOP validation) | Recall@1 on the moved-item check (§4) |
+| **Lookalike Recall@1** (main for the CORe50 and headset tests) | Recall@1 with the gallery limited to the query's own lookalike group (in CORe50, the 5 objects of its kind) |
 | Precision and coverage at the threshold | Of the names said, how many are right; how often a name is said at all |
 
 **Statistics**
@@ -316,9 +311,9 @@ s4 and the headset clips are recorded last and not opened until the final evalua
 | 3 | Fine-tune last 2 blocks | — | — | — | vs 1 | — | — | — |
 | 4 | + batch-hard | — | — | — | vs 3 | — | — | — |
 | 5 | best loss: ___ | — | — | — | vs 4 | — | — | — |
-| 6 | best style: ___ | — | — | — | vs 5 | — | — | — |
-| 7 | + head-camera aug. | — | — | — | vs 6 | — | — | — |
-| 8 | + stage 2 | — | — | — | vs 7 | — | — | — |
+| 6 | best style: ___ (blend a = ___) | — | — | — | vs 5 | — | — | — |
+| 7 | + head-camera aug. and backgrounds | — | — | — | vs 6 | — | — | — |
+| 8 | + stage 2 on CORe50 | — | — | — | vs 7 | — | — | — |
 
 "Trained weights" is how many numbers the rung changed in training; "ms per picture" is the time to make one fingerprint on the demo laptop (median of 200 pictures). A more accurate rung that is too slow for the live view is reported honestly as that.
 
@@ -367,8 +362,9 @@ Our model is meant for recognising the wearer's own items in the course demo. It
 
 | Risk | What we do |
 |---|---|
-| Lookalikes too easy (no visible gain) | Quick test "Lookalike difficulty"; choose harder items |
+| CORe50 too easy (no visible gain) | Report lookalike Recall@1 within each kind, and PODS's clutter splits |
 | SOP → headset gap | Rung 7 augmentation; rung 8 stage 2; report the gap |
-| Stage 2 overfits our few items | Low learning rate, early stop on s3, report s4 only once |
+| Stage 2 overfits CORe50's 50 objects | Low learning rate, early stop on the check session, SOP validation before and after, test sessions only once |
+| Background swap looks fake or cuts the item | A grid of 50 swapped pictures checked by the team lead before any run; swap only on near-white borders |
 | Training takes too long | Search on a subset, cache frozen features, seeds only for final settings |
 | Test data leaks into training | Split files, the overlap test, the launcher guard, the review checklist |
