@@ -1,6 +1,6 @@
 # Feature Specification: Start in one click
 
-**Feature Branch**: `task/409-start-script` (from task 407, which adds the start page) · **Created**: 2026-12-05 · **Status**: Draft, no open questions
+**Feature Branch**: `task/410-start-script` (from task 407, which adds the start page) · **Created**: 2026-12-05 · **Status**: Draft, no open questions
 
 **Input**: the team lead, 2026-12-05: "a Python script or an exe file, for me to make it easier to start and test the project myself."
 
