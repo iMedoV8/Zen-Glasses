@@ -90,6 +90,15 @@
  */
 
 /**
+ * @typedef {object} Diag
+ * @property {"diag"} type
+ * @property {string} page - A random id for this page load.
+ * @property {number} t - Milliseconds since the page loaded.
+ * @property {"page_start" | "page_hidden" | "page_visible" | "socket_open" | "socket_close" | "camera_start" | "camera_ended" | "camera_muted" | "camera_unmuted" | "camera_restart" | "camera_failed" | "video_pause" | "video_stalled" | "video_frozen" | "video_play_failed" | "mic_start" | "mic_ended" | "mic_muted" | "mic_unmuted" | "audio_context" | "speech_start" | "speech_end" | "teaching_status" | "voice_state" | "js_error" | "promise_rejection" | "memory"} event
+ * @property {string} detail - Short and safe: never pictures, audio, words or names.
+ */
+
+/**
  * @typedef {object} Voice
  * @property {"voice"} type
  * @property {"listening" | "thinking" | "idle" | "restarting" | "unavailable"} state - The laptop voice assistant's state.

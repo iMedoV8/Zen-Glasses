@@ -303,9 +303,11 @@ def test_voice_speech_to_text_spawned_worker_replies_on_glasses_and_audience(tmp
         with closing(sqlite3.connect(tmp_path / "zen.db")) as db:
             assert db.execute("SELECT command, ok FROM command_log").fetchall() == [("list_reminders", 1)]
     assert not (tmp_path / "voice-tmp").exists()
-    out = capsys.readouterr().out
+    # The socket open/close lines (304 diagnostics) may also print; the voice line carries timings only.
+    lines = [line for line in capsys.readouterr().out.splitlines() if not line.startswith("headset socket:")]
+    assert len(lines) == 1
     assert re.fullmatch(
-        r"voice ms wake_to_end=\d+ end_to_text=\d+ text_to_proposal=\d+ proposal_to_reply=\d+\n", out
+        r"voice ms wake_to_end=\d+ end_to_text=\d+ text_to_proposal=\d+ proposal_to_reply=\d+", lines[0]
     )
 
 
