@@ -161,6 +161,14 @@ For page work without weights or packages, run `ZEN_DETECTIONS=fake make brain`.
    close-up or 3 minutes in total. Say "cancel teaching" to stop.
 4. Check `GET /api/enrolments/{id}` with the same token. Once it says `learned`, the name appears
    on the third matching picture in a row. Use `"add_to_existing":true` to add more examples.
+5. When the item moves somewhere new and is found less well, teach it again there: say "this is
+   my charger" and answer "yes". The new close-ups are added to the old ones, up to 50 (5 teachings).
+
+**Setting the live cutoff from camera pictures.** The package's cutoff was chosen on catalogue
+photos. To choose one from your own camera, record labelled close-ups and run
+`python -m zen_glasses.evaluate.camera_cutoff` with `--write`; the package keeps its own number as
+`package_threshold`, and `--reset` puts it back. The steps are in
+[the task 315 quickstart](../specs/315-moved-item-app-fixes/quickstart.md).
 
 The close-ups stay on the laptop so the brain can rebuild the fingerprints if the model changes.
 See "Teaching requests" in [system §3.1](system.md#31-requests-rest).

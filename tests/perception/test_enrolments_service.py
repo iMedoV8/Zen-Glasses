@@ -8,6 +8,121 @@ from test_teaching import MID, set_view
 
 from zen_glasses.memory.store import MemoryStore
 
+FULL_BOTTLE = (
+    "Bottle already has 50 views, the most it can keep. Forget it and teach it again to start fresh."
+)
+
+
+def _saved_bottle(store, count):
+    from zen_glasses.perception.teaching import make_closeup
+
+    jpeg, _ = make_closeup(np.zeros((256, 256, 3), dtype=np.uint8))
+    return store.save_examples(
+        "Bottle", "bottle", None, [(jpeg, {"trained-key": ("trained", b"vector")})] * count
+    )
+
+
+def test_teach_start_item_full(tmp_path, teaching_pipeline, sharp_picture):
+    from zen_glasses.enrolment.items import ItemEnrolments
+    from zen_glasses.memory.store import ItemFull
+
+    pipeline, detector = teaching_pipeline
+    detector.boxes = [("bottle", MID)]
+
+    async def run(store, submit):
+        service = ItemEnrolments(pipeline, store, submit, clock=lambda: 0)
+        service.notify = statuses.append
+        try:
+            with pytest.raises(ItemFull) as error:
+                await service.start("bottle", "item", add_to_existing=True)
+            assert str(error.value) == FULL_BOTTLE
+            assert pipeline.process(sharp_picture).teaching is None
+            assert service.snapshot() is None
+            assert statuses == []
+        finally:
+            await service.close()
+
+    statuses = []
+    with MemoryStore(tmp_path) as store, ThreadPoolExecutor(max_workers=1) as executor:
+        item = _saved_bottle(store, 45)
+        asyncio.run(run(store, executor.submit))
+        assert store.view_count(item.id) == 45
+
+
+def test_teach_start_reports_item_filled_while_collecting(tmp_path, teaching_pipeline, sharp_picture):
+    from zen_glasses.enrolment.items import ItemEnrolments
+
+    pipeline, detector = teaching_pipeline
+    detector.boxes = [("bottle", MID)]
+
+    async def run(store, submit):
+        item = _saved_bottle(store, 40)
+        service = ItemEnrolments(pipeline, store, submit, clock=lambda: 0)
+        try:
+            started = await service.start(item.name, "item", add_to_existing=True)
+            jpeg = store.read_closeup(item.id, store.example_rows(item.id)[0]["closeup_path"])
+            assert jpeg is not None
+            store.save_examples(
+                item.name, item.kind, item.id, [(jpeg, {"trained-key": ("trained", b"vector")})]
+            )
+            for view in range(10):
+                set_view(pipeline, view)
+                service.picture(pipeline.process(sharp_picture).teaching)
+        finally:
+            await service.close()
+        result = service.get(started.id)
+        assert (result.status, result.message) == ("failed", FULL_BOTTLE)
+        assert store.view_count(item.id) == 41
+        assert all(len(model.gallery._entities) == 0 for model in pipeline.models.values())
+
+    with MemoryStore(tmp_path) as store, ThreadPoolExecutor(max_workers=1) as executor:
+        asyncio.run(run(store, executor.submit))
+
+
+def test_teach_no_retraining_new_views_match(tmp_path, teaching_pipeline, sharp_picture):
+    from zen_glasses.enrolment.items import ItemEnrolments
+
+    pipeline, detector = teaching_pipeline
+    detector.boxes = [("bottle", MID)]
+
+    async def run(store, submit):
+        finished = asyncio.Queue()
+        service = ItemEnrolments(pipeline, store, submit, clock=lambda: 0)
+        service.notify = lambda status: (
+            finished.put_nowait(status) if status.status in ("learned", "failed") else None
+        )
+
+        async def teach(views, *, add=False):
+            await service.start("Bottle", "item", add_to_existing=add)
+            for view in views:
+                set_view(pipeline, view)
+                service.picture(pipeline.process(sharp_picture).teaching)
+            result = await asyncio.wait_for(finished.get(), 3)
+            assert result.status == "learned"
+            return result.entity_id
+
+        try:
+            item_id = await teach(range(10))
+            set_view(pipeline, 12)
+            old_vectors = {}
+            for slot, model in pipeline.models.items():
+                old_vectors[slot] = model.gallery._vectors.copy()
+                _, score = model.gallery.best_match(model.embedder.values)
+                assert score < model.threshold
+
+            assert await teach(range(12, 22), add=True) == item_id
+            set_view(pipeline, 12)
+            for slot, model in pipeline.models.items():
+                assert len(model.gallery._vectors) == 20
+                np.testing.assert_array_equal(model.gallery._vectors[:10], old_vectors[slot])
+                match, score = model.gallery.best_match(model.embedder.values)
+                assert match == item_id and score > model.threshold
+        finally:
+            await service.close()
+
+    with MemoryStore(tmp_path) as store, ThreadPoolExecutor(max_workers=1) as executor:
+        asyncio.run(run(store, executor.submit))
+
 
 def test_teach_no_retraining_publishes_every_gallery_before_learned(
     tmp_path, teaching_pipeline, sharp_picture, monkeypatch

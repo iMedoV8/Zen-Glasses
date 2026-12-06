@@ -773,6 +773,39 @@ def _forget_url(entity_id):
     return f"/api/entities/{entity_id}"
 
 
+def test_forget_delete_all_views_from_every_teaching(reminder_brain):
+    from io import BytesIO
+
+    from PIL import Image
+
+    brain = reminder_brain
+    item_id = None
+    for color in ("red", "blue"):
+        jpeg = BytesIO()
+        Image.new("RGB", (256, 256), color).save(jpeg, "JPEG")
+        examples = [(jpeg.getvalue(), {"verified": ("trained", b"vector")})] * 10
+        item = brain.store.save_examples("Bottle", "bottle", item_id, examples)
+        item_id = item.id
+
+    rows = brain.store.example_rows(item.id)
+    paths = {brain.data / row["closeup_path"] for row in rows}
+    assert len(rows) == len(paths) == 20
+    assert all(path.is_file() for path in paths)
+    brain.build()
+
+    async def run():
+        async with brain.app.router.lifespan_context(brain.app), brain.client() as client:
+            report = await client.delete(_forget_url(item.id), params={"confirm": "true"}, headers=brain.auth)
+            assert report.status_code == 200
+            assert report.json()["files"] == {"deleted": 20, "missing": 0, "left": 0}
+            assert brain.store.get_entity(item.id) is None
+            assert brain.store.example_rows(item.id) == []
+            assert all(not path.exists() for path in paths)
+            assert not list(brain.data.glob("examples/*/*.jpg"))
+
+    asyncio.run(run())
+
+
 def _save_sighting(store, item, *others, now=None, session=None):
     from zen_glasses.memory.store import NewSession, SeenItem
 

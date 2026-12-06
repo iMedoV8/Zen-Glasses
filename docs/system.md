@@ -264,7 +264,11 @@ Send `{"name":"My charger","type":"item"}` to `POST /api/enrolments`. The reques
 `kind`, `track_id` and `add_to_existing`. A track ID selects a box in the connected headset's
 latest processed picture. Without a track, the brain picks the box of that kind nearest the centre.
 Without a kind, it uses the selected box's kind or the last word of the name with end punctuation removed.
-`add_to_existing: true` adds examples to an existing item and keeps its name and kind.
+`add_to_existing: true` adds examples to an existing item and keeps its name and kind. Earlier
+examples are never replaced. An item keeps at most 50 close-ups (5 teachings); a request that would
+pass 50 gives `VALIDATION_ERROR` (422) with a message saying to forget the item and teach it again.
+By voice or typing, "this is <name>" for an existing item asks "Add views from here? Say yes or no.";
+"yes" within 30 seconds adds examples, and anything else leaves the item as it was.
 
 To teach a person, send `{"name":"Sara","type":"person"}`. Leave out `kind`. A `track_id`
 selects a face in the latest headset picture. Without one, the brain picks the largest face

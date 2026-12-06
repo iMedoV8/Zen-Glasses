@@ -44,7 +44,7 @@ datasets/moved_item_live/<date>/
 ## Constitution Check
 
 - I (documents): the spec links tags, and proposes two wording changes in `docs/requirements.md` (`teach-start`, `train-threshold`) for the team lead. Decision 23 (the moved-item decisions) is not merged yet; flagged in the spec.
-- II (tests first): every task starts with a failing test. No test is deleted or weakened. No current voice test expects "already in use" for an item; the API's `NAME_TAKEN` tests stay unchanged, because the request keeps its behaviour.
+- II (tests first): every task starts with a failing test. No test is deleted or weakened. `tests/api/test_assistant_chat.py` expects "already in use" for an existing item with no detector kind. That test stays unchanged: the question is asked only for an item with a kind, because an item without one cannot take views (found by Codex while building T005). The API's `NAME_TAKEN` tests stay unchanged too.
 - III (honest experiments): the cutoff never sees the find room; CORe50 test sessions are refused; numbers come from saved files and a config; pretrained vs trained labelled in every row.
 - IV (privacy): see the table below. V (ladder first): no training time used. VI (simple): no new table, error code, dependency or page.
 

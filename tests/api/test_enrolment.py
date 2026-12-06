@@ -83,6 +83,26 @@ def error(response, code, status):
     assert response.json()["error"]["code"] == code
 
 
+def test_teach_start_api_item_full_returns_validation_error(tmp_path):
+    async def run(store):
+        jpeg = BytesIO()
+        Image.new("RGB", (256, 256)).save(jpeg, "JPEG")
+        store.save_examples(
+            "Bottle", "bottle", None, [(jpeg.getvalue(), {"verified": ("frozen", b"vector")})] * 50
+        )
+        session = EnrolmentSession(store)
+        async with session.app.router.lifespan_context(session.app), session.client:
+            response = await session.post(name="bottle", add_to_existing=True)
+            error(response, "VALIDATION_ERROR", 422)
+            assert response.json()["error"]["message"] == (
+                "Bottle already has 50 views, the most it can keep. "
+                "Forget it and teach it again to start fresh."
+            )
+
+    with MemoryStore(tmp_path) as store:
+        asyncio.run(run(store))
+
+
 def test_teach_start_api_checks_token_codes_names_and_track_inputs(tmp_path):
     async def run(store):
         session = EnrolmentSession(store)

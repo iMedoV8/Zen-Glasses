@@ -41,6 +41,7 @@ The wearer taught "my keys" on the desk. In the kitchen the app does not find th
 5. **Given** adding views fails or is cancelled, **Then** the item keeps exactly its old views, as for any failed teaching.
 6. **Given** a brain restart, **Then** the item comes back with all its views from every teaching.
 7. **Given** the name belongs to a person, **Then** the glasses still say the name is in use; an item never takes views under a person's name.
+8. **Given** an item with no detector kind (it cannot take views), **Then** the glasses answer as today, "That name is already in use.", and ask nothing.
 
 ---
 
