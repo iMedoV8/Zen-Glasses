@@ -96,16 +96,16 @@ The demo is **ready** when all 15 checks pass in two rehearsals in a row.
 
 | # | Chapter (about how long) | What goes in | Written by |
 |---|---|---|---|
-| 1 | Introduction (1 page) | The lookalike problem, the glasses, our contributions (training ladder, released dataset, working system), a preview of results | Screens worker, with the team lead |
+| 1 | Introduction (1 page) | The lookalike problem, the glasses, our contributions (training ladder, a moved-item evaluation on public data, working system), a preview of results | Screens worker, with the team lead |
 | 2 | Background (1.5 pages) | Instance retrieval and metric learning (contrastive, triplet, batch-hard, multi-similarity, ArcFace, SupCon); DINOv2; LoRA; fair evaluation (Musgrave et al. 2020); memory-aid glasses; phone-in-a-viewer headsets (Google Cardboard; the open-source CardboardXR project our headset view learned from; Orion Vision OS, whose fine-tuned head-camera hand model beat a general one, the same story as our ladder) | Team lead |
-| 3 | Data (3 pages) | SOP; Zen Lookalikes (rules, sessions, groups); headset clips; voice set; the cleaning pipeline with counts; splits and leak prevention; problems met; the datasheet | Data worker |
+| 3 | Data (3 pages) | SOP; CORe50, PODS and the room backgrounds (licences, splits by session, the person and face filter); why we used public data instead of recording our own (Decision 24); headset clips; voice set; the cleaning pipeline with counts; splits and leak prevention; problems met | Data worker |
 | 4 | The training ladder (5 pages) | The problem as metric learning; the model; rungs 0–8, one section each (what, why, settings, search space, cross-checks); the threshold; compute used. Code snippets: loss, sampler, mining, LoRA | Team lead |
 | 5 | The system (3 pages) | The big picture, recognition, memory and forget, reminders, teaching, faces, voice with backup rules, ask and memory answers through the cloud, the screens; trained by us vs pretrained vs cloud | Team lead and screens worker |
-| 6 | Evaluation and results (5 pages) | Opens with the headline comparison (untrained vs final on the headset clips); the targets and whether each was met; the protocol; ladder tables on the three test sets with intervals, paired differences, trained weights and time per picture; results by condition (group, session, small or cut-off items); the threshold table; losses and styles; the domain gap; the few-shot curve; live trials; voice word error rate and right-command rate (cloud vs simple rules); ask answers; speed | Data worker |
+| 6 | Evaluation and results (5 pages) | Opens with the headline comparison (untrained vs final on the headset clips); the targets and whether each was met; the protocol; ladder tables on the four test sets and the moved-item check with intervals, paired differences, trained weights and time per picture; results by condition (group, session, small or cut-off items); the threshold table; losses and styles; the domain gap; the few-shot curve; live trials; voice word error rate and right-command rate (cloud vs simple rules); ask answers; speed | Data worker |
 | 7 | Discussion (2 pages) | Answers to the research questions; mistakes; limitations (small own data, one team, pretrained and cloud parts); ethics and privacy, including what goes to the cloud | Everyone |
 | 8 | Conclusion (0.5 page) | Summary; future work | Screens worker |
 
-**Appendices:** requirements summary; configs and settings per rung; extra results; what we tell people before recording them; the Zen Lookalikes datasheet; the models table ([training and data §11](training-and-data.md#11-models-we-use-and-who-trained-them)); a statement of AI-assistant use and who did what.
+**Appendices:** requirements summary; configs and settings per rung; extra results; what we tell people before recording them; dataset descriptions for SOP, CORe50, PODS and the backgrounds; the models table ([training and data §11](training-and-data.md#11-models-we-use-and-who-trained-them)); a statement of AI-assistant use and who did what.
 
 ### 5.2 Figures and tables checklist
 
