@@ -58,7 +58,6 @@ flowchart LR
 - **Rung 7** adds the background swap and lamp colour casts in §2.4, as one version.
 - **Rung 8** trains on CORe50's 7 training sessions instead of Zen Lookalikes (§4), and is tuned on the moved-item check session. There is no leave-one-session-out, so the test sessions are never trained on. Positive pairs (pictures that should match) are the same object in different sessions.
 - **Which score is used where:** rung 6 runs choose their best epoch on SOP validation (as already planned); its winner and its blend are chosen by the average rule. Rung 7 and rung 8 runs choose their settings and best epoch by the average itself (`selection: mean`).
-- Until the code task for Decision 24 lands, `configs/rung7.yaml` and `configs/rung8.yaml` still name Zen Lookalikes; that task changes them.
 
 Rung 2 note: a linear probe classifies training classes. For retrieval on unseen classes, its input features are used with the probe's learned scaling, as in the prototype's baseline B. Rung 2 is reported on SOP with that caveat stated, and on the CORe50 moved-item check (known objects).
 

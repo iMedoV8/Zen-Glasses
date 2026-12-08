@@ -36,7 +36,7 @@ def test_data_no_leaks_core50_lists(tmp_path):
             for frame in reversed(range(12)):
                 Image.new("RGB", (8, 8)).save(folder / f"C_{session:02}_{obj:02}_{frame:03}.png")
 
-    write_lists(data, out, object_count=3)
+    write_lists(data, out, object_count=3, finds_face=lambda *a: False)
     lists = {name: (out / f"{name}.txt").read_text().splitlines() for name in draw_sessions()}
     for name, rows in lists.items():
         assert rows == sorted(set(rows))
@@ -53,13 +53,13 @@ def test_data_no_leaks_core50_lists(tmp_path):
     assert train & teach
     assert (train | teach).isdisjoint(check | test) and check.isdisjoint(test)
     with pytest.raises(FileExistsError, match="train.txt"):
-        write_lists(data, out, object_count=3)
+        write_lists(data, out, object_count=3, finds_face=lambda *a: False)
     assert (out / "train.txt").read_text().splitlines() == lists["train"]
 
     missing = tmp_path / "missing"
     (data / "s1" / "o3").rename(data / "wrong")
     with pytest.raises(FileNotFoundError, match="s1/o3"):
-        write_lists(data, missing, object_count=3)
+        write_lists(data, missing, object_count=3, finds_face=lambda *a: False)
     assert not list(missing.glob("*.txt"))
 
 
@@ -71,3 +71,25 @@ def test_data_no_leaks_core50_object_label_and_session(tmp_path):
     source.write_text("s11/o50/C_11_50_001.png\n")
     (crop,) = read_split_file(source, tmp_path, "core50_object")
     assert (crop.path, crop.object_id, crop.session) == (picture, "o50", "s11")
+
+
+def test_data_public_sets_core50_lists_leave_out_faces(tmp_path):
+    from zen_glasses.data.core50 import write_lists
+
+    data, out = tmp_path / "data", tmp_path / "lists"
+    for session in range(1, 12):
+        folder = data / f"s{session}" / "o1"
+        folder.mkdir(parents=True)
+        for frame in range(12):
+            Image.new("RGB", (8, 8)).save(folder / f"C_{session:02}_01_{frame:03}.png")
+
+    def finds_face(path, picture):
+        if path.name == "C_01_01_005.png":
+            raise RuntimeError("check failed")
+        return path.name == "C_01_01_000.png"
+
+    write_lists(data, out, object_count=1, finds_face=finds_face)
+    train = (out / "train.txt").read_text().splitlines()
+    assert "s1/o1/C_01_01_000.png" not in train and "s1/o1/C_01_01_005.png" not in train
+    assert "s1/o1/C_01_01_010.png" in train
+    assert json.loads((out / "face_check.json").read_text()) == {"dropped_face": 1, "dropped_failed": 1}

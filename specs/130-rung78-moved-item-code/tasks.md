@@ -65,3 +65,24 @@ Not changed, with the reason:
 - The final-scoring command and the exported app gallery do not yet use `splits.gallery`: final scoring of CORe50 and PODS is a later task.
 - The search log names the trial score `recall_at_1` even when it is the average (`selection: mean`); a label only.
 - PODS lists placed elsewhere and pointed at the PODS folder with another label rule: configs accept no PODS label rule, so this needs a hand-made config; not guarded further.
+
+## Second Codex review (8 December 2026, after 11:37, read-only, on `2be149c`)
+
+Codex confirmed: the seed-0 draw (check s9, teach s11, test s3/s7/s10), the blend maths and file-only DINOv3 load, the LoRA merge formula, the background mask, probabilities and lamp gains, the person and face filter's drop-on-failure, unchanged rung 5/6 requests, and the first review's run-record and `selection: val` fixes.
+
+Fixed:
+- A config may not use the test list as its `train`, `gallery` or `val` (before, only search and `extra_val` were guarded).
+- CORe50 lists named `train/teach/check/test.txt` may hold only their own sessions from the seed-0 draw; hard-linked pictures are refused too; the moved-item command requires the gallery from the teaching session and queries from the check session.
+- Rung 8 refuses leave-one-session-out as well as product folds.
+- No search, local or on SageMaker, may tune augmentation settings ("not searched", §2.4).
+- Rung 7's product folds report SOP validation only (§3.2), without the moved-item check.
+- CORe50 lists now leave out any chosen picture where YuNet finds a face or whose check fails (§4 says such pictures are removed); counts go to `face_check.json`.
+- The background edge share counts each border pixel once; the LoRA merge keeps the layer's precision; stale and imprecise document lines fixed.
+
+Not changed, with the reason:
+- Planted files (a test picture committed under `src/` or `configs/`, a PODS picture renamed into `datasets/backgrounds/`): this needs someone to commit or hand-place data on purpose; `tests/test_repo_hygiene.py` already blocks pictures in git, the backgrounds are reviewed by hand, and every package archive is bound by its SHA-256 to the manifest the team lead approves.
+- Binding `kept.txt` to photo hashes: same reason (photos replaced by hand after the review); a follow-up if wanted.
+- A local (non-SageMaker) rung 6 run records no starting-weights hash, so its blend cannot compare one; rung 6 runs come from SageMaker, which records it.
+- Rung 8's SOP `extra_val` list hash is not recorded; rung 8's SOP number comes from its own `scores.json`, not a recomputation.
+- Saved scores are rounded to 4 decimals; different Recall@1 values on SOP validation differ by more than that, so rounding cannot change a winner.
+- PODS output folder as a link, and the face check on CORe50 test-session pictures (it only looks for faces, it scores nothing).

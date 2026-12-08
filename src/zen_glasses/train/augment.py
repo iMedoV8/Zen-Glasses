@@ -178,12 +178,13 @@ class Backgrounds:
 def background_mask(picture: np.ndarray, border: float, white: int) -> np.ndarray | None:
     """The near-white area joined to the border, or None when under `border` of the border is white."""
     near = np.all(picture >= white, axis=2)
-    ring = np.concatenate([near[0], near[-1], near[1:-1, 0], near[1:-1, -1]])
-    if ring.mean() < border:
+    edge = np.zeros(near.shape, dtype=bool)  # each border pixel once, even for a 1-pixel-wide picture
+    edge[[0, -1], :] = True
+    edge[:, [0, -1]] = True
+    if near[edge].mean() < border:
         return None
     _, labels = cv2.connectedComponents(near.astype(np.uint8), connectivity=4)
-    ring_labels = np.concatenate([labels[0], labels[-1], labels[1:-1, 0], labels[1:-1, -1]])
-    touching = np.unique(ring_labels[ring])
+    touching = np.unique(labels[edge & near])
     return np.isin(labels, touching) & near
 
 

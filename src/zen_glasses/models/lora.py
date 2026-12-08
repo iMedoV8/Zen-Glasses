@@ -56,12 +56,18 @@ def merge_lora(backbone: nn.Module) -> int:
         layer = block.attn.qkv
         if not isinstance(layer, LoRALinear):
             continue
-        plain = nn.Linear(layer.in_features, layer.out_features, bias=layer.base.bias is not None)
+        base = layer.base.weight
+        plain = nn.Linear(
+            layer.in_features,
+            layer.out_features,
+            bias=layer.base.bias is not None,
+            device=base.device,
+            dtype=base.dtype,
+        )
         with torch.no_grad():
             plain.weight.copy_(layer.base.weight + layer.scale * (layer.lora_b @ layer.lora_a))
             if layer.base.bias is not None:
                 plain.bias.copy_(layer.base.bias)
-        plain.to(layer.base.weight.device, layer.base.weight.dtype)
         plain.requires_grad_(False)
         block.attn.qkv = plain
         merged += 1

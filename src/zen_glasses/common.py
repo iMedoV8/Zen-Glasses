@@ -111,8 +111,9 @@ def check_config(cfg: dict) -> None:
             continue
         if not isinstance(split, list) or any(not isinstance(s, str) or not s for s in split):
             raise ConfigError(f"splits.{name}: expected a file path or a list of sessions")
-    if "gallery" in splits and _is_test_split(splits["gallery"], splits.get("test")):
-        raise ConfigError("train-tune-on-validation: splits.gallery may not be a test split")
+    for name in ("train", "gallery", "val"):
+        if name in splits and "test" in splits and _is_test_split(splits[name], splits["test"]):
+            raise ConfigError(f"train-tune-on-validation: splits.{name} may not be a test split")
     if "label_rule" in cfg or any(isinstance(split, str) for split in splits.values()):
         if cfg.get("label_rule") not in LABEL_RULES:
             raise ConfigError(f"label_rule: expected {' or '.join(LABEL_RULES)} for split files")
@@ -249,6 +250,10 @@ def _check_search(search, test_split=None) -> None:
     for name, entry in space.items():
         if not isinstance(name, str) or not all(name.split(".")):
             raise ConfigError("search.space: expected dotted setting keys")
+        if "augment" in name:
+            raise ConfigError(
+                f"search.space.{name}: augmentation settings are fixed before a run, not searched"
+            )
         _check_search_entry(entry, f"search.space.{name}")
 
 

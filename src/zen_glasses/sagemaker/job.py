@@ -127,7 +127,9 @@ def validate_config(config: str | Path, mode: str) -> dict:
             first, dot, rest = name.partition(".")
             setting = rest if first == "training" and dot else name
             # Decision 24: the augmentation values are fixed before the run, never searched.
-            if setting.split(".")[0] == "augment_params" or name.startswith("training.augment"):
+            if rung in (7, 8) and (
+                setting.split(".")[0] == "augment_params" or name.startswith("training.augment")
+            ):
                 raise ConfigError(f"Search cannot override {name} in a SageMaker job.")
             if setting == "mixed_precision" or (
                 setting.split(".")[0] not in training and not (first == "model" and dot)

@@ -194,3 +194,13 @@ def test_train_ladder_legacy_head_camera_keeps_pixels_and_draws():
     torch.manual_seed(929)
     assert torch.equal(head_camera_transform(32, {})(picture), expected)
     assert torch.equal(torch.get_rng_state(), state)
+
+
+def test_train_ladder_background_border_counts_each_pixel_once():
+    import numpy as np
+
+    from zen_glasses.train.augment import background_mask
+
+    column = np.full((8, 1, 3), 255, dtype=np.uint8)
+    column[-1] = 0  # 7 of 8 border pixels are white: 87.5%, under 90%
+    assert background_mask(column, 0.9, 240) is None

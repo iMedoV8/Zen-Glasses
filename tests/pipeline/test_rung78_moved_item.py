@@ -62,7 +62,7 @@ def world(tmp_path, monkeypatch):
     )
     sop_lists.mkdir()
     _core50(core, rng)
-    write_lists(core, core_lists, object_count=3)
+    write_lists(core, core_lists, object_count=3, finds_face=lambda *a: False)
     _sop(sop, sop_lists, rng)
     return {
         "tmp": tmp_path,
@@ -278,3 +278,80 @@ def test_train_evaluate_moved_item_reads_sop_from_this_laptop(world):
             check=lists / "check.txt",
             sop_dir=world["sop"],
         )
+
+
+def test_data_no_leaks_core50_lists_keep_their_sessions(world, tmp_path):
+    from zen_glasses.data.splits import read_split_file
+
+    lists = world["core_lists"]
+    swapped = tmp_path / "teach.txt"
+    swapped.write_text((lists / "check.txt").read_text())
+    with pytest.raises(ValueError, match="does not belong in teach.txt"):
+        read_split_file(swapped, world["core"], "core50_object")
+    picture = world["core"] / "s1/o1/C_01_01_000.png"
+    (world["core"] / "s1/o1/hard.png").hardlink_to(picture)
+    linked = tmp_path / "other.txt"
+    linked.write_text("s1/o1/hard.png\n")
+    with pytest.raises(ValueError, match="hard links"):
+        read_split_file(linked, world["core"], "core50_object")
+
+
+def test_train_evaluate_moved_item_needs_the_teach_and_check_sessions(world, tmp_path):
+    from zen_glasses.data.splits import read_split_file  # noqa: F401 - same reader as training
+
+    lists = world["core_lists"]
+    gallery = tmp_path / "gallery.txt"
+    gallery.write_text((lists / "check.txt").read_text())
+    queries = tmp_path / "queries.txt"
+    queries.write_text((lists / "teach.txt").read_text())
+    with pytest.raises(ValueError, match="teaching session"):
+        moved_item.score_moved_item(None, 32, "cpu", data_dir=world["core"], teach=gallery, check=queries)
+
+
+def test_train_ladder_rung8_has_no_leave_one_session_out(world):
+    cfg = _rung8(world)
+    cfg["search"] = {
+        "trials": 1,
+        "epochs": 1,
+        "seed": 0,
+        "split": "val",
+        "loso_sessions": ["s1", "s2"],
+        "space": {"lr.head": {"type": "log_float", "low": 1e-5, "high": 1e-3}},
+    }
+    with pytest.raises(ConfigError, match="leave-one-session-out"):
+        run_mode(cfg, "loso")
+
+
+def test_train_tune_on_validation_main_splits_refuse_the_test_list(world):
+    raw = yaml.safe_load((ROOT / "configs/rung8.yaml").read_text())
+    raw["splits"]["val"] = raw["splits"]["test"]
+    path = world["tmp"] / "bad.yaml"
+    path.write_text(yaml.safe_dump(raw))
+    with pytest.raises(ConfigError, match=r"splits\.val may not be a test split"):
+        load_config(path)
+    raw = yaml.safe_load((ROOT / "configs/rung7.yaml").read_text())
+    raw["search"]["space"]["training.augment_params.background_p"] = {
+        "type": "float",
+        "low": 0.1,
+        "high": 0.9,
+    }
+    path.write_text(yaml.safe_dump(raw))
+    with pytest.raises(ConfigError, match="not searched"):
+        load_config(path)
+
+
+def test_train_ladder_rung7_folds_report_sop_only(world, monkeypatch):
+    from zen_glasses.train import search
+
+    seen = []
+
+    def fake_train(cfg, folder, crops=None):
+        seen.append(cfg)
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder, 0.5
+
+    monkeypatch.setattr(search, "_train_and_score", fake_train)
+    cfg = _rung7(world)
+    cfg["run_dir"] = str(world["tmp"] / "rung7")
+    run_mode(cfg, "folds")
+    assert seen and all("extra_val" not in c and "selection" not in c for c in seen)

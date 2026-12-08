@@ -7,6 +7,16 @@ from zen_glasses.common import Crop
 CORE50_TEST_SESSIONS = ("s3", "s7", "s10")
 
 
+def _core50_role_sessions(list_name: str):
+    """The sessions a CORe50 list of this name may hold, from the committed seed-0 draw."""
+    from zen_glasses.data.core50 import draw_sessions
+
+    role = {"train.txt": "train", "teach.txt": "teach", "check.txt": "check", "test.txt": "test"}.get(
+        list_name
+    )
+    return None if role is None else set(draw_sessions(0)[role])
+
+
 def read_split_file(path: Path, data_dir: Path, label_rule: str) -> list[Crop]:
     """List the pictures of a split file with their labels.
 
@@ -39,6 +49,13 @@ def read_split_file(path: Path, data_dir: Path, label_rule: str) -> list[Crop]:
                 raise ValueError(f"{path}: lists a picture from CORe50 test session {session}")
             if any(part.is_symlink() for part in (picture, picture.parent, picture.parent.parent)):
                 raise ValueError(f"{path}: CORe50 pictures may not be links: {line}")
+            if picture.stat().st_nlink != 1:
+                raise ValueError(f"{path}: CORe50 pictures may not be hard links: {line}")
+            allowed = _core50_role_sessions(path.name)
+            if allowed is not None and session not in allowed:
+                raise ValueError(
+                    f"{path}: session {session} does not belong in {path.name} (Decision 24 draw)"
+                )
             crops.append(Crop(picture, relative.parts[1], session))
         elif label_rule == "pods_object":
             crops.append(Crop(picture, relative.parts[-2], path.stem))

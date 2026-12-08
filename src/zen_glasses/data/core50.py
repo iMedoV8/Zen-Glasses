@@ -8,6 +8,8 @@ drawn with seed 0, is the teaching session whose pictures form the gallery.
 Each object has about 300 near-identical frames per session, so (the team lead's choice, 8
 December 2026) the lists keep every 5th frame, and the gallery keeps 10 evenly spaced frames per
 object. The lists are written once, after the download, and never edited (a change makes v2).
+CORe50 shows hands, not faces, but every chosen picture still goes through the YuNet face check
+(training and data section 4): a picture with a face, or whose check fails, is left out.
 
     uv run python -m zen_glasses.data.core50 --write-lists
 """
@@ -19,6 +21,7 @@ import re
 from pathlib import Path
 
 import numpy as np
+from PIL import Image
 
 from zen_glasses.common import IMAGE_EXTS, ROOT
 
@@ -69,10 +72,33 @@ def evenly_spaced(frames: list[Path], count: int = GALLERY_FRAMES) -> list[Path]
     return [frames[i] for i in picks]
 
 
-def build_lists(data_dir: Path, *, object_count: int = OBJECT_COUNT, seed: int = 0) -> dict[str, list[str]]:
-    """The four lists as relative posix paths, sorted. Fails if a folder is missing."""
+def _without_faces(frames, finds_face, faces):
+    kept = []
+    for frame in frames:
+        try:
+            with Image.open(frame) as picture:
+                found = finds_face(frame, picture.convert("RGB"))
+        except Exception:  # noqa: BLE001 - A picture whose check cannot run is left out (deny).
+            faces["dropped_failed"] += 1
+            continue
+        if found:
+            faces["dropped_face"] += 1
+            continue
+        kept.append(frame)
+    return kept
+
+
+def build_lists(
+    data_dir: Path, *, finds_face, object_count: int = OBJECT_COUNT, seed: int = 0, faces: dict | None = None
+) -> dict[str, list[str]]:
+    """The four lists as relative posix paths, sorted. Fails if a folder is missing.
+
+    finds_face(path, picture) -> bool checks each chosen picture; one with a face is left out.
+    """
     data_dir = Path(data_dir)
     draw = draw_sessions(seed)
+    faces = faces if faces is not None else {}
+    faces.update(dropped_face=0, dropped_failed=0)
     lists = {}
     for name in LISTS:
         rows = []
@@ -84,7 +110,10 @@ def build_lists(data_dir: Path, *, object_count: int = OBJECT_COUNT, seed: int =
                 frames = _sorted_frames(folder)
                 if not frames:
                     raise FileNotFoundError(f"CORe50 folder has no pictures: {session}/o{obj}")
-                chosen = evenly_spaced(frames) if name == "teach" else every_fifth(frames)
+                if name == "teach":
+                    chosen = evenly_spaced(_without_faces(frames, finds_face, faces))
+                else:
+                    chosen = _without_faces(every_fifth(frames), finds_face, faces)
                 rows += [p.relative_to(data_dir).as_posix() for p in chosen]
         lists[name] = sorted(rows)
     check_no_leaks(lists)
@@ -111,16 +140,27 @@ def check_no_leaks(lists: dict[str, list[str]]) -> None:
         raise ValueError("data-no-leaks: the check session appears in another list")
 
 
-def write_lists(data_dir: Path, out: Path, *, object_count: int = OBJECT_COUNT, seed: int = 0) -> dict:
-    """Write train/teach/check/test.txt into out. Refuses to overwrite any of them."""
+def write_lists(
+    data_dir: Path, out: Path, *, finds_face=None, object_count: int = OBJECT_COUNT, seed: int = 0
+) -> dict:
+    """Write train/teach/check/test.txt and face_check.json into out. Refuses to overwrite a list.
+
+    Without finds_face, the checked YuNet model is loaded; if it fails its check, nothing is written.
+    """
     out = Path(out)
     for name in LISTS:
         if (out / f"{name}.txt").exists():
             raise FileExistsError(f"{out / f'{name}.txt'} exists; split lists are never edited (make v2)")
-    lists = build_lists(data_dir, object_count=object_count, seed=seed)
+    if finds_face is None:
+        from zen_glasses.data.backgrounds import load_face_check
+
+        finds_face = load_face_check()
+    faces: dict = {}
+    lists = build_lists(data_dir, finds_face=finds_face, object_count=object_count, seed=seed, faces=faces)
     out.mkdir(parents=True, exist_ok=True)
     for name in LISTS:
         (out / f"{name}.txt").write_text("".join(f"{row}\n" for row in lists[name]), encoding="utf-8")
+    (out / "face_check.json").write_text(json.dumps(faces, indent=2) + "\n", encoding="utf-8")
     return {name: len(rows) for name, rows in lists.items()}
 
 

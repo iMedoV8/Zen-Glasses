@@ -20,7 +20,7 @@ from pathlib import Path
 import numpy as np
 
 from zen_glasses import common
-from zen_glasses.data.core50 import DATA_DIR, SPLIT_DIR, TEST_SESSIONS
+from zen_glasses.data.core50 import DATA_DIR, SPLIT_DIR, TEST_SESSIONS, draw_sessions
 from zen_glasses.data.splits import read_split_file
 from zen_glasses.evaluate.intervals import bootstrap_intervals
 from zen_glasses.evaluate.metrics import recall_at_k_leave_one_out
@@ -56,6 +56,13 @@ def score_moved_item(model, image_size, device, *, data_dir=DATA_DIR, teach=TEAC
     queries = read_split_file(check, data_dir, "core50_object")
     if {c.path for c in gallery_crops} & {c.path for c in queries}:
         raise ValueError("The gallery contains query pictures.")
+    draw = draw_sessions(0)
+    if {c.session for c in gallery_crops} != set(draw["teach"]) or {c.session for c in queries} != set(
+        draw["check"]
+    ):
+        raise ValueError(
+            "The gallery must come from the teaching session and the queries from the check session."
+        )
     memory = common.embed_images(model, [c.path for c in gallery_crops], image_size, device)
     embeddings = common.embed_images(model, [c.path for c in queries], image_size, device)
     labels = [c.object_id for c in queries]
