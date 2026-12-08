@@ -16,6 +16,14 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 _SPLITS = ("splits/sop_v1/train.txt", "splits/sop_v1/val.txt")
+# Rungs 7 and 8: carried when the commit has them (bootstrap.OPTIONAL_CODE_FILES); never a test list.
+_OPTIONAL_SPLITS = (
+    "splits/backgrounds_v1/kept.txt",
+    "splits/core50_v1/check.txt",
+    "splits/core50_v1/sessions.json",
+    "splits/core50_v1/teach.txt",
+    "splits/core50_v1/train.txt",
+)
 _BOOTSTRAP = "src/zen_glasses/sagemaker/bootstrap.py"
 _PRUNED = ("torch", "torchvision", "clip", "ultralytics", "streamlit", "fastapi", "uvicorn", "websockets")
 
@@ -146,8 +154,23 @@ def build_code_package(repo: Path, commit: str, out: Path, requirements: str) ->
     """Archive only the committed code, config and two approved split lists."""
     _check_commit(repo, commit)
     out = Path(out)
+    listed = _git(
+        repo, "ls-tree", "-r", "--name-only", commit, "--", *_OPTIONAL_SPLITS, stdout=subprocess.PIPE
+    )
+    optional = [name for name in _OPTIONAL_SPLITS if name in listed.stdout.decode().splitlines()]
     with _staging(out) as folder, tempfile.TemporaryFile() as source:
-        _git(repo, "archive", "--format=tar", commit, "--", "configs", "src", *_SPLITS, stdout=source)
+        _git(
+            repo,
+            "archive",
+            "--format=tar",
+            commit,
+            "--",
+            "configs",
+            "src",
+            *_SPLITS,
+            *optional,
+            stdout=source,
+        )
         source.seek(0)
         generated = {"COMMIT": (commit + "\n").encode(), "requirements.txt": requirements.encode()}
         files = []
@@ -273,5 +296,97 @@ def build_picture_package(
                 archive.close()
         identity = _manifest(
             folder, kind="pictures", archives=[_file_entry(path) for path in archives], files=files
+        )
+    return Package(out, identity)
+
+
+_CORE50_PREFIX = "datasets/core50/core50_128x128/"
+_BACKGROUNDS_PREFIX = "datasets/backgrounds/"
+_CHECKPOINT = "runs/rung7/best.pt"
+
+
+def _list_names(split):
+    """Relative picture paths from one list, refusing test lists, PODS and unsafe paths."""
+    split = Path(split)
+    if split.name == "test.txt" or "pods" in str(split).lower():
+        raise ValueError("The extra package cannot use a test list or PODS.")
+    info = split.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise ValueError("Split lists must be unlinked regular files.")
+    names = []
+    for line in split.read_text(encoding="utf-8").splitlines():
+        if not (line := line.strip()):
+            continue
+        path = PurePosixPath(line)
+        if (
+            not path.parts
+            or path.is_absolute()
+            or ".." in path.parts
+            or "\\" in line
+            or PureWindowsPath(line).drive
+        ):
+            raise ValueError(f"Expected a relative picture path: {line!r}")
+        names.append(path.as_posix())
+    if len(names) != len(set(names)):
+        raise ValueError(f"Duplicate picture in {split.name}")
+    return names
+
+
+def build_extra_package(
+    core50_dir: Path,
+    backgrounds_dir: Path,
+    core50_lists: list[Path],
+    kept_list: Path,
+    out: Path,
+    *,
+    init_checkpoint: Path | None = None,
+    max_archive_bytes: int = 50_000_000,
+) -> Package:
+    """Rungs 7 and 8 (Decision 24): CORe50's training, teaching and check pictures, the kept
+    backgrounds, and optionally rung 7's best.pt. Never a CORe50 test session or PODS."""
+    from zen_glasses.sagemaker.bootstrap import extra_name_ok
+
+    out = Path(out)
+    if max_archive_bytes <= 0:
+        raise ValueError("The archive size limit must be positive.")
+    # The teaching pictures are also training pictures, so the lists may share names.
+    members = {}
+    for split in core50_lists:
+        for name in _list_names(split):
+            members[_CORE50_PREFIX + name] = (Path(core50_dir), name)
+    for name in _list_names(kept_list):
+        members[_BACKGROUNDS_PREFIX + name] = (Path(backgrounds_dir), name)
+    if init_checkpoint is not None:
+        checkpoint = Path(init_checkpoint)
+        if checkpoint.name != "best.pt":
+            raise ValueError("The rung 7 checkpoint must be a best.pt file.")
+        members[_CHECKPOINT] = (checkpoint.parent, checkpoint.name)
+    bad = sorted(name for name in members if not extra_name_ok(name))
+    if bad:
+        raise ValueError(
+            f"The extra package may not hold {bad[0]} (a CORe50 test session, PODS or other data)."
+        )
+    with _staging(out) as folder:
+        archives, files = [], []
+        archive = None
+        try:
+            for name in sorted(members):
+                root, relative = members[name]
+                with _open_picture(root, relative) as (file, size):
+                    member = _tar_member(name, size)
+                    cost = len(member.tobuf()) + _round_up(size, tarfile.BLOCKSIZE)
+                    if archive is not None and _archive_size(archive.offset + cost) > max_archive_bytes:
+                        archive.close()
+                        archive = None
+                    if archive is None:
+                        path = folder / f"extra-{len(archives):03}.tar"
+                        archives.append(path)
+                        archive = tarfile.open(path, "w")
+                    files.append(_add(archive, member, file))
+        finally:
+            if archive is not None:
+                archive.close()
+        identity = _manifest(
+            folder, kind="extra", archives=[_file_entry(path) for path in archives], files=files
         )
     return Package(out, identity)

@@ -1,5 +1,6 @@
 """Run the existing training commands with checked weights and cloud run records."""
 
+import argparse
 import os
 from pathlib import Path, PureWindowsPath
 
@@ -8,13 +9,71 @@ import torch
 from zen_glasses import common
 from zen_glasses.common import ConfigError, load_config
 from zen_glasses.models.backbones import BACKBONES
-from zen_glasses.sagemaker.bootstrap import JOB_OPTIONS, JobParser, _check_arguments, atomic_json
+from zen_glasses.sagemaker.bootstrap import (
+    EXTRA_OPTION,
+    JOB_OPTIONS,
+    JobParser,
+    _check_arguments,
+    atomic_json,
+)
 from zen_glasses.train.records import git_commit
 from zen_glasses.train.runner import train
 from zen_glasses.train.search import run_mode
 
 _SOP_SPLITS = {name: f"splits/sop_v1/{name}.txt" for name in ("train", "val", "test")}
 _WEIGHTS_FILENAME = "model.safetensors"
+# Rungs 7 and 8 (Decision 24): exactly these data settings, so a job can never name other data.
+_CORE50_DIR = "datasets/core50/core50_128x128"
+_BACKGROUNDS = {"data_dir": "datasets/backgrounds", "list": "splits/backgrounds_v1/kept.txt"}
+_MOVED_ITEM = {
+    "name": "core50_moved",
+    "data_dir": _CORE50_DIR,
+    "splits": {"train": "splits/core50_v1/teach.txt", "val": "splits/core50_v1/check.txt"},
+    "eval_protocol": "gallery",
+    "label_rule": "core50_object",
+}
+_SOP_VAL = {
+    "name": "sop_val",
+    "data_dir": "datasets/sop",
+    "splits": {"val": "splits/sop_v1/val.txt"},
+    "eval_protocol": "leave_one_out",
+    "label_rule": "sop_product",
+}
+_CORE50_SPLITS = {
+    "train": "splits/core50_v1/train.txt",
+    "gallery": "splits/core50_v1/teach.txt",
+    "val": "splits/core50_v1/check.txt",
+    "test": "splits/core50_v1/test.txt",
+}
+_RUNG_MODES = {7: ("train", "search", "folds", "seeds"), 8: ("train", "search", "seeds")}
+
+
+def needs_extra_package(config: str | Path) -> bool:
+    """Rungs 7 and 8 read CORe50 and the backgrounds from the extra package."""
+    path = (common.ROOT / config).resolve()
+    return path in (common.ROOT / "configs/rung7.yaml", common.ROOT / "configs/rung8.yaml")
+
+
+def _check_rung78(cfg: dict, raw: dict, rung: int) -> None:
+    """Rung 7 trains on SOP with the moved-item check; rung 8 on CORe50 from rung 7's model."""
+    if raw.get("selection") != "mean":
+        raise ConfigError("Rung 7 and 8 jobs choose by the average (selection: mean).")
+    if cfg["training"].get("augment_params", {}).get("backgrounds") != _BACKGROUNDS:
+        raise ConfigError("Rung 7 and 8 jobs need the kept backgrounds list in datasets/backgrounds.")
+    if rung == 7:
+        if raw.get("extra_val") != _MOVED_ITEM or "init_from" in raw:
+            raise ConfigError("Rung 7 jobs need exactly the moved-item check and no init_from.")
+        if cfg["splits"] != _SOP_SPLITS or Path(cfg["data_dir"]) != common.ROOT / "datasets/sop":
+            raise ConfigError("Rung 7 jobs need the sop_v1 splits and datasets/sop.")
+    else:
+        if raw.get("extra_val") != _SOP_VAL or raw.get("init_from") != "runs/rung7":
+            raise ConfigError("Rung 8 jobs need SOP validation as extra_val and init_from: runs/rung7.")
+        if (
+            cfg["splits"] != _CORE50_SPLITS
+            or Path(cfg["data_dir"]) != common.ROOT / _CORE50_DIR
+            or cfg.get("label_rule") != "core50_object"
+        ):
+            raise ConfigError("Rung 8 jobs need the core50_v1 lists and the CORe50 folder.")
 
 
 def validate_config(config: str | Path, mode: str) -> dict:
@@ -23,6 +82,10 @@ def validate_config(config: str | Path, mode: str) -> dict:
     configs = common.ROOT / "configs"
     if path == configs / "rung4_tuned.yaml" and mode == "seeds":
         rung = 4
+    elif path in (configs / "rung7.yaml", configs / "rung8.yaml"):
+        rung = int(path.stem[-1])
+        if mode not in _RUNG_MODES[rung]:
+            raise ConfigError(f"Rung {rung} jobs allow only {', '.join(_RUNG_MODES[rung])}.")
     elif (
         path.parent in (configs / "rung5", configs / "rung6")
         and path.suffix == ".yaml"
@@ -30,15 +93,20 @@ def validate_config(config: str | Path, mode: str) -> dict:
     ):
         rung = int(path.parent.name[-1])
     else:
-        raise ConfigError("Config and mode must be rung 4 tuned seeds or a rung 5 or 6 job.")
+        raise ConfigError("Config and mode must be rung 4 tuned seeds or a rung 5, 6, 7 or 8 job.")
 
     cfg = load_config(path)
     if cfg.get("rung") != rung or cfg.get("method") != "fine_tune":
         raise ConfigError("The config needs its folder's rung and method: fine_tune.")
-    if "extra_val" in cfg or "init_from" in cfg:
-        raise ConfigError("SageMaker configs cannot use extra_val or init_from.")
-    if cfg["splits"] != _SOP_SPLITS or Path(cfg["data_dir"]) != common.ROOT / "datasets/sop":
-        raise ConfigError("SageMaker configs need the sop_v1 splits and datasets/sop.")
+    if rung in (7, 8):
+        import yaml
+
+        _check_rung78(cfg, yaml.safe_load(path.read_text(encoding="utf-8")), rung)
+    else:
+        if "extra_val" in cfg or "init_from" in cfg or "selection" in cfg:
+            raise ConfigError("SageMaker configs cannot use extra_val or init_from.")
+        if cfg["splits"] != _SOP_SPLITS or Path(cfg["data_dir"]) != common.ROOT / "datasets/sop":
+            raise ConfigError("SageMaker configs need the sop_v1 splits and datasets/sop.")
     if cfg["backbone"] != {"name": "dinov3_small", "pretrained": True}:
         raise ConfigError("SageMaker configs need pretrained dinov3_small.")
     training = cfg["training"]
@@ -126,9 +194,15 @@ def main(argv: list[str] | None = None) -> int:
     for option in JOB_OPTIONS:
         parser.add_argument(f"--{option}", required=True)
     parser.add_argument("--checkpoints", required=True)
+    parser.add_argument(f"--{EXTRA_OPTION}", default=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     _check_arguments(vars(args))
     cfg = validate_config(args.config, args.mode)
+    extra_sha256 = vars(args).get("extra_sha256")
+    if needs_extra_package(args.config) != (extra_sha256 is not None):
+        raise ValueError("Rung 7 and 8 jobs, and only they, need the extra package.")
+    if (common.ROOT / "splits/core50_v1/test.txt").exists() or (common.ROOT / "splits/pods_v1").exists():
+        raise ValueError("The job folder must not contain CORe50's test list or PODS.")
     if git_commit(common.ROOT) != args.commit:
         raise ValueError("The packaged commit differs from the job settings.")
     cloud = {
@@ -138,6 +212,7 @@ def main(argv: list[str] | None = None) -> int:
         "starting_weights": _verify_weights(args.weights_sha256),
         "code_sha256": args.code_sha256,
         "pictures_sha256": args.pictures_sha256,
+        **({"extra_sha256": extra_sha256} if extra_sha256 else {}),
     }
     checkpoints = Path(args.checkpoints).resolve()
     run_dir = checkpoints / "runs" / cfg["run_name"]

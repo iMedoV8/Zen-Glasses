@@ -18,7 +18,13 @@ from pathlib import Path
 
 from zen_glasses.sagemaker import packages
 from zen_glasses.sagemaker.aws import MAX_PUT_BYTES, Aws, AwsError, Object, checksum, subprocess_runner
-from zen_glasses.sagemaker.bootstrap import BOOTSTRAP_SOURCE, CODE_FILES, _entries
+from zen_glasses.sagemaker.bootstrap import (
+    BOOTSTRAP_SOURCE,
+    CODE_FILES,
+    OPTIONAL_CODE_FILES,
+    _entries,
+    extra_name_ok,
+)
 from zen_glasses.sagemaker.plan import (
     COMMIT,
     MAX_HOURS,
@@ -35,6 +41,7 @@ from zen_glasses.sagemaker.plan import (
     matches,
     outside_git,
     package_prefix,
+    plan_kinds,
     private_path,
     read_bytes,
     read_settings,
@@ -53,8 +60,11 @@ _ORIGINS = {
     "ssh://git@github.com/iMedoV8/Zen-Glasses",
     _SSH_ORIGIN,
 }
-_KINDS = ("code", "pictures")
 _RECEIPT_KEYS = ("commit", "code_sha256", "pictures_sha256")
+# Rungs 7 and 8: build-extra records its own receipt for the extra package.
+_EXTRA_RECEIPT_KEYS = ("commit", "extra_sha256")
+_EXTRA_LISTS = ("splits/core50_v1/train.txt", "splits/core50_v1/teach.txt", "splits/core50_v1/check.txt")
+_KEPT_LIST = "splits/backgrounds_v1/kept.txt"
 _MAX_MANIFEST = 32 * 1024 * 1024
 # One connection can be slow when AWS is far away, so send a few picture archives at once.
 _UPLOADS_AT_ONCE = 4
@@ -226,13 +236,21 @@ def _package_entries(kind, folder, expected, commit):
             or set(archives) != {"code.tar"}
             or set(extra) != {"bootstrap.py"}
             or not CODE_FILES | {BOOTSTRAP_SOURCE} <= files.keys()
-            or any(name not in CODE_FILES and not name.startswith(("src/", "configs/")) for name in files)
+            or any(
+                name not in CODE_FILES | OPTIONAL_CODE_FILES and not name.startswith(("src/", "configs/"))
+                for name in files
+            )
             or extra["bootstrap.py"] != {**files[BOOTSTRAP_SOURCE], "path": "bootstrap.py"}
         ):
             raise ValueError("The code manifest does not match the commit or expected files.")
         archives.update(extra)
     if kind == "pictures" and not all(matches(name, r"pictures-[0-9]{3,}\.tar") for name in archives):
         raise ValueError("The picture archive names are invalid.")
+    if kind == "extra" and (
+        not all(matches(name, r"extra-[0-9]{3,}\.tar") for name in archives)
+        or not all(extra_name_ok(name) for name in files)
+    ):
+        raise ValueError("The extra package has invalid archive names or a file it may not hold.")
     if {path.name for path in folder.iterdir()} != archives.keys() | {"manifest.json"}:
         raise ValueError("The package folder contains missing or unexpected files.")
     entries = []
@@ -251,13 +269,13 @@ def _check_packages(values):
         kind: _package_entries(
             kind, Path(values[f"{kind}_folder"]), values[f"{kind}_sha256"], values["commit"]
         )
-        for kind in _KINDS
+        for kind in plan_kinds(values)
     }
 
 
-def _receipt(root, values, *, save=False):
-    """Tie both Part A packages to the checkout used by the local build command."""
-    record = {key: values[key] for key in _RECEIPT_KEYS}
+def _receipt(root, values, *, save=False, keys=_RECEIPT_KEYS):
+    """Tie the packages to the checkout used by the local build command."""
+    record = {key: values[key] for key in keys}
     folder = root / "built"
     if save:
         folder.mkdir(mode=0o700, exist_ok=True)
@@ -296,11 +314,18 @@ def _show_plan(settings, plan, packages_found, spent):
         "plan_sha256": plan.sha256,
     }
     shown_hashes = [plan.sha256, *(plan.values[key] for key in _RECEIPT_KEYS)]
+    if "extra_sha256" in plan.values:
+        shown_hashes.append(plan.values["extra_sha256"])
     if "weights_sha256" in plan.values:
         shown_hashes.append(plan.values["weights_sha256"])
     print(redact(json.dumps(display, sort_keys=True, indent=2), hashes=shown_hashes))
     print(f"Runtime is limited to {MAX_HOURS} hours per job. The cost is an estimate.")
     print("Upload copies SOP train and validation pictures to private S3 storage. The team lead must decide.")
+    if "extra_sha256" in plan.values:
+        print(
+            "The extra package adds CORe50's training and check pictures, the kept backgrounds and, "
+            "if built with it, rung 7's model. Never CORe50's test sessions or PODS."
+        )
 
 
 def _prepare_root(root):
@@ -347,6 +372,42 @@ def _build(repo, root, out):
     _receipt(_prepare_root(root), values, save=True)
     shown_hashes = [values[key] for key in _RECEIPT_KEYS]
     print(redact(json.dumps(_show_packages(values, entries), sort_keys=True, indent=2), hashes=shown_hashes))
+
+
+def _build_extra(repo, root, out, init_checkpoint=None):
+    """Rungs 7 and 8: package CORe50's lists from the commit, the kept backgrounds and rung 7's model."""
+    commit = check_head(repo)
+    out = outside_git(out)
+    _owned(out.parent, directory=True)
+    if os.path.lexists(out):
+        raise ValueError("Use a new output folder for build-extra.")
+    core50 = _safe_source(repo, "datasets/core50/core50_128x128", directory=True)
+    backgrounds = _safe_source(repo, "datasets/backgrounds", directory=True)
+    checkpoint = None
+    if init_checkpoint is not None:
+        checkpoint = Path(init_checkpoint).resolve(strict=True)
+        _owned(checkpoint)
+    out.mkdir(mode=0o700)
+    with tempfile.TemporaryDirectory() as temp:
+        folder = Path(temp)
+        lists = []
+        # Use the lists from the commit, as the code package does, not the working tree.
+        for name in (*_EXTRA_LISTS, _KEPT_LIST):
+            shown = _git(repo, "show", f"{commit}:{name}", check=False)
+            if shown.returncode:
+                raise ValueError(f"The commit has no {name}. Commit the lists first.")
+            content = shown.stdout
+            path = folder / name.replace("/", "_")
+            path.write_text(content, encoding="utf-8")
+            lists.append(path)
+        extra = packages.build_extra_package(
+            core50, backgrounds, lists[:3], lists[3], out / "extra", init_checkpoint=checkpoint
+        )
+    check_head(repo, commit)
+    values = {"commit": commit, "extra_folder": str(extra.path), "extra_sha256": extra.sha256}
+    _package_entries("extra", extra.path, extra.sha256, commit)
+    _receipt(_prepare_root(root), values, save=True, keys=_EXTRA_RECEIPT_KEYS)
+    print(redact(json.dumps(values, sort_keys=True, indent=2), hashes=[extra.sha256]))
 
 
 def _checked_head(aws, key, entry):
@@ -403,7 +464,7 @@ def _send_file(aws, item, stop, failures):
 
 
 def _is_archive(item):
-    return matches(item[2].name, r"pictures-[0-9]{3,}\.tar")
+    return matches(item[2].name, r"(?:pictures|extra)-[0-9]{3,}\.tar")
 
 
 def _send_files(aws, missing, stop=None):
@@ -434,13 +495,13 @@ def _send_files(aws, missing, stop=None):
 def _upload(aws, state, plan, packages_found):
     missing = _package_preflight(aws, plan, packages_found, upload=True)
     if not missing:
-        print("Both packages already match in S3.")
+        print("All packages already match in S3.")
         return
     if _check_packages(plan.values) != packages_found:
         raise ValueError("Packages changed during the upload checks.")
     state.consume(plan)
     _send_files(aws, missing)
-    print("Both packages are present and verified in S3.")
+    print("All packages are present and verified in S3.")
 
 
 def _contains(found, expected):
@@ -560,6 +621,8 @@ def _planned(args, repo, state, settings, aws):
     check_head(repo, plan.values["commit"])
     validate_job_configs(repo, plan)
     _receipt(state.root, plan.values)
+    if "extra_sha256" in plan.values:
+        _receipt(state.root, plan.values, keys=_EXTRA_RECEIPT_KEYS)
     entries = _check_packages(plan.values)
     if aws is None:
         _show_plan(settings, plan, entries, state.check_budget(plan))
@@ -644,6 +707,9 @@ def _parse(argv):
         return sub.add_parser(name, allow_abbrev=False)
 
     command("build").add_argument("--out", type=Path, required=True)
+    extra = command("build-extra")
+    extra.add_argument("--out", type=Path, required=True)
+    extra.add_argument("--init-checkpoint", type=Path)
     command("plan").add_argument("plan", type=Path)
     for name in ("upload", "train"):
         cmd = command(name)
@@ -669,6 +735,9 @@ def main(argv=None, *, repo=None, root=None, runner=subprocess_runner):
         root = outside_git(Path.home() / ".zen-glasses/sagemaker" if root is None else root)
         if args.command == "build":
             _build(repo, root, args.out)
+            return 0
+        if args.command == "build-extra":
+            _build_extra(repo, root, args.out, args.init_checkpoint)
             return 0
         settings = read_settings(root / "settings.yaml", root)
         aws = Aws(settings, run=runner) if getattr(args, "start", False) else None

@@ -85,6 +85,7 @@ _ETAG = r'"[0-9a-fA-F]{32}(?:-[0-9]+)?"'
 _ARCHIVES = {
     "code": r"(?:code\.tar|bootstrap\.py|manifest\.json)",
     "pictures": r"(?:pictures-[0-9]{3,}\.tar|manifest\.json)",
+    "extra": r"(?:extra-[0-9]{3,}\.tar|manifest\.json)",
 }
 _REJECTIONS = {
     "404": "The resource was not found.",

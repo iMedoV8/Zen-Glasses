@@ -21,6 +21,19 @@ HASH_OPTIONS = ("code-sha256", "pictures-sha256", "weights-sha256")
 JOB_OPTIONS = (*HASH_OPTIONS, "commit", "image", "instance-type", "config", "mode")
 MODES = ("train", "search", "folds", "seeds", "paid-test")
 CODE_FILES = {"COMMIT", "requirements.txt", "splits/sop_v1/train.txt", "splits/sop_v1/val.txt"}
+# Rungs 7 and 8 (Decision 24): optional lists in the code package. Never CORe50's test list or PODS.
+OPTIONAL_CODE_FILES = {
+    "splits/core50_v1/train.txt",
+    "splits/core50_v1/teach.txt",
+    "splits/core50_v1/check.txt",
+    "splits/core50_v1/sessions.json",
+    "splits/backgrounds_v1/kept.txt",
+}
+# Rungs 7 and 8: the optional "extra" package holds only these. Its hash is an optional job option.
+EXTRA_OPTION = "extra-sha256"
+EXTRA_PREFIXES = ("datasets/core50/core50_128x128/", "datasets/backgrounds/")
+EXTRA_CHECKPOINT = "runs/rung7/best.pt"
+CORE50_TEST_SESSIONS = ("s3", "s7", "s10")
 BOOTSTRAP_SOURCE = "src/zen_glasses/sagemaker/bootstrap.py"
 # SageMaker's own upload markers. They can disappear at any time and are not results.
 UPLOAD_MARKERS = (".sagemaker-uploading", ".sagemaker-uploaded")
@@ -43,14 +56,32 @@ class JobParser(argparse.ArgumentParser):
         raise ValueError(f"Invalid job arguments: {message}")
 
 
+def extra_name_ok(name):
+    """A file the extra package may hold: CORe50 training or check pictures, a kept background,
+    or rung 7's checkpoint. Never a CORe50 test session, a test list or anything from PODS."""
+    if not _safe_path(name) or "pods" in name.lower() or name.endswith("test.txt"):
+        return False
+    if name == EXTRA_CHECKPOINT:
+        return True
+    core50 = EXTRA_PREFIXES[0]
+    if name.startswith(core50):
+        parts = name[len(core50) :].split("/")
+        return len(parts) == 3 and parts[0] not in CORE50_TEST_SESSIONS
+    return name.startswith(EXTRA_PREFIXES[1]) and len(name) > len(EXTRA_PREFIXES[1])
+
+
 def _arguments(argv):
     parser = JobParser(description=__doc__, allow_abbrev=False)
     for option in JOB_OPTIONS:
         parser.add_argument(f"--{option}", required=True)
+    # Only rung 7 and 8 jobs pass it; without it the arguments are exactly as before.
+    parser.add_argument(f"--{EXTRA_OPTION}", default=argparse.SUPPRESS)
     return vars(parser.parse_args(argv))
 
 
 def _check_arguments(args):
+    if "extra_sha256" in args and not re.fullmatch(r"[0-9a-f]{64}", str(args["extra_sha256"])):
+        raise ValueError("Invalid extra_sha256 SHA.")
     for key, length in [(option.replace("-", "_"), 64) for option in HASH_OPTIONS] + [("commit", 40)]:
         if not re.fullmatch(rf"[0-9a-f]{{{length}}}", args[key]):
             raise ValueError(f"Invalid {key} SHA.")
@@ -143,15 +174,24 @@ def _manifest(channel, expected, kind, commit, check_running):
             raise ValueError("The code manifest commit differs.")
         if set(archives) != {"code.tar"} or not CODE_FILES | {BOOTSTRAP_SOURCE} <= files.keys():
             raise ValueError("Missing required files in the code manifest.")
-        if any(name not in CODE_FILES and not name.startswith(("src/", "configs/")) for name in files):
+        allowed = CODE_FILES | OPTIONAL_CODE_FILES
+        if any(name not in allowed and not name.startswith(("src/", "configs/")) for name in files):
             raise ValueError("Unexpected file path in the code manifest.")
         extra = _entries(manifest["extra"])
         if extra != {"bootstrap.py": {**files[BOOTSTRAP_SOURCE], "path": "bootstrap.py"}}:
             raise ValueError("The bootstrap copy differs from the source listed in the code manifest.")
-    else:
+    elif kind == "pictures":
         extra = {}
         if not archives or any(not re.fullmatch(r"pictures-[0-9]{3,}\.tar", name) for name in archives):
             raise ValueError("Invalid picture archive names.")
+    elif kind == "extra":
+        extra = {}
+        if not archives or any(not re.fullmatch(r"extra-[0-9]{3,}\.tar", name) for name in archives):
+            raise ValueError("Invalid extra archive names.")
+        if not files or any(not extra_name_ok(name) for name in files):
+            raise ValueError("The extra package lists a file it may not hold.")
+    else:
+        raise ValueError("Unknown input kind.")
     for entry in (*archives.values(), *extra.values()):
         name = entry["path"]
         if _file_record(channel / name, name, check_running) != entry:
@@ -159,8 +199,9 @@ def _manifest(channel, expected, kind, commit, check_running):
     return archives, files
 
 
-def _extract(channel, destination, archives, files, check_running):
-    destination.mkdir(parents=True)
+def _extract(channel, destination, archives, files, check_running, *, into_existing=False):
+    # The extra package lands inside the code folder; open(..., "xb") still refuses to replace a file.
+    destination.mkdir(parents=True, exist_ok=into_existing)
     for name in archives:
         with tarfile.open(channel / name, "r:") as archive:
             for member in archive:
@@ -327,12 +368,14 @@ def _start(settings, base, children):
     code = work / "code"
     _log_line(children.log, "Verifying code and picture inputs")
     channels = [(inputs / "code", code, "code"), (inputs / "pictures", code / "datasets/sop", "pictures")]
+    if "extra_sha256" in settings:
+        channels.append((inputs / "extra", code, "extra"))
     verified = [
         _manifest(channel, settings[f"{kind}_sha256"], kind, settings["commit"], children.check_running)
         for channel, _, kind in channels
     ]
-    for (channel, target, _), (archives, files) in zip(channels, verified, strict=True):
-        _extract(channel, target, archives, files, children.check_running)
+    for (channel, target, kind), (archives, files) in zip(channels, verified, strict=True):
+        _extract(channel, target, archives, files, children.check_running, into_existing=kind == "extra")
 
     env = {**_child_environment(), "PYTHONUNBUFFERED": "1"}
     before = _versions(children, code, env)
@@ -370,6 +413,8 @@ def _start(settings, base, children):
     command = [sys.executable, "-u", "-m", "zen_glasses.sagemaker.job"]
     for option in JOB_OPTIONS:
         command.extend((f"--{option}", settings[option.replace("-", "_")]))
+    if "extra_sha256" in settings:
+        command.extend((f"--{EXTRA_OPTION}", settings["extra_sha256"]))
     command.extend(("--checkpoints", str(base / "checkpoints")))
     children.run("Running the offline training job", command, cwd=code, env={**env, "HF_HUB_OFFLINE": "1"})
 
