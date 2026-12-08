@@ -88,7 +88,7 @@ def extract(
     """Write the test objects' pictures and lists. Refuses to overwrite a list or a picture."""
     source, pictures, out = Path(source), Path(pictures), Path(out)
     for name in LISTS:
-        if (out / f"{name}.txt").exists():
+        if (out / f"{name}.txt").exists() or (out / f"{name}.txt").is_symlink():
             raise FileExistsError(f"{out / f'{name}.txt'} exists; split lists are never edited (make v2)")
     info = json.loads((source / "pods_info.json").read_text(encoding="utf-8"))
     annos = json.loads((source / "pods_image_annos.json").read_text(encoding="utf-8"))
@@ -118,6 +118,10 @@ def extract(
                 f"PODS: object {label} has {found} teaching pictures, expected {TEACH_PER_OBJECT}"
             )
 
+    for split in QUERY_SPLITS:
+        missing = sorted(keep - {item[0] for item in rows[split]})
+        if missing:
+            raise ValueError(f"PODS: split {split} has no pictures of {missing[0]} (incomplete download?)")
     lists = {}
     root = pictures.resolve()
     for split, items in rows.items():
@@ -137,9 +141,9 @@ def extract(
             lists[split].append(relative.as_posix())
         counts[split] = len(lists[split])
     out.mkdir(parents=True, exist_ok=True)
-    for split, names in lists.items():
-        (out / f"{split}.txt").write_text("".join(f"{name}\n" for name in sorted(names)), encoding="utf-8")
-    (out / "objects.txt").write_text("".join(f"{name}\n" for name in objects), encoding="utf-8")
+    for split, names in {**lists, "objects": objects}.items():
+        with (out / f"{split}.txt").open("x", encoding="utf-8") as file:
+            file.write("".join(f"{name}\n" for name in sorted(names)))
     return counts
 
 

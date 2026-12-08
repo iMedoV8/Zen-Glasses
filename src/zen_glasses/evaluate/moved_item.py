@@ -29,6 +29,7 @@ from zen_glasses.models.embedding import load_trained
 from zen_glasses.train.records import git_commit
 
 TEACH = SPLIT_DIR / "teach.txt"
+SOP_DIR = common.ROOT / "datasets/sop"
 CHECK = SPLIT_DIR / "check.txt"
 
 
@@ -92,8 +93,14 @@ def _sop_source(cfg: dict) -> dict:
     raise ValueError("The run has no SOP validation list to score.")
 
 
-def sop_val_recall_at_1(run: Path, cfg: dict, model, device, *, recompute: bool) -> tuple[float, str]:
-    """SOP validation Recall@1 from scores.json, or computed again (blends and on request)."""
+def sop_val_recall_at_1(
+    run: Path, cfg: dict, model, device, *, recompute: bool, sop_dir: Path = SOP_DIR
+) -> tuple[float, str]:
+    """SOP validation Recall@1 from scores.json, or computed again (blends and on request).
+
+    A downloaded run records the training computer's folders, so the SOP pictures are read from
+    sop_dir on this laptop, and the validation list must match the one the run recorded.
+    """
     scores_path = run / "scores.json"
     if not recompute and not (run / "blend.json").exists() and scores_path.is_file():
         scores = json.loads(scores_path.read_text(encoding="utf-8"))
@@ -101,17 +108,25 @@ def sop_val_recall_at_1(run: Path, cfg: dict, model, device, *, recompute: bool)
             return float(scores["recall_at_1"]), "scores.json"
         if scores.get("extra_val_name") and _sop_source(cfg) is not cfg:
             return float(scores["extra_val_after"]), "scores.json"
-    source = _sop_source(cfg)
+    source = {**_sop_source(cfg), "data_dir": str(Path(sop_dir).resolve())}
     val = source["splits"]["val"]
     if not isinstance(val, str) or Path(val).name == "test.txt":
         raise ValueError("SOP validation must be a list file other than test.txt.")
+    metadata = json.loads((run / "metadata.json").read_text(encoding="utf-8"))
+    recorded = (
+        metadata.get("splits", {}).get("val", {}).get("sha256") if source.get("_extra") is None else None
+    )
+    if recorded and _sha256(common.ROOT / val) != recorded:
+        raise ValueError("The SOP validation list differs from the one the run recorded.")
     crops = common.list_split(source, "val")
     embeddings = common.embed_images(model, [c.path for c in crops], cfg["image_size"], device)
     result = recall_at_k_leave_one_out(embeddings, [c.object_id for c in crops], (1,))
     return float(result["recall_at_1"]), "recomputed"
 
 
-def score_run(run, *, data_dir=DATA_DIR, teach=TEACH, check=CHECK, recompute_sop=False) -> dict:
+def score_run(
+    run, *, data_dir=DATA_DIR, teach=TEACH, check=CHECK, recompute_sop=False, sop_dir=SOP_DIR
+) -> dict:
     run = Path(run).resolve()
     cfg = _run_config(run)
     device = common.pick_device()
@@ -119,7 +134,7 @@ def score_run(run, *, data_dir=DATA_DIR, teach=TEACH, check=CHECK, recompute_sop
     moved = score_moved_item(
         model, checkpoint["image_size"], device, data_dir=data_dir, teach=teach, check=check
     )
-    sop, source = sop_val_recall_at_1(run, cfg, model, device, recompute=recompute_sop)
+    sop, source = sop_val_recall_at_1(run, cfg, model, device, recompute=recompute_sop, sop_dir=sop_dir)
     record = {
         "run": run.name,
         **moved,
@@ -140,10 +155,16 @@ def main(argv=None) -> int:
     parser.add_argument("--teach", type=Path, default=TEACH)
     parser.add_argument("--check", type=Path, default=CHECK)
     parser.add_argument("--score-sop-val", action="store_true", help="compute SOP validation again")
+    parser.add_argument("--sop-dir", type=Path, default=SOP_DIR, help="the SOP pictures on this laptop")
     args = parser.parse_args(argv)
     rows = [
         score_run(
-            run, data_dir=args.data_dir, teach=args.teach, check=args.check, recompute_sop=args.score_sop_val
+            run,
+            data_dir=args.data_dir,
+            teach=args.teach,
+            check=args.check,
+            recompute_sop=args.score_sop_val,
+            sop_dir=args.sop_dir,
         )
         for run in args.run
     ]

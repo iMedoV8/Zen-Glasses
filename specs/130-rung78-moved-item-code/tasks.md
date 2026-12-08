@@ -45,3 +45,23 @@ Test names follow the requirement tags. All tests use tiny generated folders and
   - Codex's test expected a different seed-0 draw (check s8, teach s9). The draw follows the plan's rule (check from the other 8, then teach from the remaining 7, with `random.Random(0)`): check **s9**, teach **s11**. The test was corrected; nothing had been scored.
   - One new test of Codex's put `Crop` objects in a set (they cannot be hashed); it now compares picture paths.
   - Lamp temperatures must be at least 2,000 K in the config (below that the blue gain is zero).
+
+## Codex review (8 December 2026, 10:55, read-only, `gpt-6.2-sol`)
+
+Fixed:
+- SageMaker rung 7 and 8 jobs would have stopped at the first record: the run record now accepts the extra package's hash.
+- Recomputing SOP validation for a downloaded run (or its blend) now reads the SOP pictures on this laptop (`--sop-dir`) and checks the validation list against the run's record.
+- The CORe50 reader refuses a test-session picture in any list not named `test.txt`, and linked pictures.
+- The extra package accepts only the exact CORe50 layout (sessions 1–11 without 3, 7, 10; objects 1–50; PNG) and background pictures (JPEG or PNG).
+- A SageMaker search may not tune the fixed augmentation settings; a rung 8 job needs rung 7's model in its extra package.
+- The blend loads the original DINOv3 weights from the checked cache file only (the old way could reach the network), and they must match the run's recorded starting weights.
+- The export threshold uses `splits.gallery`; background contact sheets are made before the list is written; augmentation refuses linked background photos.
+- PODS refuses linked output files, writes lists only once, and stops if a query condition is missing for any object.
+- A rung 5 or 6 config with an explicit `selection: val` is accepted again.
+- The README's rung 8 text and the teaching/training overlap wording now match the code.
+
+Not changed, with the reason:
+- Rung 8 training records the SHA-256 of `splits/core50_v1/test.txt` in its run record, as every SOP rung does for `splits/sop_v1/test.txt`. It reads the list's text to fingerprint it, never its pictures; SageMaker runs skip it.
+- The final-scoring command and the exported app gallery do not yet use `splits.gallery`: final scoring of CORe50 and PODS is a later task.
+- The search log names the trial score `recall_at_1` even when it is the average (`selection: mean`); a label only.
+- PODS lists placed elsewhere and pointed at the PODS folder with another label rule: configs accept no PODS label rule, so this needs a hand-made config; not guarded further.

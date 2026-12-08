@@ -103,7 +103,7 @@ def validate_config(config: str | Path, mode: str) -> dict:
 
         _check_rung78(cfg, yaml.safe_load(path.read_text(encoding="utf-8")), rung)
     else:
-        if "extra_val" in cfg or "init_from" in cfg or "selection" in cfg:
+        if "extra_val" in cfg or "init_from" in cfg or cfg.get("selection", "val") != "val":
             raise ConfigError("SageMaker configs cannot use extra_val or init_from.")
         if cfg["splits"] != _SOP_SPLITS or Path(cfg["data_dir"]) != common.ROOT / "datasets/sop":
             raise ConfigError("SageMaker configs need the sop_v1 splits and datasets/sop.")
@@ -126,6 +126,9 @@ def validate_config(config: str | Path, mode: str) -> dict:
         for name in cfg["search"]["space"]:
             first, dot, rest = name.partition(".")
             setting = rest if first == "training" and dot else name
+            # Decision 24: the augmentation values are fixed before the run, never searched.
+            if setting.split(".")[0] == "augment_params" or name.startswith("training.augment"):
+                raise ConfigError(f"Search cannot override {name} in a SageMaker job.")
             if setting == "mixed_precision" or (
                 setting.split(".")[0] not in training and not (first == "model" and dot)
             ):

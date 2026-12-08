@@ -162,7 +162,10 @@ class Backgrounds:
 
     def get(self, index: int) -> Image.Image:
         if index not in self._cache:
-            with Image.open(self.paths[index]) as photo:
+            path = self.paths[index]
+            if path.is_symlink() or not path.resolve().is_relative_to(self.root):
+                raise ValueError(f"backgrounds.list: {path} is a link or outside {self.root}")
+            with Image.open(path) as photo:
                 photo = photo.convert("RGB")
                 short = min(photo.size)
                 if short > BACKGROUND_SHORT_SIDE:

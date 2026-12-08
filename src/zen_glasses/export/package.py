@@ -112,7 +112,7 @@ _NAME = re.compile(r"^[A-Za-z0-9_-]+$")
 def _validation_threshold(model, cfg, size):
     """Pick the threshold on validation (train-threshold), with this model's fingerprints."""
     model = model.to(pick_device()).eval()
-    splits = {name: list_split(cfg, name) for name in ("train", "val") if name in cfg["splits"]}
+    splits = {name: list_split(cfg, name) for name in ("train", "gallery", "val") if name in cfg["splits"]}
 
     def embed(name):
         return embed_images(model, [crop.path for crop in splits[name]], size, pick_device())

@@ -97,6 +97,11 @@ def test_privacy_rung6_jobs_still_refuse_extra_val(job_repo):
         ("splits/core50_v1/test.txt", False),
         ("datasets/sop/1_0.jpg", False),
         ("datasets/core50/core50_128x128/../s3/o1/a.png", False),
+        ("datasets/core50/core50_128x128/s1/o1/notes.txt", False),
+        ("datasets/core50/core50_128x128/s12/o1/a.png", False),
+        ("datasets/core50/core50_128x128/s1/o51/a.png", False),
+        ("datasets/core50/core50_128x128/s03/o1/a.png", False),
+        ("datasets/backgrounds/secret.key", False),
     ],
 )
 def test_privacy_extra_package_names(name, allowed):
@@ -335,3 +340,62 @@ def test_privacy_build_extra_packages_committed_lists_and_plans_show_it(
     assert cli("upload", path) == 0
     output = capsys.readouterr().out
     assert '"extra"' in output and "Never CORe50's test sessions or PODS" in output
+
+
+def test_privacy_rung78_search_cannot_tune_the_fixed_augmentation(job_repo):
+    from zen_glasses.common import ConfigError
+    from zen_glasses.sagemaker.job import validate_config
+
+    _copy_rung78(job_repo)
+    path = job_repo / "configs/rung7.yaml"
+    raw = yaml.safe_load(path.read_text())
+    raw["search"]["space"]["training.augment_params.background_p"] = {
+        "type": "float",
+        "low": 0.1,
+        "high": 0.9,
+    }
+    path.write_text(yaml.safe_dump(raw))
+    with pytest.raises(ConfigError, match="augment"):
+        validate_config("configs/rung7.yaml", "search")
+
+
+def test_repeat_run_records_rung6_keeps_an_explicit_selection_val(job_repo):
+    from zen_glasses.sagemaker.job import validate_config
+
+    path = job_repo / "configs/rung6/full.yaml"
+    raw = yaml.safe_load(path.read_text())
+    raw["selection"] = "val"
+    path.write_text(yaml.safe_dump(raw))
+    assert validate_config("configs/rung6/full.yaml", "train")["rung"] == 6
+
+
+def test_repeat_run_records_cloud_record_accepts_the_extra_package(tmp_path, cloud_record, monkeypatch):
+    from zen_glasses.train.records import _read_cloud_record
+
+    path = tmp_path / "cloud.json"
+    path.write_text(json.dumps({**cloud_record, "extra_sha256": "e" * 64}))
+    assert _read_cloud_record(str(path))["extra_sha256"] == "e" * 64
+    path.write_text(json.dumps({**cloud_record, "extra_sha256": "not-a-hash"}))
+    with pytest.raises(ValueError, match="SHA-256"):
+        _read_cloud_record(str(path))
+    path.write_text(json.dumps(cloud_record))
+    assert "extra_sha256" not in _read_cloud_record(str(path))
+
+
+def test_privacy_rung8_plan_needs_rung7_model_in_the_extra_package(tmp_path):
+    from zen_glasses.sagemaker.launch import check_rung8_checkpoint
+    from zen_glasses.sagemaker.packages import build_extra_package
+
+    core, rooms, lists, checkpoint = _extra_inputs(tmp_path)
+    core_lists = [lists / "train.txt", lists / "check.txt"]
+    without = build_extra_package(core, rooms, core_lists, lists / "kept.txt", tmp_path / "without")
+    with_model = build_extra_package(
+        core, rooms, core_lists, lists / "kept.txt", tmp_path / "with", init_checkpoint=checkpoint
+    )
+    jobs = [{"name": "a", "config": "configs/rung8.yaml", "mode": "train"}]
+    with pytest.raises(ValueError, match="rung 7's model"):
+        check_rung8_checkpoint({"jobs": jobs, "extra_folder": str(without.path)})
+    check_rung8_checkpoint({"jobs": jobs, "extra_folder": str(with_model.path)})
+    check_rung8_checkpoint(
+        {"jobs": [{**jobs[0], "config": "configs/rung7.yaml"}], "extra_folder": str(without.path)}
+    )

@@ -55,9 +55,11 @@ def _read_cloud_record(path: str) -> dict:
     cloud = json.loads(Path(path).read_text(encoding="utf-8"))
     fields = ("image", "instance_type", "gpu_name", "cuda_version", "code_sha256", "pictures_sha256")
     extra_fields = {"native_bf16", "gpu_memory_bytes", "starting_weights"}
+    # Rung 7 and 8 jobs also record their extra package (Decision 24); older records have none.
+    optional = {"extra_sha256"} if isinstance(cloud, dict) and "extra_sha256" in cloud else set()
     if (
         not isinstance(cloud, dict)
-        or set(cloud) != set(fields) | extra_fields
+        or set(cloud) != set(fields) | extra_fields | optional
         or any(not isinstance(cloud[key], str) or not cloud[key] for key in fields)
     ):
         raise ValueError("Invalid cloud run record.")
@@ -73,7 +75,12 @@ def _read_cloud_record(path: str) -> dict:
         raise ValueError("Invalid cloud GPU or starting weights record.")
     if not re.fullmatch(r"[^\s@]+@sha256:[0-9a-f]{64}", cloud["image"]) or any(
         not re.fullmatch(r"[0-9a-f]{64}", value)
-        for value in (cloud["code_sha256"], cloud["pictures_sha256"], weights["sha256"])
+        for value in (
+            cloud["code_sha256"],
+            cloud["pictures_sha256"],
+            weights["sha256"],
+            *(cloud.get(k) for k in optional),
+        )
     ):
         raise ValueError("Invalid SHA-256 in the cloud run record.")
     return cloud

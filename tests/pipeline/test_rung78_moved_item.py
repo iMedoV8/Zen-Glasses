@@ -189,7 +189,12 @@ def test_train_evaluate_moved_item_for_a_rung7_run(world):
     assert record["recall_at_1"] == pytest.approx(scores["extra_val_after"], abs=1e-4)
 
     recomputed = moved_item.score_run(
-        run, data_dir=world["core"], teach=lists / "teach.txt", check=lists / "check.txt", recompute_sop=True
+        run,
+        data_dir=world["core"],
+        teach=lists / "teach.txt",
+        check=lists / "check.txt",
+        recompute_sop=True,
+        sop_dir=world["sop"],
     )
     assert recomputed["sop_val_source"] == "recomputed"
     assert recomputed["sop_val_recall_at_1"] == pytest.approx(scores["recall_at_1"], abs=1e-4)
@@ -218,9 +223,58 @@ def test_train_evaluate_moved_item_recomputes_sop_val_for_a_blend(world):
     blended = blend_run(run, 1.0)
     lists = world["core_lists"]
     record = moved_item.score_run(
-        blended, data_dir=world["core"], teach=lists / "teach.txt", check=lists / "check.txt"
+        blended,
+        data_dir=world["core"],
+        teach=lists / "teach.txt",
+        check=lists / "check.txt",
+        sop_dir=world["sop"],
     )
     original = json.loads((run / "scores.json").read_text())
     assert record["sop_val_source"] == "recomputed"
     assert record["blend"]["alpha"] == 1.0
     assert record["sop_val_recall_at_1"] == pytest.approx(original["recall_at_1"], abs=1e-4)
+
+
+def test_data_no_leaks_core50_reader_refuses_test_sessions_and_links(world, tmp_path):
+    from zen_glasses.data.splits import read_split_file
+
+    sneaky = tmp_path / "train.txt"
+    sneaky.write_text("s3/o1/C_03_01_000.png\n")
+    with pytest.raises(ValueError, match="test session s3"):
+        read_split_file(sneaky, world["core"], "core50_object")
+    assert read_split_file(world["core_lists"] / "test.txt", world["core"], "core50_object")
+    (world["core"] / "s1/o1/link.png").symlink_to(world["core"] / "s1/o1/C_01_01_000.png")
+    linked = tmp_path / "check.txt"
+    linked.write_text("s1/o1/link.png\n")
+    with pytest.raises(ValueError, match="links"):
+        read_split_file(linked, world["core"], "core50_object")
+
+
+def test_train_evaluate_moved_item_reads_sop_from_this_laptop(world):
+    """A downloaded run records the training computer's folders; SOP comes from --sop-dir."""
+    from zen_glasses.export.blend import blend_run
+
+    run = train(_rung7(world), world["tmp"] / "downloaded")
+    metadata = json.loads((run / "metadata.json").read_text())
+    metadata["config"]["data_dir"] = "/opt/ml/work/code/datasets/sop"
+    (run / "metadata.json").write_text(json.dumps(metadata))
+    blended = blend_run(run, 0.5)
+    lists = world["core_lists"]
+    record = moved_item.score_run(
+        blended,
+        data_dir=world["core"],
+        teach=lists / "teach.txt",
+        check=lists / "check.txt",
+        sop_dir=world["sop"],
+    )
+    assert record["sop_val_source"] == "recomputed"
+    metadata["splits"]["val"]["sha256"] = "0" * 64
+    (blended / "metadata.json").write_text(json.dumps(metadata))
+    with pytest.raises(ValueError, match="differs"):
+        moved_item.score_run(
+            blended,
+            data_dir=world["core"],
+            teach=lists / "teach.txt",
+            check=lists / "check.txt",
+            sop_dir=world["sop"],
+        )

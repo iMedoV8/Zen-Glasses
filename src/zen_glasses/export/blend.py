@@ -23,7 +23,7 @@ from pathlib import Path
 import torch
 
 from zen_glasses import common
-from zen_glasses.models.backbones import build_backbone, short_name
+from zen_glasses.models.backbones import BACKBONES, build_backbone, short_name
 from zen_glasses.models.embedding import load_trained
 from zen_glasses.models.lora import merge_lora
 from zen_glasses.train.records import FROZEN_BACKBONE_SEED, git_commit
@@ -49,22 +49,39 @@ def _offline():
             os.environ["HF_HUB_OFFLINE"] = before
 
 
-def original_backbone(name: str, image_size: int) -> tuple[dict, str]:
-    """The backbone's original weights and what they are (their SHA-256, or "stand_in" in tests)."""
+def original_backbone(name: str, image_size: int, expected_sha256: str | None = None) -> tuple[dict, str]:
+    """The backbone's original weights and what they are (their SHA-256, or "stand_in" in tests).
+
+    The DINOv3 file is found in the local Hugging Face cache, checked, and loaded from that exact
+    file, so nothing is downloaded. When the run recorded its starting weights, they must match.
+    """
     if short_name(name) == "stand_in":
         torch.manual_seed(FROZEN_BACKBONE_SEED)
         return build_backbone(name, False, image_size).state_dict(), "stand_in"
     if short_name(name) != "dinov3_small":
         raise ValueError("Blending is set up for DINOv3-small only.")
+    import timm
+
     from zen_glasses.sagemaker.job import _weights_file
 
     with _offline():
         try:
             _, path = _weights_file(local_files_only=True)
-            backbone = build_backbone(name, True, image_size)
         except Exception as error:  # noqa: BLE001 - Any failure means the cached weights are unusable.
             raise ValueError(f"The original DINOv3 weights are not in the local cache: {error}") from None
-    return backbone.state_dict(), _sha256(path)
+    sha256 = _sha256(path)
+    if expected_sha256 is not None and sha256 != expected_sha256:
+        raise ValueError("The cached DINOv3 weights differ from the ones the run started from.")
+    # The same options as models.backbones.build_backbone, loaded from the checked file only.
+    backbone = timm.create_model(
+        BACKBONES["dinov3_small"],
+        pretrained=True,
+        pretrained_cfg_overlay={"file": str(path), "hf_hub_id": None},
+        num_classes=0,
+        img_size=image_size,
+        global_pool="token",
+    )
+    return backbone.state_dict(), sha256
 
 
 def blend_run(run: str | Path, alpha: float, out: Path | None = None) -> Path:
@@ -79,7 +96,9 @@ def blend_run(run: str | Path, alpha: float, out: Path | None = None) -> Path:
     if checkpoint.get("lora"):
         merge_lora(model.backbone)
     trained = model.backbone.state_dict()
-    original, identity = original_backbone(checkpoint["backbone_name"], checkpoint["image_size"])
+    metadata = json.loads((run / "metadata.json").read_text(encoding="utf-8"))
+    started = metadata.get("cloud", {}).get("starting_weights", {}).get("sha256")
+    original, identity = original_backbone(checkpoint["backbone_name"], checkpoint["image_size"], started)
     if set(original) != set(trained):
         raise ValueError("The trained backbone and the original weights have different tensors.")
     blended = {}
@@ -92,7 +111,6 @@ def blend_run(run: str | Path, alpha: float, out: Path | None = None) -> Path:
     state = {f"backbone.{name}": tensor for name, tensor in blended.items()}
     state.update({f"head.{name}": tensor.clone() for name, tensor in model.head.state_dict().items()})
 
-    metadata = json.loads((run / "metadata.json").read_text(encoding="utf-8"))
     config = copy.deepcopy(metadata["config"])
     config["model"].pop("lora", None)
     config["run_name"] = out.name

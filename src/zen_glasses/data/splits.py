@@ -4,6 +4,8 @@ from pathlib import Path
 
 from zen_glasses.common import Crop
 
+CORE50_TEST_SESSIONS = ("s3", "s7", "s10")
+
 
 def read_split_file(path: Path, data_dir: Path, label_rule: str) -> list[Crop]:
     """List the pictures of a split file with their labels.
@@ -29,9 +31,15 @@ def read_split_file(path: Path, data_dir: Path, label_rule: str) -> list[Crop]:
         if not picture.is_file():
             raise ValueError(f"{path}: missing picture {line} (looked in {root})")
         if label_rule == "core50_object":
-            if len(relative.parts) < 3:
+            if len(relative.parts) != 3:
                 raise ValueError(f"{path}: expected <session>/<object>/<picture>, got {line!r}")
-            crops.append(Crop(picture, relative.parts[-2], relative.parts[-3]))
+            session = relative.parts[0]
+            # Decision 24: sessions 3, 7 and 10 are the test set, read only from a list named test.txt.
+            if session in CORE50_TEST_SESSIONS and path.name != "test.txt":
+                raise ValueError(f"{path}: lists a picture from CORe50 test session {session}")
+            if any(part.is_symlink() for part in (picture, picture.parent, picture.parent.parent)):
+                raise ValueError(f"{path}: CORe50 pictures may not be links: {line}")
+            crops.append(Crop(picture, relative.parts[1], session))
         elif label_rule == "pods_object":
             crops.append(Crop(picture, relative.parts[-2], path.stem))
         else:

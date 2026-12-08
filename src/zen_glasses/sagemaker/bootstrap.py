@@ -66,8 +66,15 @@ def extra_name_ok(name):
     core50 = EXTRA_PREFIXES[0]
     if name.startswith(core50):
         parts = name[len(core50) :].split("/")
-        return len(parts) == 3 and parts[0] not in CORE50_TEST_SESSIONS
-    return name.startswith(EXTRA_PREFIXES[1]) and len(name) > len(EXTRA_PREFIXES[1])
+        return (
+            len(parts) == 3
+            and re.fullmatch(r"s(?:[1-9]|1[01])", parts[0]) is not None
+            and parts[0] not in CORE50_TEST_SESSIONS
+            and re.fullmatch(r"o(?:[1-9]|[1-4][0-9]|50)", parts[1]) is not None
+            and re.fullmatch(r"[A-Za-z0-9_.-]+\.png", parts[2]) is not None
+        )
+    rest = name[len(EXTRA_PREFIXES[1]) :] if name.startswith(EXTRA_PREFIXES[1]) else ""
+    return bool(rest) and PurePosixPath(rest).suffix.lower() in (".jpg", ".jpeg", ".png")
 
 
 def _arguments(argv):

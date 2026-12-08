@@ -264,6 +264,16 @@ def _package_entries(kind, folder, expected, commit):
     return [*entries, manifest]
 
 
+def check_rung8_checkpoint(values):
+    """A rung 8 job starts from rung 7's model, so its extra package must carry it."""
+    if not any(job["config"] == "configs/rung8.yaml" for job in values.get("jobs", [])):
+        return
+    _, raw = _package_file(Path(values["extra_folder"]) / "manifest.json", raw=True)
+    names = {entry["path"] for entry in strict_json(raw)["files"]}
+    if "runs/rung7/best.pt" not in names:
+        raise ValueError("A rung 8 job needs rung 7's model: build the extra package with --init-checkpoint.")
+
+
 def _check_packages(values):
     return {
         kind: _package_entries(
@@ -624,6 +634,7 @@ def _planned(args, repo, state, settings, aws):
     if "extra_sha256" in plan.values:
         _receipt(state.root, plan.values, keys=_EXTRA_RECEIPT_KEYS)
     entries = _check_packages(plan.values)
+    check_rung8_checkpoint(plan.values)
     if aws is None:
         _show_plan(settings, plan, entries, state.check_budget(plan))
         return

@@ -167,12 +167,12 @@ def filter_backgrounds(
             continue
         kept.append(path)
     counts["kept"] = len(kept)
+    contact_sheets(kept, sheets)  # first: a failure here must not leave a new, unreviewable list
     out.mkdir(parents=True, exist_ok=True)
     (out / "kept.txt").write_text(
         "".join(f"{p.relative_to(source).as_posix()}\n" for p in kept), encoding="utf-8"
     )
     (out / "counts.json").write_text(json.dumps(counts, indent=2) + "\n", encoding="utf-8")
-    contact_sheets(kept, sheets)
     return counts
 
 

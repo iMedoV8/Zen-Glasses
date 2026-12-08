@@ -117,3 +117,16 @@ def test_data_no_leaks_pods_refuses_names_that_leave_the_folder(tmp_path):
     with pytest.raises(ValueError, match="unsafe object"):
         extract(source, tmp_path / "pictures", tmp_path / "lists", test_objects=len(TEST_CLASSES))
     assert not (tmp_path / "pictures").exists() and not (tmp_path / "escape").exists()
+
+
+def test_data_no_leaks_pods_stops_on_an_incomplete_query_split(tmp_path):
+    from zen_glasses.data.pods import extract
+
+    source = tmp_path / "hf"
+    _fake_pods(source)
+    frame = pd.read_parquet(source / "data/test-00000-of-00001.parquet")
+    frame = frame[[image["path"] != "shoes_b_distractors.png" for image in frame["image"]]]
+    frame.to_parquet(source / "data/test-00000-of-00001.parquet")
+    with pytest.raises(ValueError, match="distractors"):
+        extract(source, tmp_path / "pictures", tmp_path / "lists", test_objects=len(TEST_CLASSES))
+    assert not (tmp_path / "lists").exists()
