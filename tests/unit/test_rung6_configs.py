@@ -30,7 +30,9 @@ def _without_variant_keys(cfg):
 
 
 def test_rung6_has_ten_variants():
-    assert sorted(path.stem for path in (ROOT / "configs" / "rung6").glob("*.yaml")) == sorted(VARIANTS)
+    stems = [path.stem for path in (ROOT / "configs" / "rung6").glob("*.yaml")]
+    assert sorted(stem for stem in stems if not stem.endswith("_tuned")) == sorted(VARIANTS)
+    assert sorted(stem for stem in stems if stem.endswith("_tuned")) == sorted(f"{v}_tuned" for v in VARIANTS)
 
 
 @pytest.mark.parametrize("name", VARIANTS)
@@ -66,3 +68,37 @@ def test_rung6_uses_the_rung5_winner_loss_and_ten_trials():
         for key in ("loss", "margin", "loss_params", "miner"):
             assert cfg["training"].get(key) == winner.get(key), (name, key)
         assert cfg["search"]["trials"] == 10, name
+
+
+def _leaf(cfg, dotted):
+    node = cfg
+    for part in dotted.split("."):
+        node = node[part]
+    return node
+
+
+def _drop(cfg, dotted):
+    parts = dotted.split(".")
+    node = cfg
+    for part in parts[:-1]:
+        node = node[part]
+    node.pop(parts[-1])
+
+
+@pytest.mark.parametrize("name", VARIANTS)
+def test_rung6_tuned_config_changes_only_searched_values(name):
+    """Each full-run config is its version's config with only the searched values changed (task 131)."""
+    base, tuned = _load(name), _load(f"{name}_tuned")
+    check_config(tuned)
+    assert tuned["run_name"] == f"rung6_{name}_tuned"
+    searched = list(base["search"]["space"])
+    # Search keys name either a training key ("training.weight_decay") or a learning rate ("lr.backbone").
+    paths = [key if not key.startswith("lr.") else f"training.{key}" for key in searched]
+    for path in paths:
+        _leaf(tuned, path)  # every searched value is present
+    rest_base, rest_tuned = yaml.safe_load(yaml.safe_dump(base)), yaml.safe_load(yaml.safe_dump(tuned))
+    for cfg in (rest_base, rest_tuned):
+        cfg.pop("run_name")
+        for path in paths:
+            _drop(cfg, path)
+    assert rest_tuned == rest_base

@@ -1,0 +1,67 @@
+# configs/rung6/full_llrd.yaml with the values its search chose (task 131), for its full run.
+# Copied from the search job zen-rung6-a-full-llrd-search's best_config.yaml; only data_dir and run_name differ.
+data_dir: datasets/sop
+run_name: rung6_full_llrd_tuned
+rung: 6
+method: fine_tune
+splits:
+  train: splits/sop_v1/train.txt
+  val: splits/sop_v1/val.txt
+  test: splits/sop_v1/test.txt
+label_rule: sop_product
+eval_protocol: leave_one_out
+image_size: 224
+backbone:
+  name: dinov3_small
+  pretrained: true
+model:
+  unfreeze_blocks: all
+  embed_dim: 128
+training:
+  loss: triplet
+  margin: 0.2
+  loss_params:
+    margin: 0.24667013909124585
+  miner: batch_hard
+  augment: standard
+  batch:
+    p: 32
+    k: 4
+  batches_per_epoch: null
+  epochs: 20
+  patience: 3
+  lr:
+    head: 0.001
+    backbone: 0.00012384930898256405
+  weight_decay: 0.015420292446634285
+  schedule:
+    kind: cosine
+    warmup_epochs: 1
+  mixed_precision: bf16
+  seed: 0
+  llrd: 0.6822315744137133
+search:
+  trials: 10
+  subset: 0.3
+  epochs: 3
+  seed: 0
+  split: val
+  space:
+    lr.backbone:
+      type: log_float
+      low: 1.0e-06
+      high: 0.001
+    training.weight_decay:
+      type: float
+      low: 0.01
+      high: 0.1
+    training.batch.p:
+      type: choice
+      values:
+      - 16
+      - 32
+      - 64
+    training.llrd:
+      type: float
+      low: 0.65
+      high: 0.9
