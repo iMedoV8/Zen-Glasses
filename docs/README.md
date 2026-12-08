@@ -29,9 +29,9 @@ The course (CS366 Introduction to AI) grades five things:
 | What is graded | Weight | How we cover it |
 |---|---|---|
 | Choosing a real problem | 10% | People lose things and mix up identical items; we show a live demo |
-| Public data and preparing it | 20% | A big public dataset (Stanford Online Products), plus our own dataset that we publish |
+| Public data and preparing it | 20% | A big public dataset (Stanford Online Products), plus public objects filmed in many places (CORe50, PODS) for the moved-item check; we no longer publish a dataset of our own ([Decision 24](design.md#decisions)) |
 | Building and tuning models | 40% | The **training ladder**: 9 rungs, each adds one training technique and measures what it adds |
-| Evaluating the results | 20% | Scores with error ranges on three test sets, plus live trials of every feature |
+| Evaluating the results | 20% | Scores with error ranges on four test sets, plus live trials of every feature |
 | The report | 10% | Chapters that follow these five points |
 
 The instructor cares most about **training and training techniques**, so the training ladder is never cut.
@@ -65,9 +65,9 @@ A sequence of training experiments. Each step (a **rung**) keeps the best setup 
 | 3 | Fine-tune the last 2 blocks with triplet loss | Start training the ready-made model on our task |
 | 4 | + batch-hard mining | Train mostly on the hardest lookalikes |
 | 5 | Compare five losses | Try five ways of scoring "same vs different"; keep the best |
-| 6 | Fine-tuning styles, including LoRA | Train a little, the whole model, or small add-on layers; keep the best |
-| 7 | Head-camera augmentation | Add fake blur, low light and tilt so it copes with a moving head |
-| 8 | Second stage on our own lookalike data | Finish training on our own recordings |
+| 6 | Fine-tuning styles, including LoRA, then blending | Train a little, the whole model, or small add-on layers; keep the best, then mix it with the original model so it stays robust |
+| 7 | Head-camera augmentation | Add fake blur, low light, tilt, room backgrounds and lamp colours so it copes with a moving head and a moved item |
+| 8 | Second stage on CORe50 | Finish training on public objects filmed in many places |
 
 Each rung's settings are tuned with Optuna on validation data, checked across 3 data folds, and the final setting is trained with 3 seeds.
 
@@ -76,13 +76,14 @@ Each rung's settings are tuned with Optuna on validation data, checked across 3 
 | Dataset | Used for |
 |---|---|
 | Stanford Online Products (public) | Training and testing on unseen products |
-| **Zen Lookalikes** (ours, published with a [datasheet](datasheets/zen-lookalikes.md)) | The last training rung and a real-world test |
+| **CORe50** (public: 50 objects, 5 lookalikes per kind, 11 places) | The moved-item check (teach in one place, find in another), the last training rung, and a test on new places ([Decision 24](design.md#decisions)) |
+| PODS (public: 100 household objects) | A final test with clutter and new poses |
 | Headset clips (ours) | Testing on footage filmed through the glasses |
 | Voice commands (ours, about 50 sentences) | Testing the voice assistant |
 
 We cut videos into pictures, crop out each object, drop blurry crops and near-duplicates, and split the data so nothing leaks between training and testing (our recordings are split by recording session, never by frame).
 
-We measure **Recall@1** (how often the right item comes first), Recall@5 and MAP@R for every rung on three test sets, with 95% confidence intervals; plus live trials of every feature (for example, 40 tries of "which one is mine?"). The test data is used once, for the final numbers; all tuning uses validation data.
+We measure **Recall@1** (how often the right item comes first), Recall@5 and MAP@R for every rung on four test sets (SOP, CORe50's test places, PODS, headset clips), with 95% confidence intervals, plus the moved-item check; plus live trials of every feature (for example, 40 tries of "which one is mine?"). The test data is used once, for the final numbers; all tuning uses validation data.
 
 ## 6. How the system works
 
@@ -198,9 +199,9 @@ Once SOP is ready, compare the five rung 5 losses by running the search for each
 
 Rung 6 compares how much of DINOv3 to fine-tune: the last 2 blocks, all of it, or LoRA with rank 4, 8 or 16, each with and without layer-wise learning-rate decay ([rung 6 configs](../configs/rung6/), ten variants). Every run records how many weights it trained (`trainable_params` in `metadata.json`) and how long it took (`epoch_seconds` in `log.csv`, `train_seconds` in `metadata.json`). Before the real runs, set the loss block in all ten files to the rung 5 winner.
 
-Rung 7 adds head-camera augmentation (motion blur, low light, tilt, crop, JPEG, noise; [rung 7 config](../configs/rung7.yaml)) and scores our session s3 next to SOP validation, choosing settings by their mean. To see what the changed pictures look like, save a grid of one object crop: `uv run python -m zen_glasses.train.augment_grid --config configs/rung7.yaml --image <a crop inside datasets/zen_lookalikes> --out results/augmentation_grid.png`.
+Rung 7 adds head-camera augmentation (motion blur, low light, tilt, crop, JPEG, noise; [rung 7 config](../configs/rung7.yaml)) and scores our session s3 next to SOP validation, choosing settings by their mean. [Decision 24](design.md#decisions) adds room backgrounds and lamp colours and moves the second score to the CORe50 moved-item check; the configs change in the code task that follows it. To see what the changed pictures look like, save a grid of one object crop: `uv run python -m zen_glasses.train.augment_grid --config configs/rung7.yaml --image <a crop inside datasets/zen_lookalikes> --out results/augmentation_grid.png`.
 
-Rung 8 adapts the model to our own items: it starts from rung 7's best checkpoint (`init_from` in the [rung 8 config](../configs/rung8.yaml)), trains on our sessions s1 and s2 with lower learning rates, and scores SOP validation before and after to show any forgetting (`extra_val_before` and `extra_val_after` in `scores.json`). Compare settings with leave-one-session-out over s1, s2 and s3: `uv run python -m zen_glasses.train.search --config configs/rung8.yaml --mode loso`. Session s4 is never read.
+Rung 8 (until the Decision 24 code task, the text below describes Zen Lookalikes; it becomes CORe50's 7 training sessions) adapts the model to our own items: it starts from rung 7's best checkpoint (`init_from` in the [rung 8 config](../configs/rung8.yaml)), trains on our sessions s1 and s2 with lower learning rates, and scores SOP validation before and after to show any forgetting (`extra_val_before` and `extra_val_after` in `scores.json`). Compare settings with leave-one-session-out over s1, s2 and s3: `uv run python -m zen_glasses.train.search --config configs/rung8.yaml --mode loso`. Session s4 is never read.
 
 The finished model goes to the brain as a package with a "sure enough to say a name" threshold, chosen on validation so that at least 95% of the names said are right: `uv run python -m zen_glasses.export --config configs/rung8.yaml --name zen-ft --baseline runs/rung1`. It writes `artifacts/zen-ft/` (weights, `manifest.json` with `trained_by: "us"`, `gallery.npz` of our items, and `threshold_table.csv` with precision and coverage at each threshold). Export refuses a model whose validation Recall@1 is below rung 1's on the same split.
 
@@ -239,7 +240,7 @@ The real rungs run in a free GPU notebook ([Decision 11](design.md#decisions)). 
 - [`notebooks/timing.ipynb`](../notebooks/timing.ipynb) times one training step on the notebook's GPU. It needs no data (random pixels) and no clone of our repository. Paste its table into [quick test "Training time"](quick-tests/training-time.md).
 - [`notebooks/train_rung.ipynb`](../notebooks/train_rung.ipynb) trains one rung. Set `COMMIT` and `CONFIG` (and `MODE` for a settings search) in its first cell. It needs a read-only GitHub token saved as the notebook secret `GITHUB_TOKEN` (our repository is private) and SOP: on Kaggle as an attached private dataset, on Colab in Google Drive. It writes `run-<run_name>.zip`; unzip it into `runs/` on your laptop.
 
-Only SOP (and later Zen Lookalikes) goes to a notebook, never faces, voices or headset clips. Do not run `uv sync` in a notebook: on Linux it installs the CPU-only PyTorch that CI uses, and the run would ignore the GPU. The notebook installs our package on top of its own GPU PyTorch instead.
+Only SOP's training and validation pictures (and later CORe50's training and check sessions and the filtered backgrounds) go to a notebook, never SOP's test pictures, CORe50's test sessions, PODS, faces, voices or headset clips. Do not run `uv sync` in a notebook: on Linux it installs the CPU-only PyTorch that CI uses, and the run would ignore the GPU. The notebook installs our package on top of its own GPU PyTorch instead.
 
 ### Training on the Legion laptop (NVIDIA GPU)
 
@@ -283,7 +284,7 @@ The crop command uses YOLO-World by default. Add `--no-detect` to take centre cr
 
 ### Training on Amazon SageMaker (paid)
 
-> **In short.** Build the packages, read the plan and its highest cost, approve that exact plan, then start it. **Nothing is sent to AWS without `--start`. Uploads and new jobs also need a one-time approval.** AWS charges your account, and credits are not a spending limit. [Decision 11](design.md#decisions) allows SageMaker only for rungs 5 and 6 and the rung 4 check. **It does not approve any spending.** Rules: [`specs/119-sagemaker-training`](../specs/119-sagemaker-training/spec.md).
+> **In short.** Build the packages, read the plan and its highest cost, approve that exact plan, then start it. **Nothing is sent to AWS without `--start`. Uploads and new jobs also need a one-time approval.** AWS charges your account, and credits are not a spending limit. [Decision 11](design.md#decisions) allows SageMaker for rungs 5 and 6 and the rung 4 check, and [Decision 24](design.md#decisions) adds rungs 7 and 8. **It does not approve any spending.** Rules: [`specs/119-sagemaker-training`](../specs/119-sagemaker-training/spec.md).
 
 **Not tested on real AWS yet.** It has been tested with the real AWS command-line tool and a fake server. The paid test comes first. It checks the software image, GPU memory, speed and bf16, but makes no score.
 

@@ -97,8 +97,8 @@ The work is split into **stages**, done in order. A stage is finished when every
 |---|---|---|---|---|
 | 1 | Phase 0 · 1.1 Quick test "Training time" · 3.1 Quick tests "Cloud provider", "Voice fallback" | Phase 0 · 2.1 Pick items, read licences | Phase 0 · 4.1 Quick test "Phone streaming", rough headset | Proposal |
 | 2 | 1.2 Move the prototype in · 3.1 Quick test "Live speed" | 2.2 SOP download and splits · quick test "Lookalike difficulty" | 4.1 continued | Docs approved |
-| 3 | 1.3 Shared model parts, quick test "Backbone", rungs 1–2 · 3.2 Brain skeleton | 2.3 Evaluation toolkit · record sessions s1–s3 | 4.2 Design pictures, approval | |
-| 4 | 1.4 Rung 0 and rung 3 · 3.3 Recognition pipeline | 2.4 Cleaning pipeline, data report · record s4 | 4.3 Web project, pairing and headset pages | Data ready |
+| 3 | 1.3 Shared model parts, quick test "Backbone", rungs 1–2 · 3.2 Brain skeleton | 2.3 Evaluation toolkit · CORe50 and PODS splits (Decision 24) | 4.2 Design pictures, approval | |
+| 4 | 1.4 Rung 0 and rung 3 · 3.3 Recognition pipeline | 2.4 Data report, background filter (Decision 24) | 4.3 Web project, pairing and headset pages | Data ready |
 | 5 | 1.5 Rung 4, settings search · 3.4 Memory, teach a new item | 2.5 Headset clips, voice set | 4.3 continued · 4.4 Talking and typing | |
 | 6 | 1.6 Rung 5: losses · 3.5 Reminders, forget | 2.6 Trial kits | 4.5 Audience page | |
 | 7 | 1.7 Rung 6: fine-tuning styles · 3.6 Faces | 2.7 Video search, dataset release | 4.6 Memory page, final headset | |
@@ -129,7 +129,7 @@ We depend on each other. To avoid waiting, we agree on a **contract** for each h
 | Live messages to the pages | Team lead → screens worker | The WebSocket messages in [system §3.2](system.md#32-live-messages-websocket) | Stage 3 (with fake detections) | A fake brain inside the page code |
 | Page requests to the brain | Team lead → screens worker | The [endpoint table](system.md#31-requests-rest) | As each feature lands | Made-up answers with the same shape |
 | A working headset | Screens worker → data worker | The phone in the box, streaming to the laptop | Stage 4 | A phone held at eye level |
-| Cleaned crops of our items | Data worker → team lead | `datasets/zen_lookalikes/crops/` and `splits/lookalikes_v1/` | Stage 4 | SOP only |
+| CORe50, PODS and filtered backgrounds (Decision 24) | Data worker → team lead | `datasets/core50/`, `datasets/pods/`, `datasets/backgrounds/` and `splits/core50_v1/`, `splits/pods_v1/` | Stage 4 | SOP only |
 | Trained model package | Team lead: training side → brain side | `artifacts/zen-ft/` | Stage 9 | The untrained package |
 | Results summary | Team lead and data worker → the brain and screens worker | `results/ladder_summary.csv`: `rung, test_set, metric, value, ci_low, ci_high, run, ci_low_pictures, ci_high_pictures, trained_by, products, queries` (`ci_low` and `ci_high` come from drawing whole products or items) | Stage 9 | Example rows clearly marked "example" |
 
@@ -1171,6 +1171,8 @@ For SupCon, each picture appears twice in the batch, with two different augmenta
 
 ### Phase 1.7: Rung 6, how much to fine-tune (code, task 108)
 
+> **Changed by [Decision 24 (training for moved items)](design.md#decisions):** after the 10 versions, the winner is blended with the original DINOv3 weights (a = 0.25, 0.5, 0.75), and the winner of rung 6 is chosen by the average of SOP validation and moved-item Recall@1 ([training and data §3.2](training-and-data.md#32-cross-checks-cross-validation)).
+
 **Goal:** we know which fine-tuning style works best: last 2 blocks, the whole model, or LoRA, each with and without layer-wise learning-rate decay.
 
 **New ideas:**
@@ -1187,8 +1189,9 @@ For SupCon, each picture appears twice in the batch, with two different augmenta
 **Steps:**
 1. If SupCon won rung 5, first limit the batch search in all 10 configs to 16 or 32 products ([Decision 21](design.md#decisions)).
 2. Run the search for each variant, with up to 20 trials each.
-3. Give every variant one full run with its best search settings. The highest full-run validation Recall@1 wins.
+3. Give every variant one full run with its best search settings. The highest average of full-run SOP validation Recall@1 and moved-item Recall@1 wins (Decision 24; the moved-item score is computed on the laptop).
 4. Run the 3 folds, then seeds 0, 1 and 2, for the winner only.
+4b. Blend the winner's seed-0 model with the original DINOv3 at 0.25, 0.5 and 0.75, and keep the best of these three and the unblended model by the same average; apply that mix to seeds 1 and 2 ([training and data §2.2](training-and-data.md#22-the-rungs)).
 5. Add all rows, with trained-weight counts and times, to the ladder table.
 
 **Code to start from.** Counting trainable weights, for the comparison table:
@@ -1233,6 +1236,8 @@ optimizer = torch.optim.AdamW(
 **Rules it touches:** fair comparisons; speed target `speed-rung-training`.
 
 ### Phase 1.8: Rung 7, head-camera augmentation (code, task 109)
+
+> **Changed by [Decision 24 (training for moved items)](design.md#decisions):** rung 7 also swaps white backgrounds for room photos and adds lamp colour casts ([training and data §2.4](training-and-data.md#24-head-camera-augmentation-rung-7)); its second score is the CORe50 moved-item check instead of session s3.
 
 **Goal:** the model is trained to cope with pictures from a moving head: blur, low light, tilt and partial views.
 
@@ -1309,6 +1314,8 @@ save_image(torch.stack([head_camera(image) for _ in range(16)]), "results/augmen
 **Rules it touches:** test set used once (headset clips untouched); repeatable runs.
 
 ### Phase 1.9: Rung 8, the threshold and the finished model package (code, tasks 110 and 111)
+
+> **Changed by [Decision 24 (training for moved items)](design.md#decisions):** rung 8 trains on CORe50's 7 training sessions instead of Zen Lookalikes s1–s2 and is tuned on the CORe50 check session, **with no leave-one-session-out**. CORe50's sessions 3, 7 and 10 are never read before the final evaluation. The s1–s4 steps below are replaced by [training and data §4](training-and-data.md#4-data-for-moved-items-replaces-recording-zen-lookalikes); the threshold for the stage-2 model is chosen on the CORe50 check session.
 
 **Goal:** the model is adapted to our own items, has a calibrated "sure enough to name it" threshold, and is exported for the brain.
 
@@ -1434,6 +1441,8 @@ The full plans are in the [data plan](training-and-data.md) and the [evaluation 
 
 ### Phase 2.1: Pick our lookalike items and read the licences (no code)
 
+> **Replaced by [Decision 24 (training for moved items)](design.md#decisions):** Zen Lookalikes is not recorded. Instead: read the licences of CORe50, PODS, ARKitScenes and Hypersim, and get the team lead's yes for each download ([training and data §4](training-and-data.md#4-data-for-moved-items-replaces-recording-zen-lookalikes)). The recording steps in Phases 2.1–2.4 are kept only as a record.
+
 **Goal:** we have chosen the items for our own dataset, and we know the terms of every dataset we use.
 
 **New ideas:**
@@ -1442,7 +1451,7 @@ The full plans are in the [data plan](training-and-data.md) and the [evaluation 
 - **Datasheet:** a standard description of a dataset (why it was made, what is in it, how it was collected). Ours are in [`datasheets/`](datasheets/zen-lookalikes.md).
 
 **Steps:**
-1. With the team, pick **at least 4 lookalike groups** of 3 or 4 items each, plus **6 to 10 distinct items** (bag, medicine box, mug, keys). All must belong to team members. See [data plan §2.1](training-and-data.md#4-recording-zen-lookalikes).
+1. With the team, pick **at least 4 lookalike groups** of 3 or 4 items each, plus **6 to 10 distinct items** (bag, medicine box, mug, keys). All must belong to team members. See [data plan §2.1](datasheets/zen-lookalikes.md).
 2. Give each item an ID like `bottle_m1_a` (group, owner as m1–m4, letter). Never use real names in IDs.
 3. Ask each item's owner to agree that the item may be published in our dataset.
 4. Read the terms of SOP on its official page. Write the licence and the link into the [training and data §5](training-and-data.md#5-all-datasets) table.
@@ -1542,6 +1551,8 @@ def test_data_no_leaks_sop():
 
 ### Phase 2.3: The evaluation toolkit, and recording sessions s1 to s3 (code, task 202, plus recording)
 
+> **Changed by [Decision 24 (training for moved items)](design.md#decisions):** the evaluation toolkit stays; the recording steps are dropped. The moved-item check and CORe50/PODS splits replace sessions s1–s3.
+
 **Goal:** one trusted set of scoring functions that every rung uses; our first three recording sessions are done.
 
 **New ideas:**
@@ -1559,7 +1570,7 @@ def test_data_no_leaks_sop():
 > Evaluation toolkit in `src/zen_glasses/evaluate/` (`train-evaluate`): Recall@1, Recall@5, MAP@R, lookalike Recall@1 (gallery limited to the query's group), two 95% percentile bootstraps (1,000 resamples): one over whole products or items, which decides, and one over single queries, shown for comparison; a paired bootstrap of the Recall@1 difference between two models, Wilson intervals for trial shares, and writing `results/ladder_summary.csv` with columns `rung, test_set, metric, value, ci_low, ci_high, run, ci_low_pictures, ci_high_pictures, trained_by, products, queries`. Tests check tiny examples worked out by hand. Command: `uv run python -m zen_glasses.evaluate --run runs/<run> --split val`. Scoring a test split needs an explicit `--final` flag, a clean git tree, committed targets and a setting and seed not used before. The use (which run, and when) is saved in `results/test_set_uses.csv` before any test picture is opened (`train-tune-on-validation`). Details: `docs/training-and-data.md` §8.
 
 **Recording steps (no code), sessions s1, s2 and s3:**
-1. Follow [training and data §4](training-and-data.md#4-recording-zen-lookalikes): s1 at a desk in daylight, s2 in a kitchen with a warm lamp, s3 in another room with mixed light.
+1. Follow the old recording rules (git history of training and data §4; dropped by Decision 24): s1 at a desk in daylight, s2 in a kitchen with a warm lamp, s3 in another room with mixed light.
 2. For each item: 2 or 3 clips of 10 to 20 seconds; slowly turn the item or walk around it; near and far; on a table and in a hand (hand only, never a face).
 3. Phone rear camera, 1080p, 30 frames per second, sound off.
 4. Save as `raw/<session>/<item_id>/<clip>.mov` on your laptop, and copy to the team's private shared drive. Never into the repository.
@@ -1626,6 +1637,8 @@ if args.split == "test" and not args.final:
 **Rules it touches:** test set used once (the `--final` flag); repeatable numbers; no people in our dataset.
 
 ### Phase 2.4: The cleaning pipeline and the data report; recording s4 (code, tasks 203 and 204)
+
+> **Changed by [Decision 24 (training for moved items)](design.md#decisions):** s4 is not recorded (CORe50's sessions 3, 7 and 10 are the test places). The data report covers SOP, CORe50, PODS and the background filter counts. The cleaning pipeline is kept for the headset clips and runs after Phase 2.5 records them.
 
 **Goal:** raw clips become clean, labelled crops with no leaks between splits; the data milestone is handed in.
 
@@ -1725,6 +1738,8 @@ print(log[~log["kept"]].groupby("reason").size())  # how many pictures each filt
 
 ### Phase 2.5: Headset clips and the voice command set (code, tasks 205 and 206)
 
+> **Changed by [Decision 24 (training for moved items)](design.md#decisions):** keep the headset clips small (about 10 walk-throughs), and also take a few teaching pictures of each item in the clips **in another room** (the headset test's gallery). They are test data only: labelled and cleaned without looking at any model's results, and scored only once, at the final evaluation (`data-headset-clips`).
+
 **Goal:** the two extra test sets exist: footage through the headset, and spoken commands.
 
 **New ideas:**
@@ -1745,7 +1760,7 @@ print(log[~log["kept"]].groupby("reason").size())  # how many pictures each filt
 
 **Ask Claude Code** (task 205, short name `headset-labels`):
 
-> Headset clip labels (`data-record-lookalikes`): check the label CSV format, and turn labelled clips into evaluation queries (crops from frames inside visible intervals). Tests use synthetic clips and labels, never real footage.
+> Headset clip labels (`data-headset-clips`): check the label CSV format, and turn labelled clips into evaluation queries (crops from frames inside visible intervals). Tests use synthetic clips and labels, never real footage.
 
 **Ask Claude Code** (task 206, short name `voice-set`):
 
@@ -1884,7 +1899,9 @@ for model, tries in sheet.groupby("condition"):
 
 ### Phase 2.7: Video search, the dataset release, and a practice run (code, tasks 209, 211 and 212)
 
-**Goal:** video search works; Zen Lookalikes is published with its datasheet; every result table has been produced once on validation data, so the real test run is one clean pass.
+> **Changed by [Decision 24 (training for moved items)](design.md#decisions):** no dataset is released. Skip the release preparation task and its upload steps below; the release items in the final checklist are answered by Decision 24.
+
+**Goal:** video search works; every result table has been produced once on validation data, so the real test run is one clean pass.
 
 **New ideas:**
 - **Video search:** upload a walk-through video, and the brain finds where each known item was last seen in it.
@@ -1958,12 +1975,14 @@ async def upload_video(file: UploadFile) -> dict:
 
 **Done when:**
 - [ ] Tasks merged; video search works on a test video
-- [ ] Zen Lookalikes is published (or the reason it is not is written down)
+- [ ] The reason no dataset is published is written in the report (Decision 24)
 - [ ] All tables and figures can be produced from validation data
 
 **Rules it touches:** upload checks; release checks; test set untouched (the practice run uses validation only).
 
 ### Phase 2.8: The final evaluation, tables, figures and mistakes (code, task 210)
+
+> **Changed by [Decision 24 (training for moved items)](design.md#decisions):** the test sets are SOP test, CORe50 test sessions, PODS test and the headset clips (each once), plus the moved-item check for every rung.
 
 **Goal:** every rung is scored once on the three test sets, with confidence intervals, and every live trial is done.
 
@@ -1977,7 +1996,7 @@ async def upload_video(file: UploadFile) -> dict:
 
 **Ask Claude Code** (task 210, short name `final-evaluation`):
 
-> Final evaluation (`train-evaluate`, `train-tune-on-validation`): score each rung's final checkpoint once on SOP test, Zen Lookalikes s4 and the headset clips with `--final`; paired comparisons between neighbouring rungs; the clean-vs-headset gap per rung; the few-shot curve (1, 3, 5, 10 pictures) ours vs untrained; all tables and figures from `docs/training-and-data.md` §10 in `results/`, including results by condition, the threshold table, and each rung's trained weights and time per picture on the demo laptop. Every number links to its run folder and output file.
+> Final evaluation (`train-evaluate`, `train-tune-on-validation`): score each rung's final checkpoint once on SOP test, CORe50's test sessions (3, 7, 10), PODS's 70 test objects and the headset clips with `--final` (Decision 24); report the moved-item check as a validation score; paired comparisons between neighbouring rungs; the clean-vs-headset gap per rung; the few-shot curve (1, 3, 5, 10 pictures) ours vs untrained; all tables and figures from `docs/training-and-data.md` §10 in `results/`, including results by condition, the threshold table, and each rung's trained weights and time per picture on the demo laptop. Every number links to its run folder and output file.
 
 **Steps:**
 1. **Before scoring:** the team lead writes `results/targets.md` (the targets in `docs/training-and-data.md` §8) and it is committed. Then run the test evaluation **once**. If a bug is found afterwards, fix it, re-run, and write down in the report that you did and why.
@@ -3780,14 +3799,14 @@ Tick these together at the very end. When every box is ticked, the project is do
 
 **Training (40%)**
 - [ ] Rungs 0 to 8 each have a config, 3 seeds (where the protocol asks), and a validation row
-- [ ] Every rung is scored once on SOP test, Zen Lookalikes s4 and the headset clips, with 95% confidence intervals
+- [ ] Every rung is scored once on SOP test, CORe50's test sessions, PODS test and the headset clips, with 95% confidence intervals
 - [ ] The settings search and cross-checks are recorded for every trained rung
 - [ ] Failed rungs and negative results are in the report
 
 **Data (20%)**
 - [ ] SOP splits and our session splits are fixed, committed and checked by tests
 - [ ] The data report shows counts, cleaning steps and problems met
-- [ ] Every dataset has a datasheet; Zen Lookalikes is released (or the reason it is not is written)
+- [ ] Every dataset is described and cited in the report; the reason Zen Lookalikes was not recorded is written (Decision 24)
 
 **Evaluation (20%)**
 - [ ] All ladder tables, figures and the few-shot curve exist
