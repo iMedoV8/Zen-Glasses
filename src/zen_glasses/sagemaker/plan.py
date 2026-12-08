@@ -15,7 +15,7 @@ from pathlib import Path
 
 import yaml
 
-from zen_glasses.sagemaker.bootstrap import JOB_OPTIONS, _check_arguments, _safe_path
+from zen_glasses.sagemaker.bootstrap import EXTRA_OPTION, JOB_OPTIONS, _check_arguments, _safe_path
 
 HASH = r"[0-9a-f]{64}"
 COMMIT = r"[0-9a-f]{40}"
@@ -37,6 +37,10 @@ _BASE_PLAN = {
     "other_costs_usd",
     "batch_limit_usd",
 }
+# Rungs 7 and 8 (Decision 24): an optional third package, given as both keys or neither.
+_EXTRA_PLAN = {"extra_folder", "extra_sha256"}
+# Only these configs may use the extra package, and they must use it.
+_EXTRA_CONFIGS = ("configs/rung7.yaml", "configs/rung8.yaml")
 _TRAIN_PLAN = {
     "jobs",
     "weights_sha256",
@@ -229,7 +233,7 @@ def read_settings(path, root):
 
 
 def package_prefix(settings, kind, sha):
-    if kind not in ("code", "pictures") or not matches(sha, HASH):
+    if kind not in ("code", "pictures", "extra") or not matches(sha, HASH):
         raise ValueError("Invalid package identity.")
     return f"{settings['prefix']}/packages/{kind}-{sha}/"
 
@@ -246,7 +250,9 @@ def check_job_name(name):
 
 
 def check_job_arguments(args, settings):
-    exact_keys(args, _ARGUMENT_KEYS, "job arguments")
+    exact_keys(
+        args, {*_ARGUMENT_KEYS, *(["extra_sha256"] if "extra_sha256" in args else [])}, "job arguments"
+    )
     if any(not isinstance(value, str) or len(value) > 256 for value in args.values()):
         raise ValueError("Job arguments must be text of at most 256 characters.")
     _check_arguments(args)
@@ -268,6 +274,9 @@ def create_request(settings, name, args, volume, seconds):
     integer(seconds, 1, MAX_SECONDS, "Runtime in seconds")
     bucket = f"s3://{settings['bucket']}/"
     dest = bucket + job_prefix(settings, name)
+    if ("extra_sha256" in args) != (args["config"] in _EXTRA_CONFIGS):
+        raise ValueError("Rung 7 and 8 jobs, and only they, use the extra package.")
+    kinds = ("code", "pictures", "extra") if "extra_sha256" in args else ("code", "pictures")
     channels = [
         {
             "ChannelName": kind,
@@ -279,8 +288,15 @@ def create_request(settings, name, args, volume, seconds):
                 }
             },
         }
-        for kind in ("code", "pictures")
+        for kind in kinds
     ]
+    arguments = [
+        value
+        for option, key in zip(JOB_OPTIONS, _ARGUMENT_KEYS, strict=True)
+        for value in (f"--{option}", args[key])
+    ]
+    if "extra_sha256" in args:
+        arguments += [f"--{EXTRA_OPTION}", args["extra_sha256"]]
     return {
         "TrainingJobName": name,
         "RoleArn": settings["role_arn"],
@@ -288,11 +304,7 @@ def create_request(settings, name, args, volume, seconds):
             "TrainingImage": args["image"],
             "TrainingInputMode": "File",
             "ContainerEntrypoint": ["python3", "-I", "/opt/ml/input/data/code/bootstrap.py"],
-            "ContainerArguments": [
-                value
-                for option, key in zip(JOB_OPTIONS, _ARGUMENT_KEYS, strict=True)
-                for value in (f"--{option}", args[key])
-            ],
+            "ContainerArguments": arguments,
         },
         "InputDataConfig": channels,
         "OutputDataConfig": {"S3OutputPath": dest + "output/"},
@@ -311,13 +323,14 @@ def create_request(settings, name, args, volume, seconds):
 
 def request_arguments(request):
     supplied = request["AlgorithmSpecification"]["ContainerArguments"]
-    if (
-        not isinstance(supplied, list)
-        or len(supplied) != len(JOB_OPTIONS) * 2
-        or supplied[::2] != [f"--{option}" for option in JOB_OPTIONS]
-    ):
+    expected = [f"--{option}" for option in JOB_OPTIONS]
+    keys = list(_ARGUMENT_KEYS)
+    if isinstance(supplied, list) and len(supplied) == len(JOB_OPTIONS) * 2 + 2:
+        expected.append(f"--{EXTRA_OPTION}")
+        keys.append("extra_sha256")
+    if not isinstance(supplied, list) or len(supplied) != len(expected) * 2 or supplied[::2] != expected:
         raise ValueError("Unexpected training request arguments.")
-    return dict(zip(_ARGUMENT_KEYS, supplied[1::2], strict=True))
+    return dict(zip(keys, supplied[1::2], strict=True))
 
 
 @dataclass(frozen=True)
@@ -353,6 +366,8 @@ def _job_requests(value, settings):
         raise ValueError("A paid-test batch needs exactly one job.")
     requests, names = [], set()
     shared = {key: value[key] for key in _ARGUMENT_KEYS if key not in ("config", "mode")}
+    if "extra_sha256" in value:
+        shared["extra_sha256"] = value["extra_sha256"]
     for job in jobs:
         exact_keys(job, {"name", "config", "mode"}, "job")
         if not matches(job["name"], NAME) or (job["mode"] == "paid-test") != paid:
@@ -366,15 +381,23 @@ def _job_requests(value, settings):
     return tuple(requests), hours * price * len(jobs)
 
 
+def plan_kinds(values):
+    """The packages a plan uses: code and pictures, plus extra for rungs 7 and 8."""
+    return ("code", "pictures", "extra") if "extra_sha256" in values else ("code", "pictures")
+
+
 def check_plan(value, settings):
     """Check the plan and its exact AWS requests without importing training code."""
     kind = value.get("kind") if isinstance(value, dict) else None
     if kind not in ("upload", "training", "paid-test"):
         raise ValueError("Choose upload, training or paid-test as the plan kind.")
-    value = dict(exact_keys(value, _BASE_PLAN if kind == "upload" else _BASE_PLAN | _TRAIN_PLAN, "plan"))
+    keys = _BASE_PLAN if kind == "upload" else _BASE_PLAN | _TRAIN_PLAN
+    if _EXTRA_PLAN & value.keys():
+        keys = keys | _EXTRA_PLAN
+    value = dict(exact_keys(value, keys, "plan"))
     if not matches(value["name"], NAME) or len(value["name"]) > 63 or not matches(value["commit"], COMMIT):
         raise ValueError("Use a lowercase batch name and the full lowercase Git commit SHA.")
-    for package in ("code", "pictures"):
+    for package in plan_kinds(value):
         if not matches(value[f"{package}_sha256"], HASH) or not isinstance(value[f"{package}_folder"], str):
             raise ValueError("Each package needs its folder and manifest SHA-256.")
         folder = outside_git(value[f"{package}_folder"])

@@ -101,6 +101,8 @@ def _search(cfg, out):
         "train": product_subset(list_split(cfg, "train"), search.get("subset", 0.3), seed),
         "val": list_split(cfg, "val"),
     }
+    if "gallery" in cfg["splits"]:
+        crops["gallery"] = list_split(cfg, "gallery")
     out.mkdir(parents=True, exist_ok=True)
     study = optuna.create_study(
         direction="maximize",
@@ -173,6 +175,8 @@ def _cross_check(cfg, out, mode):
         seed = cfg.get("search", {}).get("seed", 0)
         folds = _fold_crops(list_split(cfg, "train"), seed)
         runs = ((f"fold_{i}", seed, crops) for i, crops in enumerate(folds))
+        # Folds report SOP validation Recall@1 only (section 3.2), so the moved-item check stays out.
+        cfg = {key: value for key, value in cfg.items() if key not in ("extra_val", "selection")}
         cfg = {**cfg, "eval_protocol": "leave_one_out"}
     else:
         # Evaluation checks the recorded split files and identifies each run by its folder name.
@@ -227,8 +231,12 @@ def run_mode(cfg: dict, mode: str) -> Path:
             raise ConfigError("search: add a search block to run settings search")
         _search(cfg, out)
     elif mode in ("folds", "seeds"):
+        if mode == "folds" and cfg.get("label_rule") == "core50_object":
+            raise ConfigError("folds: product folds are for SOP (rungs 3-7); rung 8 on CORe50 has none")
         _cross_check(cfg, out, mode)
     elif mode == "loso":
+        if cfg.get("label_rule") == "core50_object":
+            raise ConfigError("loso: rung 8 on CORe50 has no leave-one-session-out (Decision 24)")
         _leave_one_session_out(cfg, out)
     else:
         raise ConfigError("Mode must be search, folds, seeds or loso")

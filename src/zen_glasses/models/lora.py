@@ -43,3 +43,32 @@ def apply_lora(backbone: nn.Module, rank: int, alpha: float) -> int:
     for block in backbone.blocks:
         block.attn.qkv = LoRALinear(block.attn.qkv, rank, alpha)
     return len(backbone.blocks)
+
+
+def merge_lora(backbone: nn.Module) -> int:
+    """Fold every LoRA update into a plain linear layer: weight = base + scale x (B @ A).
+
+    The merged model gives the same output, and has the same tensor names as an unwrapped one,
+    so it can be blended with the original weights (rung 6, Decision 24). Returns the count.
+    """
+    merged = 0
+    for block in getattr(backbone, "blocks", []):
+        layer = block.attn.qkv
+        if not isinstance(layer, LoRALinear):
+            continue
+        base = layer.base.weight
+        plain = nn.Linear(
+            layer.in_features,
+            layer.out_features,
+            bias=layer.base.bias is not None,
+            device=base.device,
+            dtype=base.dtype,
+        )
+        with torch.no_grad():
+            plain.weight.copy_(layer.base.weight + layer.scale * (layer.lora_b @ layer.lora_a))
+            if layer.base.bias is not None:
+                plain.bias.copy_(layer.base.bias)
+        plain.requires_grad_(False)
+        block.attn.qkv = plain
+        merged += 1
+    return merged

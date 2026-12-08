@@ -104,3 +104,103 @@ def test_jpeg_compression_draws_quality_in_range():
         out = jpeg(_picture(seed))
         assert isinstance(out, Image.Image) and out.size == (48, 48)
         assert 40 <= jpeg.last_quality <= 90
+
+
+def _kept_room(tmp_path):
+    Image.new("RGB", (12, 8), (19, 31, 42)).save(tmp_path / "room.png")
+    kept = tmp_path / "kept.txt"
+    kept.write_text("room.png\n")
+    return {"data_dir": str(tmp_path), "list": str(kept)}
+
+
+def test_train_ladder_background_swap_preserves_object_and_enclosed_white(tmp_path):
+    from zen_glasses.train.augment import Backgrounds, BackgroundSwap
+
+    settings = _kept_room(tmp_path)
+    swap = BackgroundSwap(Backgrounds(**settings), p=1, border=0.9, white=240)
+    picture = Image.new("RGB", (16, 16), "white")
+    picture.paste((22, 33, 44), (3, 3, 13, 13))
+    picture.putpixel((7, 7), (255, 255, 255))
+
+    changed = swap(picture)
+    assert changed.getpixel((0, 0)) == (19, 31, 42)
+    assert changed.getpixel((4, 4)) == (22, 33, 44)
+    assert changed.getpixel((7, 7)) == (255, 255, 255)
+    assert swap.last_applied and swap.last_background.name == "room.png"
+
+    blocked = Image.new("RGB", (16, 16), "black")
+    blocked.paste("white", (2, 2, 14, 14))
+    assert swap(blocked) is blocked and not swap.last_applied
+
+
+@pytest.mark.parametrize("contents", [None, "", "../outside.png\n", "/outside.png\n"])
+def test_train_ladder_background_swap_refuses_bad_kept_list(tmp_path, contents):
+    kept = tmp_path / "kept.txt"
+    if contents is not None:
+        kept.write_text(contents)
+    with pytest.raises(ValueError, match=r"backgrounds\.list"):
+        head_camera_transform(
+            16, {"background_p": 1, "backgrounds": {"data_dir": str(tmp_path), "list": str(kept)}}
+        )
+
+
+def test_train_ladder_lamp_gains_and_seeded_augmentation(tmp_path):
+    from zen_glasses.train.augment import LampCast, lamp_gains
+
+    warm, neutral = lamp_gains(2700), lamp_gains(6500)
+    for gains in (warm, lamp_gains(4000), neutral):
+        assert all(0 < gain <= 1 for gain in gains)
+        assert max(gains) == 1
+    assert warm[0] / warm[2] > neutral[0] / neutral[2]
+    lamp = LampCast([2700, 2700], p=1)
+    assert lamp(Image.new("RGB", (4, 4), "white")).getpixel((0, 0))[2] < 255
+    assert lamp.last_kelvin == 2700 and lamp.last_gains == warm
+
+    transform = head_camera_transform(
+        16, {"background_p": 1, "lamp_p": 1, "backgrounds": _kept_room(tmp_path)}
+    )
+    picture = Image.new("RGB", (16, 16), "white")
+    picture.paste("red", (3, 3, 13, 13))
+    torch.manual_seed(19)
+    first = transform(picture)
+    torch.manual_seed(19)
+    assert torch.equal(first, transform(picture))
+
+
+def test_train_ladder_legacy_head_camera_keeps_pixels_and_draws():
+    from torchvision.transforms import v2
+
+    from zen_glasses.common import MEAN, STD
+
+    p = DEFAULT_PARAMS
+    old = v2.Compose(
+        [
+            v2.RandomResizedCrop(32, scale=tuple(p["crop_scale"]), ratio=tuple(p["crop_ratio"])),
+            v2.RandomHorizontalFlip(),
+            MotionBlur(p["blur_kernel"], p["blur_p"]),
+            LowLight(p["gamma"], p["brightness_drop"], p["low_light_p"]),
+            v2.RandomApply([v2.RandomRotation(p["rotation"])], p=p["rotation_p"]),
+            JpegCompression(p["jpeg_quality"], p["jpeg_p"]),
+            v2.PILToTensor(),
+            v2.ToDtype(torch.float32, scale=True),
+            Noise(p["noise_sigma"], p["noise_p"]),
+            v2.Normalize(MEAN, STD),
+        ]
+    )
+    picture = _picture()
+    torch.manual_seed(929)
+    expected = old(picture)
+    state = torch.get_rng_state()
+    torch.manual_seed(929)
+    assert torch.equal(head_camera_transform(32, {})(picture), expected)
+    assert torch.equal(torch.get_rng_state(), state)
+
+
+def test_train_ladder_background_border_counts_each_pixel_once():
+    import numpy as np
+
+    from zen_glasses.train.augment import background_mask
+
+    column = np.full((8, 1, 3), 255, dtype=np.uint8)
+    column[-1] = 0  # 7 of 8 border pixels are white: 87.5%, under 90%
+    assert background_mask(column, 0.9, 240) is None

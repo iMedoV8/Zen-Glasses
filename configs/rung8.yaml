@@ -1,18 +1,24 @@
-# Rung 8: stage 2 on our own lookalike items (task 110). Starts from rung 7's best checkpoint
-# and fine-tunes on Zen Lookalikes s1-s2 with learning rates ten times lower than rung 7's
-# ("lower" has no number in the docs). Settings are compared with leave-one-session-out over
-# s1, s2 and s3 (`--mode loso`); session s4 is the test session and is never read. SOP
-# validation is scored before and after (extra_val) to show any forgetting. No item list:
-# every item folder in the crops is one of our items.
-data_dir: datasets/zen_lookalikes
+# Rung 8: stage 2 on CORe50 (task 110), changed by Decision 24 (training for moved items, task 130).
+# Starts from rung 7's winning model (init_from) and fine-tunes on CORe50's 7 training sessions with
+# learning rates ten times lower than rung 7's ("lower" has no number in the docs). Each object's
+# pictures in a batch come from different sessions where possible, so matching pairs are the same
+# object in two places. Validation is the moved-item check (gallery: the teaching pictures; queries:
+# the check session); SOP validation is the second score (extra_val), and settings and the best epoch
+# are chosen by their average (selection: mean). No leave-one-session-out: the test sessions
+# (splits/core50_v1/test.txt, sessions 3, 7 and 10) are never trained on, searched or opened here.
+# The augment is rung 7's; the background swap does not fire on CORe50 (no white border).
+# BEFORE THE RUN: copy rung 7's final model block and learning rates (divided by ten) in here.
+data_dir: datasets/core50/core50_128x128
 run_name: rung8
 rung: 8
 method: fine_tune
 init_from: runs/rung7
 splits:
-  train: [s1, s2]
-  val: [s3]
-  test: [s4]
+  train: splits/core50_v1/train.txt
+  gallery: splits/core50_v1/teach.txt
+  val: splits/core50_v1/check.txt
+  test: splits/core50_v1/test.txt
+label_rule: core50_object
 eval_protocol: gallery
 image_size: 224
 backbone: {name: dinov3_small, pretrained: true}
@@ -20,9 +26,30 @@ model: {unfreeze_blocks: 2, embed_dim: 128}
 training:
   loss: triplet
   margin: 0.2
+  loss_params: {margin: 0.24667013909124585}
   miner: batch_hard
   augment: head_camera
-  batch: {p: 8, k: 4}
+  augment_params:
+    crop_scale: [0.4, 1.0]
+    crop_ratio: [0.75, 1.33]
+    blur_kernel: [3, 15]
+    blur_p: 0.5
+    gamma: [1.2, 2.5]
+    brightness_drop: 0.4
+    low_light_p: 0.5
+    rotation: 25
+    rotation_p: 0.5
+    jpeg_quality: [40, 90]
+    jpeg_p: 0.5
+    noise_sigma: 0.05
+    noise_p: 0.5
+    background_p: 0.5
+    background_border: 0.9
+    background_white: 240
+    backgrounds: {data_dir: datasets/backgrounds, list: splits/backgrounds_v1/kept.txt}
+    lamp_p: 0.5
+    lamp_kelvin: [2700, 6500]
+  batch: {p: 32, k: 4}
   batches_per_epoch: null
   epochs: 10
   patience: 3
@@ -37,12 +64,13 @@ extra_val:
   splits: {val: splits/sop_v1/val.txt}
   eval_protocol: leave_one_out
   label_rule: sop_product
+selection: mean
 search:
   trials: 20
+  subset: 1.0
   epochs: 3
   seed: 0
   split: val
-  loso_sessions: [s1, s2, s3]
   space:
     lr.backbone: {type: log_float, low: 1.0e-7, high: 1.0e-5}
     lr.head: {type: log_float, low: 1.0e-5, high: 1.0e-3}

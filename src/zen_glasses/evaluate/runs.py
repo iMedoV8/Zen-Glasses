@@ -244,6 +244,10 @@ class RecordedRun:
         protocol = frozen.validation_protocol(cfg)
         need_train = protocol == "gallery" or self.method == "linear_probe"
         names = ("val", "train") if need_train else ("val",)
+        # Rung 8 keeps its gallery (the teaching pictures) apart from its training pictures.
+        gallery_name = "gallery" if need_train and "gallery" in cfg["splits"] else "train"
+        if gallery_name == "gallery":
+            names = ("val", "gallery", "train") if self.method == "linear_probe" else ("val", "gallery")
         require_validation_inputs(cfg, *names)
         crops, hashes = {}, {}
         for name in names:
@@ -251,7 +255,7 @@ class RecordedRun:
                 cfg, name, expected=self._expected_hash(name), protect_test=True
             )
         if need_train:
-            _ensure_disjoint(crops["val"], crops["train"])
+            _ensure_disjoint(crops["val"], crops[gallery_name])
 
         saved = json.loads((self.path / "scores.json").read_text(encoding="utf-8"))
         self._load_model()
@@ -279,7 +283,7 @@ class RecordedRun:
             self._compare(saved, extra["recall_at_1"], "extra_val_after")
 
         result = self._retrieve(
-            protocol, crops["val"], embeddings["val"], crops.get("train"), embeddings.get("train")
+            protocol, crops["val"], embeddings["val"], crops.get(gallery_name), embeddings.get(gallery_name)
         )
         self._validation_passed = True
         return ScoredSplit(
@@ -294,7 +298,15 @@ class RecordedRun:
         queries, sha256 = self._load_split(cfg, "test", expected=self._expected_hash("test"))
         protocol = frozen.validation_protocol(cfg)
         memory, memory_embeddings = None, None
-        if protocol == "gallery":
+        if protocol == "gallery" and "gallery" in cfg["splits"]:
+            require_validation_inputs(cfg, "gallery", "val")
+            memory = common.list_split(cfg, "gallery")
+            check_crops(memory, cfg)
+            _ensure_disjoint(queries, memory)
+            if not memory:
+                raise ValueError("No test gallery crops found.")
+            memory_embeddings = self._embed(memory, cfg) if self.probe is None else None
+        elif protocol == "gallery":
             require_validation_inputs(cfg, "train", "val")
             sessions = common.gallery_sessions(cfg)
             _check_sessions(sessions)
