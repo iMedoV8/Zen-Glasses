@@ -27,7 +27,7 @@ DINOv3-small is faster than DINOv2-small here, as expected: at 224 pixels it has
 
 ## The ladder on the laptop (worst case)
 
-From the configs in `configs/`: each fine-tuning rung trains up to 20 epochs (early stopping after 3 epochs without improvement may end it sooner), and its settings search runs 20 trials × 3 epochs on 30% of the pictures, which costs about as much as 18 full epochs.
+From the configs in `configs/`: each fine-tuning rung trains up to 20 epochs (early stopping after 3 epochs without improvement may end it sooner), and its settings search runs 20 trials × 3 epochs on 30% of the pictures, which costs about as much as 18 full epochs. (Rung 6 later changed to 10 trials, about 9 full epochs; this worksheet keeps the original estimate.)
 
 | Rung | Epochs (training + search) | Laptop hours, worst case |
 |---|---|---|
