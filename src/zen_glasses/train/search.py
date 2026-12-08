@@ -101,6 +101,8 @@ def _search(cfg, out):
         "train": product_subset(list_split(cfg, "train"), search.get("subset", 0.3), seed),
         "val": list_split(cfg, "val"),
     }
+    if "gallery" in cfg["splits"]:
+        crops["gallery"] = list_split(cfg, "gallery")
     out.mkdir(parents=True, exist_ok=True)
     study = optuna.create_study(
         direction="maximize",
@@ -227,6 +229,8 @@ def run_mode(cfg: dict, mode: str) -> Path:
             raise ConfigError("search: add a search block to run settings search")
         _search(cfg, out)
     elif mode in ("folds", "seeds"):
+        if mode == "folds" and cfg.get("label_rule") == "core50_object":
+            raise ConfigError("folds: product folds are for SOP (rungs 3-7); rung 8 on CORe50 has none")
         _cross_check(cfg, out, mode)
     elif mode == "loso":
         _leave_one_session_out(cfg, out)

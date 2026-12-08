@@ -30,3 +30,45 @@ def test_pk_batches_repeat_with_the_same_seed():
     second = list(pk_batches(crops, p=2, k=2, n_batches=4, rng=second_rng))
 
     assert first == second
+
+
+def _old_batches(crops, p, k, n_batches, rng):
+    by_obj = {}
+    for crop in crops:
+        by_obj.setdefault(crop.object_id, []).append(crop)
+    ids = list(by_obj)
+    p = min(p, len(ids))
+    for _ in range(n_batches):
+        chosen = rng.sample(ids, p)
+        batch = []
+        for oid in chosen:
+            pool = by_obj[oid]
+            batch += rng.sample(pool, k) if len(pool) >= k else rng.choices(pool, k=k)
+        yield batch
+
+
+def test_train_ladder_keeps_single_session_batches():
+    crops = [
+        Crop(Path(f"{obj}_{i}.jpg"), obj, "train")
+        for obj, count in (("a", 4), ("b", 1), ("c", 4))
+        for i in range(count)
+    ]
+    rng = random.Random(0)  # noqa: S311 - Reproducible sampling.
+    old_rng = random.Random(0)  # noqa: S311 - Reproduce the original draws.
+    assert list(pk_batches(crops, 2, 3, 20, rng)) == list(_old_batches(crops, 2, 3, 20, old_rng))
+    assert rng.getstate() == old_rng.getstate()
+
+
+def test_train_ladder_picks_different_sessions_where_possible():
+    crops = [
+        Crop(Path(f"{session}/{obj}/{i}.png"), obj, session)
+        for obj, sessions in (("a", ("s1", "s2", "s4")), ("b", ("s1", "s2")))
+        for session in sessions
+        for i in range(5)
+    ]
+    rng = random.Random(0)  # noqa: S311 - Reproducible sampling.
+    for batch in pk_batches(crops, 2, 3, 20, rng):
+        for obj, expected in (("a", 3), ("b", 2)):
+            picks = [crop for crop in batch if crop.object_id == obj]
+            assert len({crop.path for crop in picks}) == 3
+            assert len({crop.session for crop in picks}) == expected

@@ -1,7 +1,13 @@
-# Rung 7: head-camera augmentation (task 109). Starts from the rung 4 setup until the rung 6
-# winner is known: then copy the winning model/llrd/loss settings in here. Settings are chosen
-# on SOP validation and our session s3 together (selection: mean). The headset clips and the
-# test session s4 are never read.
+# Rung 7: head-camera augmentation (task 109), changed by Decision 24 (training for moved items,
+# task 130). SOP training pictures get motion blur, low light, tilt, crops, JPEG and noise, plus two
+# steps from Decision 24: a background swap (white SOP backgrounds replaced by kept room photos)
+# and lamp colour casts. The two new steps' values are starting values: the team lead may change
+# them once after looking at the augmentation grid, then they are fixed before the run; they are
+# not searched.
+# Settings and the best epoch are chosen by the average of SOP validation Recall@1 and the CORe50
+# moved-item check (selection: mean). The loss block is rung 5's winner (configs/rung5/triplet_tuned.yaml).
+# BEFORE THE RUN: copy rung 6's winning model block (unfreeze_blocks, lora, llrd) and learning
+# rates in here, as a config-only commit. CORe50's test sessions and PODS are never read.
 data_dir: datasets/sop
 run_name: rung7
 rung: 7
@@ -18,6 +24,7 @@ model: {unfreeze_blocks: 2, embed_dim: 128}
 training:
   loss: triplet
   margin: 0.2
+  loss_params: {margin: 0.24667013909124585}
   miner: batch_hard
   augment: head_camera
   augment_params:            # docs/training-and-data.md section 2.4; probabilities are ours
@@ -34,6 +41,13 @@ training:
     jpeg_p: 0.5
     noise_sigma: 0.05
     noise_p: 0.5
+    # Decision 24 starting values (section 2.4).
+    background_p: 0.5          # swap only when 90% of the border is near-white (all channels >= 240)
+    background_border: 0.9
+    background_white: 240
+    backgrounds: {data_dir: datasets/backgrounds, list: splits/backgrounds_v1/kept.txt}
+    lamp_p: 0.5
+    lamp_kelvin: [2700, 6500]
   batch: {p: 32, k: 4}
   batches_per_epoch: null
   epochs: 20
@@ -43,11 +57,14 @@ training:
   schedule: {kind: cosine, warmup_epochs: 1}
   mixed_precision: bf16
   seed: 0
+# The moved-item check: inside extra_val, "train" is the gallery (CORe50 teaching pictures) and
+# "val" the queries (the check session). splits/core50_v1/test.txt is never named here.
 extra_val:
-  name: lookalikes_s3
-  data_dir: datasets/zen_lookalikes
-  splits: {train: [s1, s2], val: [s3], test: [s4]}
+  name: core50_moved
+  data_dir: datasets/core50/core50_128x128
+  splits: {train: splits/core50_v1/teach.txt, val: splits/core50_v1/check.txt}
   eval_protocol: gallery
+  label_rule: core50_object
 selection: mean
 search:
   trials: 20

@@ -103,17 +103,20 @@ def check_config(cfg: dict) -> None:
 
     splits = cfg["splits"]
     if method == "fine_tune":
-        _check_keys(splits, "train", "val", "test", section="splits")
+        _check_keys(splits, "train", "val", "test", section="splits", optional=("gallery",))
     else:
-        _check_keys(splits, "train", "val", section="splits", optional=("test",))
+        _check_keys(splits, "train", "val", section="splits", optional=("test", "gallery"))
     for name, split in splits.items():
         if isinstance(split, str) and split.strip():
             continue
         if not isinstance(split, list) or any(not isinstance(s, str) or not s for s in split):
             raise ConfigError(f"splits.{name}: expected a file path or a list of sessions")
+    if "gallery" in splits and _is_test_split(splits["gallery"], splits.get("test")):
+        raise ConfigError("train-tune-on-validation: splits.gallery may not be a test split")
     if "label_rule" in cfg or any(isinstance(split, str) for split in splits.values()):
-        if cfg.get("label_rule") != "sop_product":
-            raise ConfigError("label_rule: expected sop_product for split files")
+        if cfg.get("label_rule") not in LABEL_RULES:
+            raise ConfigError(f"label_rule: expected {' or '.join(LABEL_RULES)} for split files")
+    _refuse_test_only_lists(splits, "splits")
     # Session data may leave out the item list: then every item folder is an item (rung 8).
     if "objects" in cfg and not isinstance(cfg["objects"], list):
         raise ConfigError("objects: expected a list of items")
@@ -152,6 +155,21 @@ def check_config(cfg: dict) -> None:
         raise ConfigError("selection: mean needs an extra_val set")
 
 
+# Split-file label rules: SOP product IDs, or CORe50 object folders (Decision 24).
+LABEL_RULES = ("sop_product", "core50_object")
+# PODS is a final test only (Decision 24): no training, search, choice or validation may read it.
+TEST_ONLY_LIST_DIRS = ("splits/pods_v1",)
+
+
+def _refuse_test_only_lists(splits, section) -> None:
+    for name, split in splits.items():
+        if isinstance(split, str) and any(
+            Path(split).as_posix().startswith(prefix) or f"/{prefix}/" in Path(split).as_posix()
+            for prefix in TEST_ONLY_LIST_DIRS
+        ):
+            raise ConfigError(f"{section}.{name}: PODS lists are a final test only and cannot be used here")
+
+
 def _is_test_split(split, test) -> bool:
     """A split file named test.txt, or sessions that overlap the test sessions."""
     if isinstance(split, str):
@@ -175,12 +193,19 @@ def _check_extra_val(extra, main_test) -> None:
         )
         if not ok:
             raise ConfigError(f"{section}.splits.{name}: expected a file path or a list of sessions")
-    if _is_test_split(splits["val"], splits.get("test")) or _is_test_split(splits["val"], main_test):
-        raise ConfigError("train-tune-on-validation: extra_val.splits.val may not be a test split")
+    for name in ("train", "val"):
+        if name in splits and (
+            _is_test_split(splits[name], splits.get("test")) or _is_test_split(splits[name], main_test)
+        ):
+            raise ConfigError(f"train-tune-on-validation: extra_val.splits.{name} may not be a test split")
+    _refuse_test_only_lists(splits, f"{section}.splits")
     if extra.get("eval_protocol", "gallery") not in ("gallery", "leave_one_out"):
         raise ConfigError(f"{section}.eval_protocol: expected gallery or leave_one_out")
-    if any(isinstance(split, str) for split in splits.values()) and extra.get("label_rule") != "sop_product":
-        raise ConfigError(f"{section}.label_rule: expected sop_product for split files")
+    if (
+        any(isinstance(split, str) for split in splits.values())
+        and extra.get("label_rule") not in LABEL_RULES
+    ):
+        raise ConfigError(f"{section}.label_rule: expected {' or '.join(LABEL_RULES)} for split files")
 
 
 def _check_search(search, test_split=None) -> None:
@@ -473,6 +498,13 @@ _AUGMENT_PARAMS = {
     "jpeg_p": "probability",
     "noise_sigma": "number",
     "noise_p": "probability",
+    # Rung 7 (Decision 24): background swap and lamp colour cast.
+    "background_p": "probability",
+    "background_border": "fraction",
+    "background_white": "byte",
+    "backgrounds": "backgrounds",
+    "lamp_p": "probability",
+    "lamp_kelvin": "kelvin",
 }
 
 
@@ -500,6 +532,21 @@ def _check_augment_params(params) -> None:
         elif kind in ("probability", "fraction"):
             if type(value) not in (int, float) or not 0 <= value <= 1:
                 raise ConfigError(f"{name}: expected a number from 0 to 1")
+        elif kind == "byte":
+            if type(value) is not int or not 0 <= value <= 255:
+                raise ConfigError(f"{name}: expected an integer from 0 to 255")
+        elif kind == "kelvin":
+            if (
+                not isinstance(value, list)
+                or len(value) != 2
+                or not all(type(v) in (int, float) for v in value)
+                or not 2000 <= value[0] <= value[1] <= 40000
+            ):
+                raise ConfigError(f"{name}: expected [low, high] kelvin with 2000 <= low <= high <= 40000")
+        elif kind == "backgrounds":
+            _check_keys(value, "data_dir", "list", section=name)
+            if not all(isinstance(value[key], str) and value[key].strip() for key in ("data_dir", "list")):
+                raise ConfigError(f"{name}: expected data_dir and list as paths")
         else:
             _check_number(value, name, allow_zero=True)
 

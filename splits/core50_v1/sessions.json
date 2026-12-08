@@ -1,0 +1,23 @@
+{
+  "note": "Drawn with seed 0 before any score (Decision 24).",
+  "train": [
+    "s1",
+    "s2",
+    "s4",
+    "s5",
+    "s6",
+    "s8",
+    "s11"
+  ],
+  "teach": [
+    "s11"
+  ],
+  "check": [
+    "s9"
+  ],
+  "test": [
+    "s3",
+    "s7",
+    "s10"
+  ]
+}

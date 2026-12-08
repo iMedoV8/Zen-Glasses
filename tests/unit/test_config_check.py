@@ -541,3 +541,67 @@ def test_pretrained_ladder_configs_use_dinov3_small():
         assert raw["backbone"]["name"] == "dinov3_small", path.name
     rung0 = yaml.safe_load((configs / "rung0.yaml").read_text(encoding="utf-8"))
     assert rung0["backbone"]["name"] == "resnet18"
+
+
+@pytest.mark.parametrize("method", ["fine_tune", "frozen_knn", "linear_probe"])
+def test_train_evaluate_gallery_config_accepts_non_test_sources(config, method):
+    config["method"] = method
+    if method == "linear_probe":
+        config["probe"] = {"epochs": 1, "lr": 0.01, "weight_decay": 0, "batch_size": 4, "seed": 0}
+    config["splits"]["gallery"] = ["s2"]
+    check_config(config)
+    config["label_rule"] = "sop_product"
+    config["splits"]["gallery"] = "splits/teach.txt"
+    check_config(config)
+
+
+@pytest.mark.parametrize("source", ["splits/test.txt", ["s4"]])
+def test_train_evaluate_gallery_config_refuses_test_sources(config, source):
+    config["splits"]["gallery"] = source
+    with pytest.raises(ConfigError, match=r"splits\.gallery.*test"):
+        check_config(config)
+
+
+def test_train_evaluate_extra_val_accepts_core50_and_refuses_test(config):
+    config["extra_val"] = {
+        "name": "core50_moved",
+        "data_dir": "core50",
+        "splits": {"train": "splits/teach.txt", "val": "splits/check.txt"},
+        "eval_protocol": "gallery",
+        "label_rule": "core50_object",
+    }
+    check_config(config)
+    for name in ("train", "val"):
+        original = config["extra_val"]["splits"][name]
+        config["extra_val"]["splits"][name] = "splits/test.txt"
+        with pytest.raises(ConfigError, match=rf"extra_val\.splits\.{name}.*test"):
+            check_config(config)
+        config["extra_val"]["splits"][name] = original
+
+
+def test_train_ladder_config_accepts_lamp_and_background(config):
+    config["training"].update(
+        augment="head_camera",
+        augment_params={
+            "backgrounds": {"data_dir": "rooms", "list": "kept.txt"},
+            "background_p": 0.5,
+            "background_border": 0.9,
+            "background_white": 240,
+            "lamp_p": 0.5,
+            "lamp_kelvin": [2700, 6500],
+        },
+    )
+    check_config(config)
+    for key, value in {
+        "backgrounds": {"data_dir": "rooms", "list": 42},
+        "background_p": 1.1,
+        "background_border": -0.1,
+        "background_white": 256,
+        "lamp_p": True,
+        "lamp_kelvin": [6500, 40001],
+    }.items():
+        original = config["training"]["augment_params"][key]
+        config["training"]["augment_params"][key] = value
+        with pytest.raises(ConfigError, match=key):
+            check_config(config)
+        config["training"]["augment_params"][key] = original

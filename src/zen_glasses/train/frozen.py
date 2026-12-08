@@ -60,6 +60,8 @@ def _fingerprints(model, cfg, device, paths, crops, cache_file, cache_settings):
 
 def _run_fingerprints(cfg, run_dir, *, need_train):
     used = ("train", "val") if need_train else ("val",)
+    if need_train and "gallery" in cfg["splits"]:
+        used = ("train", "gallery", "val")
     crops = {name: common.list_split(cfg, name) for name in used}
     for name in used:
         if not crops[name]:
@@ -93,6 +95,11 @@ def validation_protocol(cfg):
     return cfg.get("eval_protocol", "leave_one_out" if isinstance(cfg["splits"]["val"], str) else "gallery")
 
 
+def gallery_name(crops_by_split) -> str:
+    """The split that holds the gallery: splits.gallery when given (rung 8), else train."""
+    return "gallery" if "gallery" in crops_by_split else "train"
+
+
 def _gallery_scores(ranking, labels, object_ids, *, calibrate):
     index = {label: i for i, label in enumerate(object_ids)}
     true_idx = np.array([index.get(label, -1) for label in labels])
@@ -115,9 +122,10 @@ def score_validation(embed_fn, cfg, crops_by_split, *, calibrate=False, probe_cl
     if probe_classes is not None:
         return _gallery_scores(val, labels, probe_classes, calibrate=calibrate)
 
-    train_labels = [crop.object_id for crop in crops_by_split["train"]]
+    name = gallery_name(crops_by_split)
+    train_labels = [crop.object_id for crop in crops_by_split[name]]
     object_ids = sorted(set(train_labels))
-    ranking = common.object_scores(val, embed_fn("train"), train_labels, object_ids)
+    ranking = common.object_scores(val, embed_fn(name), train_labels, object_ids)
     return _gallery_scores(ranking, labels, object_ids, calibrate=calibrate)
 
 
@@ -142,9 +150,10 @@ def validation_guesses(embed_fn, cfg, crops_by_split) -> tuple[np.ndarray, np.nd
             correct.extend(labels[nearest] == labels[rows])
         return np.asarray(best, dtype=float), np.asarray(correct, dtype=bool)
 
-    train_labels = [crop.object_id for crop in crops_by_split["train"]]
+    name = gallery_name(crops_by_split)
+    train_labels = [crop.object_id for crop in crops_by_split[name]]
     object_ids = sorted(set(train_labels))
-    ranking = common.object_scores(val, embed_fn("train"), train_labels, object_ids)
+    ranking = common.object_scores(val, embed_fn(name), train_labels, object_ids)
     index = {label: i for i, label in enumerate(object_ids)}
     true_idx = np.array([index.get(label, -1) for label in labels])
     return ranking.max(axis=1).astype(float), ranking.argmax(axis=1) == true_idx

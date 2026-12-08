@@ -266,11 +266,9 @@ def train(
     rng = training_rng(tcfg)
     device = pick_device()
     run_dir.mkdir(parents=True, exist_ok=True)
-    splits = (
-        {name: list_split(cfg, name) for name in ("train", "val")}
-        if crops_override is None
-        else crops_override
-    )
+    # Rung 8 scores validation against splits.gallery (the teaching pictures), not against train.
+    listed = ("train", "val", "gallery") if "gallery" in cfg["splits"] else ("train", "val")
+    splits = {name: list_split(cfg, name) for name in listed} if crops_override is None else crops_override
     split_paths = {name: [c.path for c in crops] for name, crops in splits.items()}
     if record_test and crops_override is None and isinstance(cfg["splits"]["test"], list):
         split_paths["test"] = [c.path for c in list_split(cfg, "test")]
