@@ -209,3 +209,18 @@ def test_train_ladder_rung8_has_no_product_folds(world):
     cfg = _rung8(world)
     with pytest.raises(ConfigError, match="folds"):
         run_mode(cfg, "folds")
+
+
+def test_train_evaluate_moved_item_recomputes_sop_val_for_a_blend(world):
+    from zen_glasses.export.blend import blend_run
+
+    run = train(_rung7(world), world["tmp"] / "rung6_like")
+    blended = blend_run(run, 1.0)
+    lists = world["core_lists"]
+    record = moved_item.score_run(
+        blended, data_dir=world["core"], teach=lists / "teach.txt", check=lists / "check.txt"
+    )
+    original = json.loads((run / "scores.json").read_text())
+    assert record["sop_val_source"] == "recomputed"
+    assert record["blend"]["alpha"] == 1.0
+    assert record["sop_val_recall_at_1"] == pytest.approx(original["recall_at_1"], abs=1e-4)
