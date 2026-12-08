@@ -10,9 +10,10 @@ def read_split_file(path: Path, data_dir: Path, label_rule: str) -> list[Crop]:
 
     sop_product: the product ID is the filename before the first underscore.
     core50_object: the object is the parent folder (o1..o50), the session the one above (s1..s11).
+    pods_object: the object is the parent folder. PODS is a final test only; configs cannot name it.
     """
-    if label_rule not in ("sop_product", "core50_object"):
-        raise ValueError("label_rule: expected sop_product or core50_object")
+    if label_rule not in ("sop_product", "core50_object", "pods_object"):
+        raise ValueError("label_rule: expected sop_product, core50_object or pods_object")
     path = Path(path)
     root = Path(data_dir).resolve()
     crops = []
@@ -31,6 +32,8 @@ def read_split_file(path: Path, data_dir: Path, label_rule: str) -> list[Crop]:
             if len(relative.parts) < 3:
                 raise ValueError(f"{path}: expected <session>/<object>/<picture>, got {line!r}")
             crops.append(Crop(picture, relative.parts[-2], relative.parts[-3]))
+        elif label_rule == "pods_object":
+            crops.append(Crop(picture, relative.parts[-2], path.stem))
         else:
             crops.append(Crop(picture, relative.stem.split("_", 1)[0], path.stem))
     if not crops:
