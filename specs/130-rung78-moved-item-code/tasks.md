@@ -1,0 +1,37 @@
+# Tasks for task 130
+
+> **In short.** Eight small groups, each test first (seen failing), then code. Codex (`gpt-6.2-sol`, high) writes the code; Claude reviews, re-runs the checks and commits. Groups 1–5 are what rungs 7 and 8 need to start; 6 and 7 can follow; 8 closes.
+
+Test names follow the requirement tags. All tests use tiny generated folders and the stand-in backbone.
+
+## 1. CORe50 lists (spec A)
+- [ ] T001 Tests `tests/unit/test_core50.py`: `test_data_no_leaks_core50_sessions` (draw is s3/s7/s10 test, check and teach drawn with seed 0, `sessions.json` equals the draw); `test_data_no_leaks_core50_lists` (generated 11-session folder → no picture in two of train/teach, check, test; test sessions only in `test.txt`; every 5th frame; 10 teach frames per object; refuses to overwrite); `core50_object` labels.
+- [ ] T002 `src/zen_glasses/data/core50.py`, `core50_object` in `data/splits.py` and `common.py`; write `splits/core50_v1/sessions.json`.
+
+## 2. Gallery split key and moved-item check (spec C)
+- [ ] T003 Tests: `splits.gallery` is used for gallery scoring when present and today's behaviour stays without it; `extra_val` accepts `core50_object` lists and still refuses `test.txt`; `test_train_evaluate_moved_item` (scoring command on a fake run: file written, average correct, refuses test lists).
+- [ ] T004 `splits.gallery` in `common.py`, `train/frozen.py`, `evaluate/runs.py`; `src/zen_glasses/evaluate/moved_item.py`.
+
+## 3. Rung 7 augment (spec E)
+- [ ] T005 Tests `tests/unit/test_augment.py` (extend): white-background picture gets a new background; non-white border left alone; mask only touches the border-connected white area; lamp gains in range and no channel above 1; same seed → same picture; missing background list with `background_p > 0` fails; config checks for the new params.
+- [ ] T006 `BackgroundSwap`, `LampCast` in `train/augment.py`; params in `common.py`; both shown in `train/augment_grid.py`.
+
+## 4. Batches by session and configs (spec G)
+- [ ] T007 Tests: SOP-style crops give exactly the old batches for a fixed seed; multi-session crops give K different sessions when possible; `configs/rung7.yaml` and `configs/rung8.yaml` load and match the spec (extra_val, selection mean, init_from, gallery, no loso); fake rung 7 and 8 configs train end to end on generated data.
+- [ ] T008 `data/sampler.py`; `configs/rung7.yaml`, `configs/rung8.yaml`, `configs/fake_rung7.yaml`, `configs/fake_rung8.yaml`.
+
+## 5. SageMaker (spec H)
+- [ ] T009 Tests in `tests/sagemaker/`: rung 7 and 8 configs accepted in the allowed modes, other `extra_val`/`init_from` still refused; code package carries the CORe50 train/teach/check lists and kept list, never `test.txt` or PODS; extra package refuses s3/s7/s10 pictures, `test.txt`, PODS and names outside the allowed prefixes; a rung 5/6 job request is unchanged without `extra-sha256`; the bootstrap extracts the extra package when given.
+- [ ] T010 `sagemaker/job.py`, `packages.py`, `launch.py`, `bootstrap.py`, `plan.py`.
+
+## 6. Blend (spec D)
+- [ ] T011 Tests `tests/unit/test_blend.py`: a = 0 gives the original backbone, a = 1 the trained one, a = 0.5 the midpoint; head unchanged; LoRA merged equals the LoRA model's output; `blend.json` written; scoring command accepts a blend.
+- [ ] T012 `src/zen_glasses/export/blend.py`.
+
+## 7. PODS and background filter (spec B, F)
+- [ ] T013 Tests: `test_data_no_leaks_pods` (generated parquet + JSON → only the 70 test objects, 3 teach pictures each, four query lists, stops on unexpected columns, no config accepts PODS lists); `test_data_public_sets_background_filter` (fake detectors: person → dropped, face → dropped, check error → dropped, model file fails its check → nothing kept; only list and counts written; contact sheets of 100; `--recount`).
+- [ ] T014 `src/zen_glasses/data/pods.py`, `src/zen_glasses/data/backgrounds.py`.
+
+## 8. Documents and gate
+- [ ] T015 `docs/training-and-data.md` §4, §5 (2,000 photos, licences read, PODS layout); `docs/system.md` if it lists modules; a short `quickstart.md` in this folder with the commands in order (download yes → lists → filter → review → grid → blend and score rung 6 → build-extra → rung 7 → rung 8).
+- [ ] T016 `node --check` not needed (no page scripts). Run `make check`, `make smoke`, `make security` (its own exit code); push; open the PR; do not merge.
