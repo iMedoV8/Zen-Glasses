@@ -62,3 +62,11 @@ The team lead, to (1) choose rung 6's winner and its blend on the laptop, (2) st
 3. **PODS now or later?** PODS is a final test only, and its exact file layout can only be checked once it is downloaded. Recommended: build its reader now from its published dataset card, with a clear stop if the files differ, and test it on a tiny generated copy. Alternative: move it to the later final-scoring task.
 
 Documents changed in this pull request (already decided, not a question): §4 of training and data says about 2,000 background photos in total instead of 10,000 ARKitScenes frames; CORe50's CC BY 4.0 licence was read on its official page.
+
+## Answers (team lead, 8 December 2026, before any code)
+
+1. 10 gallery frames per object; every 5th frame for `train`, `check` and `test`.
+2. A second picture package next to the SOP package already uploaded.
+3. Build the PODS reader now, from its dataset card, with a clear stop if the files differ.
+
+The team lead saw the spec, plan and tasks and said Codex may start.
