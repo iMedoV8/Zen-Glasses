@@ -20,6 +20,7 @@ If the files differ from that description, it stops and names what it found.
 import argparse
 import io
 import json
+import re
 from pathlib import Path, PurePosixPath
 
 import pandas as pd
@@ -34,6 +35,15 @@ TEST_OBJECTS = 70
 TEACH_PER_OBJECT = 3
 QUERY_SPLITS = ("in_distribution", "pose", "distractors", "pose_and_distractors")
 LISTS = ("teach", *QUERY_SPLITS, "objects")
+SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
+PICTURE_SUFFIXES = (".png", ".jpg", ".jpeg")
+
+
+def _safe_name(value, what: str) -> str:
+    """Object and picture names become folder and file names, so a hostile file cannot escape."""
+    if not isinstance(value, str) or not SAFE_NAME.fullmatch(value) or ".." in value:
+        raise ValueError(f"PODS: unsafe {what} name {value!r}")
+    return value
 
 
 def _read(source: Path, pattern: str) -> pd.DataFrame:
@@ -82,7 +92,9 @@ def extract(
             raise FileExistsError(f"{out / f'{name}.txt'} exists; split lists are never edited (make v2)")
     info = json.loads((source / "pods_info.json").read_text(encoding="utf-8"))
     annos = json.loads((source / "pods_image_annos.json").read_text(encoding="utf-8"))
-    objects = sorted(name for name, split in info["class_to_split"].items() if split != "val")
+    objects = sorted(
+        _safe_name(name, "object") for name, split in info["class_to_split"].items() if split != "val"
+    )
     if len(objects) != test_objects:
         raise ValueError(f"PODS: expected {test_objects} test objects, found {len(objects)}")
     keep = set(objects)
@@ -107,12 +119,18 @@ def extract(
             )
 
     lists = {}
+    root = pictures.resolve()
     for split, items in rows.items():
         lists[split] = []
         for label, key, data, path in items:
             suffix = PurePosixPath(path).suffix.lower() if path else ".png"
-            relative = PurePosixPath(split, label, PurePosixPath(key).stem + (suffix or ".png"))
+            if suffix not in PICTURE_SUFFIXES:
+                raise ValueError(f"PODS: picture {key!r} is not a PNG or JPEG file")
+            stem = _safe_name(PurePosixPath(key).stem, "picture")
+            relative = PurePosixPath(split, _safe_name(label, "object"), stem + suffix)
             target = pictures / relative
+            if not target.resolve().is_relative_to(root):
+                raise ValueError(f"PODS: picture {relative} would be written outside {pictures}")
             target.parent.mkdir(parents=True, exist_ok=True)
             with target.open("xb") as file:
                 file.write(data)

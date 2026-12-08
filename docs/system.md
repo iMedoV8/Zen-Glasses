@@ -53,11 +53,11 @@ flowchart LR
 ```text
 src/zen_glasses/
 ├── config.py          # settings for the brain (from configs/app.yaml and environment variables)
-├── data/              # SOP download, video → crops, blur and duplicate filters, splits, P×K sampler
+├── data/              # SOP download, CORe50 and PODS lists, background filter, video → crops, splits, P×K sampler
 ├── models/            # backbones (ResNet-18, DINOv3, DINOv2), projection head, losses, miners, Embedder
 ├── train/             # the training runner, Optuna search, augmentation, run records
-├── evaluate/          # Recall@K, MAP@R, bootstrap intervals, threshold, result tables
-├── export/            # writes model packages to artifacts/
+├── evaluate/          # Recall@K, MAP@R, bootstrap intervals, threshold, result tables, moved-item check
+├── export/            # writes model packages to artifacts/; WiSE-FT weight blends (rung 6)
 ├── sagemaker/         # paid training jobs on Amazon SageMaker: packages, launcher, job script (Decision 11)
 ├── perception/        # detector, object matcher, faces, gallery, tracker, per-picture pipeline
 ├── memory/            # SQLite database, store, sighting and up-close rules, forget, 7-day keep

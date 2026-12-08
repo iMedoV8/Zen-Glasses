@@ -104,3 +104,16 @@ def test_data_no_leaks_configs_refuse_pods_lists():
     }
     with pytest.raises(ConfigError, match="PODS"):
         check_config(config)
+
+
+def test_data_no_leaks_pods_refuses_names_that_leave_the_folder(tmp_path):
+    from zen_glasses.data.pods import extract
+
+    source = tmp_path / "hf"
+    _fake_pods(source)
+    info = json.loads((source / "pods_info.json").read_text())
+    info["class_to_split"]["../../escape"] = info["class_to_split"].pop("mugs_a")
+    (source / "pods_info.json").write_text(json.dumps(info))
+    with pytest.raises(ValueError, match="unsafe object"):
+        extract(source, tmp_path / "pictures", tmp_path / "lists", test_objects=len(TEST_CLASSES))
+    assert not (tmp_path / "pictures").exists() and not (tmp_path / "escape").exists()
