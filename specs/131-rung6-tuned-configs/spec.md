@@ -10,7 +10,7 @@ Requirements: `train-ladder`, `train-tune-on-validation` ([requirements](../../d
 2. Each passes `check_config` and SageMaker's `validate_config` for `train`, `folds` and `seeds`.
 3. No score is read or written: `best_config.yaml` holds settings only.
 
-Search jobs: `zen-rung6-a-<version>-search`, except LoRA rank 4 with and without decay, which ran as `zen-rung6-b-…` on other computer sizes because AWS had no free ml.g6.2xlarge (same code, settings and graphics card).
+Search jobs: `zen-rung6-a-<version>-search`, except LoRA rank 4 with and without decay, which ran as `zen-rung6-b-…` on other computer sizes because AWS had no free ml.g6.2xlarge (same code, settings and graphics card; the team lead approved the move on 8 December 2026). Computers used: `last2` and `last2_llrd` and `lora_r4` on ml.g6.xlarge; `full`, `full_llrd` on ml.g6.2xlarge; `lora_r8`, `lora_r8_llrd`, `lora_r16`, `lora_r16_llrd` and `lora_r4_llrd` on ml.g6.4xlarge. The three sizes share one NVIDIA L4 GPU ([task 119 rule 1](../119-sagemaker-training/spec.md), changed on 8 December 2026).
 
 ## Tests
 

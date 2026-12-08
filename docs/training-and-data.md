@@ -103,7 +103,7 @@ The team lead chose DINOv3-small as the backbone for rungs 1–8 ([Decision 2](d
 |---|---|
 | Batch | P × K = 32 × 4 (searched P ∈ {16, 32, 64}) |
 | Optimiser | AdamW, weight decay 0.05 (searched 0.01–0.1) |
-| Learning rate | Head 1e-3, backbone 1e-5 (searched log-uniform 1e-6–1e-4); cosine schedule, 1 epoch warm-up |
+| Learning rate | Head 1e-3, backbone 1e-5 (searched log-uniform 1e-6–1e-4; rung 6 searches 1e-6–1e-3, because LoRA's small matrices usually need a higher rate, as its configs say); cosine schedule, 1 epoch warm-up |
 | LLRD | Decay 0.65–0.9 per block (rung 6) |
 | Epochs | Up to 20 on SOP; early stopping on validation Recall@1 (patience 3); rungs 7 and 8 use the average with the moved-item check (§3.2) |
 | Mixed precision | bfloat16 / float16 where supported |

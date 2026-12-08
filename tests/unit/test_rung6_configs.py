@@ -94,8 +94,12 @@ def test_rung6_tuned_config_changes_only_searched_values(name):
     searched = list(base["search"]["space"])
     # Search keys name either a training key ("training.weight_decay") or a learning rate ("lr.backbone").
     paths = [key if not key.startswith("lr.") else f"training.{key}" for key in searched]
-    for path in paths:
-        _leaf(tuned, path)  # every searched value is present
+    for key, path in zip(searched, paths, strict=True):
+        value, rule = _leaf(tuned, path), base["search"]["space"][key]
+        if rule["type"] == "choice":
+            assert value in rule["values"], (name, key, value)
+        else:
+            assert isinstance(value, float) and rule["low"] <= value <= rule["high"], (name, key, value)
     rest_base, rest_tuned = yaml.safe_load(yaml.safe_dump(base)), yaml.safe_load(yaml.safe_dump(tuned))
     for cfg in (rest_base, rest_tuned):
         cfg.pop("run_name")
