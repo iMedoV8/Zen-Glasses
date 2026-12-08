@@ -1,8 +1,8 @@
-# Rung 6 (lora_r16_llrd): how much of DINOv2 to fine-tune (task 108).
+# Rung 6 (lora_r16_llrd): how much of DINOv3 to fine-tune (task 108).
 # Ten variants share every setting except the style keys below, so the comparison is fair
-# (tests/unit/test_rung6_configs.py). The loss is rung 4's until the rung 5 winner is known:
-# then change the loss block in all ten files together. The backbone rate's search range is
-# 1e-6 to 1e-3 for every variant, because LoRA's small matrices usually need a higher rate.
+# (tests/unit/test_rung6_configs.py). The loss block is rung 5's winner (triplet with its tuned margin,
+# configs/rung5/triplet_tuned.yaml). Each version gets 10 search trials (Decision 21, changed on
+# 8 December 2026). The backbone rate's search range is 1e-6 to 1e-3 for every variant, because LoRA's small matrices usually need a higher rate.
 data_dir: datasets/sop
 run_name: rung6_lora_r16_llrd
 rung: 6
@@ -19,6 +19,7 @@ model: {unfreeze_blocks: 0, embed_dim: 128, lora: {rank: 16, alpha: 32}}
 training:
   loss: triplet
   margin: 0.2
+  loss_params: {margin: 0.24667013909124585}
   miner: batch_hard
   augment: standard
   batch: {p: 32, k: 4}
@@ -32,7 +33,7 @@ training:
   seed: 0
   llrd: 0.75
 search:
-  trials: 20
+  trials: 10
   subset: 0.3
   epochs: 3
   seed: 0

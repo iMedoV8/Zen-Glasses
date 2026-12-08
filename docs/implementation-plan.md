@@ -1188,7 +1188,7 @@ For SupCon, each picture appears twice in the batch, with two different augmenta
 
 **Steps:**
 1. If SupCon won rung 5, first limit the batch search in all 10 configs to 16 or 32 products ([Decision 21](design.md#decisions)).
-2. Run the search for each variant, with up to 20 trials each.
+2. Run the search for each variant, with up to 10 trials each (changed from 20 on 8 December 2026).
 3. Give every variant one full run with its best search settings. The highest average of full-run SOP validation Recall@1 and moved-item Recall@1 wins (Decision 24; the moved-item score is computed on the laptop).
 4. Run the 3 folds, then seeds 0, 1 and 2, for the winner only.
 4b. Blend the winner's seed-0 model with the original DINOv3 at 0.25, 0.5 and 0.75, and keep the best of these three and the unblended model by the same average; apply that mix to seeds 1 and 2 ([training and data §2.2](training-and-data.md#22-the-rungs)).

@@ -53,3 +53,16 @@ def test_rung6_variants_share_everything_else():
     reference = _without_variant_keys(_load("last2"))
     for name in VARIANTS:
         assert _without_variant_keys(_load(name)) == reference, name
+
+
+def test_rung6_uses_the_rung5_winner_loss_and_ten_trials():
+    """Rung 5's winner (triplet, tuned margin) carries into rung 6, with 10 trials per version.
+
+    Decision 21, changed on 8 December 2026 before any rung 6 score.
+    """
+    winner = yaml.safe_load((ROOT / "configs" / "rung5" / "triplet_tuned.yaml").read_text())["training"]
+    for name in VARIANTS:
+        cfg = _load(name)
+        for key in ("loss", "margin", "loss_params", "miner"):
+            assert cfg["training"].get(key) == winner.get(key), (name, key)
+        assert cfg["search"]["trials"] == 10, name

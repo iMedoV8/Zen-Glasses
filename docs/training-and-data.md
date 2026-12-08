@@ -114,7 +114,7 @@ The team lead chose DINOv3-small as the backbone for rungs 1–8 ([Decision 2](d
 
 ### 3.1 Settings search (`train-tune-on-validation`)
 
-- Optuna TPE sampler, median pruner, at most 20 trials for **each version**, on a **class subset** of SOP training (about 30% of products) to fit the time budget. The objective is validation Recall@1 (for rungs 7 and 8, its average with the moved-item check, [Decision 24](design.md#decisions)). Each of rung 5's 5 losses and rung 6's 10 styles is a version. The other searched rungs have one version ([Decision 21](design.md#decisions)).
+- Optuna TPE sampler, median pruner, at most 20 trials for **each version** (rung 6: 10 trials for each version, decided on 8 December 2026 before any rung 6 score, to finish by the deadline; with 10 trials Optuna's TPE sampler never leaves its 10 random start-up trials, so rung 6's searches are random searches with median pruning), on a **class subset** of SOP training (about 30% of products) to fit the time budget. The objective is validation Recall@1 (for rungs 7 and 8, its average with the moved-item check, [Decision 24](design.md#decisions)). Each of rung 5's 5 losses and rung 6's 10 styles is a version. The other searched rungs have one version ([Decision 21](design.md#decisions)).
 - The search space of each rung is stored in its config. The search never reads test data: the launcher refuses `split: test` in search mode.
 
 ### 3.2 Cross-checks (cross-validation)
@@ -132,7 +132,7 @@ The team lead chose DINOv3-small as the backbone for rungs 1–8 ([Decision 2](d
 | Frozen feature extraction (rungs 1–2), SOP | < 1 h, cached once |
 | One fine-tuning epoch, SOP, DINOv3-small, last 2 blocks | About 8 min on the laptop (MPS) before picture loading, measured in [quick test "Training time"](quick-tests/training-time.md); full fine-tuning does not fit in the laptop's 16 GB; cloud GPU not measured yet |
 | Rung 0 (ResNet-18 from scratch, 20 epochs) | 4–8 h laptop |
-| Search for one version (20 trials × ~3 short epochs on subset) | 3–6 h |
+| Search for one version (20 trials × ~3 short epochs on subset; rung 6: 10 trials) | 3–6 h (rung 6: about half) |
 | Whole ladder | ~40–80 h in total (an early estimate) → where training runs: [Decision 11](design.md#decisions); the quick test measures one epoch on each |
 
 ### 3.4 Threshold and export (`train-threshold`)
@@ -279,7 +279,7 @@ CORe50's test sessions, PODS's test objects and the headset clips are not opened
 
 **Fairness rules** (from Musgrave et al.)
 1. Same backbone, fingerprint size, picture size and test protocol for every rung compared. Every rung we train uses 128-number fingerprints; the frozen baselines (rungs 1–2) use their native 384, and the report says so.
-2. Same tuning budget per variant inside a rung (at most 20 trials, same subset).
+2. Same tuning budget per variant inside a rung (rung 5: 20 trials; rung 6: 10 trials; same subset).
 3. Settings tuned on validation only; the test set scored once per final setting.
 4. The frozen and linear-probe baselines appear in every table.
 5. No test-time augmentation unless used for all rungs.
