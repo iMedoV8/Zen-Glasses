@@ -6,8 +6,10 @@
 # not searched.
 # Settings and the best epoch are chosen by the average of SOP validation Recall@1 and the CORe50
 # moved-item check (selection: mean). The loss block is rung 5's winner (configs/rung5/triplet_tuned.yaml).
-# BEFORE THE RUN: copy rung 6's winning model block (unfreeze_blocks, lora, llrd) and learning
-# rates in here, as a config-only commit. CORe50's test sessions and PODS are never read.
+# Rung 6's winner (configs/rung6/last2_tuned.yaml: last 2 blocks, no LoRA, no learning-rate decay)
+# gives the model block, learning rates and weight decay (task 133). Its backbone learning rate is
+# above the old search range, so lr.backbone is searched up to 1e-3, as in rung 6. 10 trials, as rung
+# 6, to finish by the deadline. CORe50's test sessions and PODS are never read.
 data_dir: datasets/sop
 run_name: rung7
 rung: 7
@@ -52,8 +54,8 @@ training:
   batches_per_epoch: null
   epochs: 20
   patience: 3
-  lr: {head: 1.0e-3, backbone: 1.0e-5}
-  weight_decay: 0.05
+  lr: {head: 1.0e-3, backbone: 0.0008626905220714901}
+  weight_decay: 0.08192427077950512
   schedule: {kind: cosine, warmup_epochs: 1}
   mixed_precision: bf16
   seed: 0
@@ -67,12 +69,12 @@ extra_val:
   label_rule: core50_object
 selection: mean
 search:
-  trials: 20
+  trials: 10
   subset: 0.3
   epochs: 3
   seed: 0
   split: val
   space:
-    lr.backbone: {type: log_float, low: 1.0e-6, high: 1.0e-4}
+    lr.backbone: {type: log_float, low: 1.0e-6, high: 1.0e-3}
     training.weight_decay: {type: float, low: 0.01, high: 0.1}
     training.batch.p: {type: choice, values: [16, 32, 64]}
