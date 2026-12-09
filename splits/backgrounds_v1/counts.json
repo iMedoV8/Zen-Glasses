@@ -1,0 +1,9 @@
+{
+  "seen": 2138,
+  "dropped_person": 223,
+  "dropped_face": 33,
+  "dropped_failed": 0,
+  "kept": 1862,
+  "kept_by_filter": 1882,
+  "removed_by_hand": 20
+}

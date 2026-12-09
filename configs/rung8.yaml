@@ -53,7 +53,7 @@ training:
   batches_per_epoch: null
   epochs: 10
   patience: 3
-  lr: {head: 1.0e-4, backbone: 1.0e-6}
+  lr: {head: 1.0e-4, backbone: 8.626905220714901e-05}  # rung 7's divided by ten (task 133)
   weight_decay: 0.05
   schedule: {kind: cosine, warmup_epochs: 1}
   mixed_precision: bf16
