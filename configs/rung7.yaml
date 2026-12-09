@@ -7,9 +7,13 @@
 # Settings and the best epoch are chosen by the average of SOP validation Recall@1 and the CORe50
 # moved-item check (selection: mean). The loss block is rung 5's winner (configs/rung5/triplet_tuned.yaml).
 # Rung 6's winner (configs/rung6/last2_tuned.yaml: last 2 blocks, no LoRA, no learning-rate decay)
-# gives the model block, learning rates and weight decay (task 133). Its backbone learning rate is
-# above the old search range, so lr.backbone is searched up to 1e-3, as in rung 6. 10 trials, as rung
-# 6, to finish by the deadline. CORe50's test sessions and PODS are never read.
+# gives the model block (task 133). lr.backbone is searched up to 1e-3, as in rung 6. 10 trials, as
+# rung 6, to finish by the deadline. The backbone learning rate, weight decay and batch.p below are
+# the ones the rung 7 search chose (job zen-rung7-a-search-search, trial 1 of 10, average 0.739;
+# task 134). Full runs train for 8 epochs, not 20 (task 134, decided on 10 December 2026 before
+# any full rung 7 run): a rung 7 epoch takes about 8 minutes, so 20 epochs for 3 seeds and 3 folds
+# would pass the $135 launcher limit, and in the search the average score was best after epoch 1.
+# CORe50's test sessions and PODS are never read.
 data_dir: datasets/sop
 run_name: rung7
 rung: 7
@@ -52,10 +56,10 @@ training:
     lamp_kelvin: [2700, 6500]
   batch: {p: 32, k: 4}
   batches_per_epoch: null
-  epochs: 20
+  epochs: 8                  # cut from 20 to fit the money left (task 134); see the comment at the top
   patience: 3
-  lr: {head: 1.0e-3, backbone: 0.0008626905220714901}
-  weight_decay: 0.08192427077950512
+  lr: {head: 1.0e-3, backbone: 8.663279761354558e-05}
+  weight_decay: 0.04938284901364233
   schedule: {kind: cosine, warmup_epochs: 1}
   mixed_precision: bf16
   seed: 0
