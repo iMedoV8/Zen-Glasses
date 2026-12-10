@@ -21,6 +21,7 @@ import argparse
 import io
 import json
 import re
+from collections import Counter
 from pathlib import Path, PurePosixPath
 
 import pandas as pd
@@ -82,6 +83,48 @@ def _picture_bytes(row) -> bytes:
     return data
 
 
+# The real download (revision f7ae378e, read 11 December 2026) has no picture paths. Each row's
+# group is in a scene_type column with the card's names; pods_image_annos.json names the groups
+# differently ("train" holds the 3 teaching pictures and the in_distribution queries).
+ANNOS_NAMES = {
+    "train": "train",
+    "in_distribution": "train",
+    "pose": "pose",
+    "distractors": "objects",
+    "pose_and_distractors": "all",
+}
+
+
+# pods_image_annos.json uses older names for two objects (same picture counts; checked below).
+ANNOS_CLASS_NAMES = {"mugs_pink_hyojin": "mugs_pink_plain", "mugs_white_shobhita": "mugs_white_s"}
+
+
+def _read_by_scene_type(teach, queries, annos, keep, rows):
+    """Group pictures by scene_type, after checking each object's counts against the annotations."""
+    want = Counter()
+    for value in annos.values():
+        label = ANNOS_CLASS_NAMES.get(value.get("class"), value.get("class"))
+        if label in keep:
+            want[(label, value.get("test_split"))] += 1
+    got = Counter()
+    for frame in (teach, queries):
+        for label, scene in zip(frame["label"], frame["scene_type"], strict=True):
+            if label in keep:
+                got[(label, ANNOS_NAMES.get(scene, scene))] += 1
+    if got != want:
+        raise ValueError("PODS: the scene_type counts do not match pods_image_annos.json for every object")
+    numbers = Counter()
+    for frame, allowed in ((teach, ("train",)), (queries, QUERY_SPLITS)):
+        for _, row in frame[frame["label"].isin(keep)].iterrows():
+            scene = row["scene_type"]
+            if scene not in allowed:
+                raise ValueError(f"PODS: a picture of {row['label']} has scene_type {scene!r}")
+            split = "teach" if scene == "train" else scene
+            numbers[(split, row["label"])] += 1
+            key = f"{row['label']}_{numbers[(split, row['label'])]:04d}"
+            rows[split].append((row["label"], key, _picture_bytes(row), None))
+
+
 def extract(
     source: Path = SOURCE, pictures: Path = PICTURES, out: Path = SPLIT_DIR, *, test_objects=TEST_OBJECTS
 ):
@@ -101,15 +144,20 @@ def extract(
 
     rows = {name: [] for name in ("teach", *QUERY_SPLITS)}
     teach = _read(source, "train-*.parquet")
-    for _, row in teach[teach["label"].isin(keep)].iterrows():
-        rows["teach"].append((row["label"], _key(row, annos), _picture_bytes(row), row["image"].get("path")))
     queries = _read(source, "test-*.parquet")
-    for _, row in queries[queries["label"].isin(keep)].iterrows():
-        key = _key(row, annos)
-        split = annos[key].get("test_split")
-        if split not in QUERY_SPLITS or annos[key].get("class") != row["label"]:
-            raise ValueError(f"PODS: picture {key} has test_split {split!r} or a different class")
-        rows[split].append((row["label"], key, _picture_bytes(row), row["image"].get("path")))
+    if "scene_type" in teach.columns and "scene_type" in queries.columns:
+        _read_by_scene_type(teach, queries, annos, keep, rows)
+    else:
+        for _, row in teach[teach["label"].isin(keep)].iterrows():
+            rows["teach"].append(
+                (row["label"], _key(row, annos), _picture_bytes(row), row["image"].get("path"))
+            )
+        for _, row in queries[queries["label"].isin(keep)].iterrows():
+            key = _key(row, annos)
+            split = annos[key].get("test_split")
+            if split not in QUERY_SPLITS or annos[key].get("class") != row["label"]:
+                raise ValueError(f"PODS: picture {key} has test_split {split!r} or a different class")
+            rows[split].append((row["label"], key, _picture_bytes(row), row["image"].get("path")))
     counts = {}
     for label in objects:
         found = sum(1 for item in rows["teach"] if item[0] == label)

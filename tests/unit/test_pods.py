@@ -46,6 +46,79 @@ def _fake_pods(root, *, drop_path=False):
     (root / "pods_image_annos.json").write_text(json.dumps(annos))
 
 
+ANNOS_SPLIT = {
+    "in_distribution": "train",
+    "pose": "pose",
+    "distractors": "objects",
+    "pose_and_distractors": "all",
+}
+
+
+def _real_layout_pods(root, *, wrong_count=False, test_classes=TEST_CLASSES, annos_names=None):
+    """The layout of the real download (revision f7ae378e): no picture paths; each row's group is in
+    a scene_type column; pods_image_annos.json uses its own names (train, objects, pose, all)."""
+    (root / "data").mkdir(parents=True)
+    classes = (*test_classes, *VAL_CLASSES)
+    annos_names = annos_names or {}
+    info = {
+        "classes": list(classes),
+        "class_to_split": {c: ("val" if c in VAL_CLASSES else "test") for c in classes},
+    }
+    (root / "pods_info.json").write_text(json.dumps(info))
+    annos, train_rows, test_rows = {}, [], []
+    for index, name in enumerate(classes):
+        names = [f"{name}_{n}" for n in range(3 + 2 * len(SPLITS))]
+        for i in range(3):
+            annos[names.pop()] = {"class": annos_names.get(name, name), "test_split": "train"}
+            train_rows.append(
+                {"image": {"bytes": _png((index, i, 0)), "path": None}, "label": name, "scene_type": "train"}
+            )
+        for split in SPLITS:
+            for i in range(2):
+                annos[names.pop()] = {"class": annos_names.get(name, name), "test_split": ANNOS_SPLIT[split]}
+                row = {
+                    "image": {"bytes": _png((index, 9, i)), "path": None},
+                    "label": name,
+                    "scene_type": split,
+                }
+                test_rows.append(row)
+    if wrong_count:
+        test_rows[0]["scene_type"] = "pose"  # an in_distribution picture now claims to be a pose picture
+    pd.DataFrame(train_rows).to_parquet(root / "data/train-00000-of-00001.parquet")
+    pd.DataFrame(test_rows).to_parquet(root / "data/test-00000-of-00001.parquet")
+    (root / "pods_image_annos.json").write_text(json.dumps(annos))
+
+
+def test_data_no_leaks_pods_reads_the_real_layout_by_scene_type(tmp_path):
+    from zen_glasses.data.pods import extract
+
+    source, pictures, out = tmp_path / "hf", tmp_path / "pictures", tmp_path / "lists"
+    _real_layout_pods(source)
+    counts = extract(source, pictures, out, test_objects=len(TEST_CLASSES))
+    assert counts["teach"] == 3 * len(TEST_CLASSES)
+    for split in SPLITS:
+        rows = (out / f"{split}.txt").read_text().splitlines()
+        assert len(rows) == 2 * len(TEST_CLASSES) and len(set(rows)) == len(rows)
+        assert all(row.startswith(f"{split}/") for row in rows)
+    assert {p.relative_to(pictures).parts[1] for p in pictures.rglob("*.png")} == set(TEST_CLASSES)
+
+    _real_layout_pods(tmp_path / "hf2", wrong_count=True)
+    with pytest.raises(ValueError, match="pods_image_annos"):
+        extract(tmp_path / "hf2", tmp_path / "p2", tmp_path / "l2", test_objects=len(TEST_CLASSES))
+    assert not (tmp_path / "l2").exists() and not (tmp_path / "p2").exists()
+
+
+def test_data_no_leaks_pods_matches_the_annotations_older_object_name(tmp_path):
+    """The real annotations call mugs_pink_plain mugs_pink_hyojin (same 183 pictures)."""
+    from zen_glasses.data.pods import extract
+
+    classes = ("mugs_a", "mugs_pink_plain", "shoes_a", "shoes_b")
+    source = tmp_path / "hf"
+    _real_layout_pods(source, test_classes=classes, annos_names={"mugs_pink_plain": "mugs_pink_hyojin"})
+    extract(source, tmp_path / "pictures", tmp_path / "lists", test_objects=len(classes))
+    assert (tmp_path / "lists/objects.txt").read_text().splitlines() == sorted(classes)
+
+
 def test_data_no_leaks_pods_writes_only_test_objects(tmp_path):
     from zen_glasses.data.pods import extract
 
