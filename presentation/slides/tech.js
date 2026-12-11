@@ -103,31 +103,36 @@ const techSlide = (id, o) => def(id, {
 /* =====================================================================
    Data and splits
    ===================================================================== */
+const seg = (parts) => `<div class="tstack">${parts.map(([w, c]) => `<i class="${c}" style="width:${w}%"></i>`).join('')}</div>`;
+const rows = list => `<ul class="tlist num">${list.map(([k, v, c, sub]) => `<li><span>${c ? `<i class="${c}"></i>` : ''}${k}${sub ? `<small>${sub}</small>` : ''}</span><b>${v}</b></li>`).join('')}</ul>`;
 techSlide('splits', {
   kicker: 'The data, in detail',
   title: 'Four datasets, split so nothing leaks',
-  lead: 'Every split is a list of picture files in splits/. Products, objects or sessions are never shared between training and testing.',
+  lead: 'Every split is a fixed list of picture files. A product, a session or a test object is never in two splits.',
   grid: 'c4',
   steps: () => {
     const sp = f => S[f] || {}, tr = sp('splits/sop_v1/train.txt'), va = sp('splits/sop_v1/val.txt'), te = sp('splits/sop_v1/test.txt');
-    const allP = (tr.pictures || 0) + (va.pictures || 0) + (te.pictures || 0) || 1;
-    const sopBar = [['train', tr, ''], ['validation', va, 'v'], ['test', te, 't']].map(([l, x, c]) => `<div class="dbar ${c}"><span>${l}</span><b>${big(x.products)}</b><i style="width:${((x.pictures || 0) / allP * 100).toFixed(1)}%"></i></div>`).join('');
+    const allP = (tr.pictures || 0) + (va.pictures || 0) + (te.pictures || 0) || 1, w = x => ((x.pictures || 0) / allP * 100).toFixed(1);
     const ses = f => (sp(`splits/core50_v1/${f}.txt`).sessions || []).map(x => +x.slice(1));
     const ctr = ses('train'), cch = ses('check'), cte = ses('test'), cta = ses('teach');
     const kind = n => cte.includes(n) ? 'test' : cch.includes(n) ? 'check' : cta.includes(n) ? 'train teach' : ctr.includes(n) ? 'train' : '';
-    const pods = ['teach', 'in_distribution', 'pose', 'distractors'].map(k => [k.replace('_', ' '), sp(`splits/pods_v1/${k}.txt`).pictures]);
-    const bg = sp('splits/backgrounds_v1/counts.json');
-    return step(0, 'SOP · catalogue photos', `<div class="dlist">${sopBar}</div>`, `${big((tr.products || 0) + (va.products || 0) + (te.products || 0))} products`,
-        'Split by product. Bars: share of the photos; numbers: products.')
-      + step(1, 'CORe50 · objects in rooms', `<div class="tsess">${Array.from({length: 11}, (_, i) => `<i class="${kind(i + 1)}"><b>${i + 1}</b></i>`).join('')}</div>
-          <ul class="tlist"><li><i class="train"></i>${ctr.length} sessions to train</li><li><i class="check"></i>session ${cch.join(', ')} to check</li><li><i class="test"></i>sessions ${cte.join(', ')} to test</li></ul>`,
-        `${big(sp('splits/core50_v1/train.txt').objects)} objects × 11 sessions`, `Split by session: the same objects, filmed in different places.`)
-      + step(2, 'PODS · the final check', `<ul class="tlist num">${pods.map(([k, v]) => `<li><span>${k}</span><b>${big(v)}</b></li>`).join('')}</ul>`,
-        `${big(sp('splits/pods_v1/objects.txt').pictures)} objects`, 'Kept for the final test only; no config may read it.')
-      + step(3, 'Room photos · backgrounds', `<div class="tbig">${big(bg.kept)}<small>kept of ${big(bg.seen)}</small></div><ul class="tlist num"><li><span>dropped: a person</span><b>${big(bg.dropped_person)}</b></li><li><span>dropped: a face</span><b>${big(bg.dropped_face)}</b></li><li><span>removed by hand</span><b>${big(bg.removed_by_hand)}</b></li></ul>`,
-        'ARKitScenes + Hypersim', 'Used behind SOP products in rung 7.');
+    const pod = k => big(sp(`splits/pods_v1/${k}.txt`).pictures);
+    const bg = sp('splits/backgrounds_v1/counts.json'), seen = bg.seen || 1, pw = x => ((x || 0) / seen * 100).toFixed(1);
+    return step(0, 'SOP · catalogue photos',
+        seg([[w(tr), 'train'], [w(va), 'check'], [w(te), 'test']]) + rows([['train', big(tr.products), 'train', `${big(tr.pictures)} photos`], ['validation', big(va.products), 'check', `${big(va.pictures)} photos`], ['test', big(te.products), 'test', `${big(te.pictures)} photos`]]),
+        `${big((tr.products || 0) + (va.products || 0) + (te.products || 0))} products`, 'Split by product: each product sits in one split only.')
+      + step(1, 'CORe50 · objects in rooms',
+        `<div class="tsess">${Array.from({length: 11}, (_, i) => `<i class="${kind(i + 1)}"><b>${i + 1}</b></i>`).join('')}</div>`
+        + rows([['train', `${ctr.length} sessions`, 'train'], ['check', cch.join(', '), 'check'], ['test, never opened', cte.join(', '), 'test'], ['teaching photos', cta.join(', '), 'train teach']]),
+        `${big(sp('splits/core50_v1/train.txt').objects)} objects × 11 sessions`, 'Split by session: the same objects, filmed in different places.')
+      + step(2, 'PODS · the final test',
+        rows([['teach: 3 per object', pod('teach')], ['normal views', pod('in_distribution')], ['new pose', pod('pose')], ['clutter', pod('distractors')], ['new pose + clutter', pod('pose_and_distractors')]]),
+        `${big(sp('splits/pods_v1/objects.txt').pictures)} objects`, 'Used once per final model. A test stops any config from reading it.')
+      + step(3, 'Room photos · backgrounds',
+        seg([[pw(bg.kept), 'train'], [pw(bg.dropped_person), 'test'], [pw(bg.dropped_face), 'test'], [pw(bg.removed_by_hand), 'muted']]) + rows([['kept', big(bg.kept), 'train'], ['dropped: a person', big(bg.dropped_person), 'test'], ['dropped: a face', big(bg.dropped_face), 'test'], ['removed by hand', big(bg.removed_by_hand), 'muted']]),
+        `${big(bg.kept)} rooms`, 'ARKitScenes and Hypersim, put behind SOP products in rung 7.');
   },
-  band: () => `<div class="slab"><span>Checked by tests</span></div><p class="tline">test_data_no_leaks_sop · test_data_no_leaks_core50_sessions · test_data_no_leaks_configs_refuse_pods_lists: no product, session or test picture appears in two splits.</p>`
+  band: () => `<div class="tchecks"><span class="slab">Checked by tests</span>${['test_data_no_leaks_sop', 'test_data_no_leaks_core50_sessions', 'test_data_no_leaks_configs_refuse_pods_lists'].map(t => `<span class="tchip"><i></i>${t}</span>`).join('')}</div>`
 });
 
 /* =====================================================================
@@ -136,22 +141,35 @@ techSlide('splits', {
 techSlide('recipe', {
   kicker: 'How we train',
   title: 'The training recipe',
-  lead: 'The same recipe runs from rung 3 to rung 8; only the settings a rung tests change. These are the values of our chosen run (rung 5, triplet).',
+  lead: 'Rungs 3 to 8 share one recipe; each changes only what it tests. Values from our chosen run, rung 5 (triplet).',
   grid: 'c3 rows',
   steps: () => {
-    const c = C[R['5']] || {}, g = (k) => k.split('.').reduce((v, x) => v == null ? v : v[x], c);
+    const c = C[R['5']] || {}, g = k => k.split('.').reduce((v, x) => v == null ? v : v[x], c);
     const f = v => typeof v === 'number' ? (Math.abs(v) < 1e-3 ? v.toExponential(1).replace('e-0', 'e-') : String(+v.toPrecision(3))) : v;
-    const lr = `<svg class="lrc" width="200" height="90" viewBox="0 0 200 90" aria-label="Drawn learning-rate shape: warm-up, then cosine down to zero"><path class="ax" d="M10 80H195M10 80V8"/><path d="M10 72L34 12${Array.from({length: 21}, (_, i) => { const x = 34 + i * 8, y = 12 + (1 - (.5 * (1 + Math.cos(Math.PI * i / 20)))) * 68; return `L${x.toFixed(1)} ${y.toFixed(1)}`; }).join('')}"/></svg>`;
-    return step(0, 'Optimizer', '', 'AdamW', `Head learns at ${f(g('training.lr.head'))}; the pretrained blocks at ${f(g('training.lr.backbone'))}, found by search.`)
-      + step(1, 'Learning rate over time', lr, `${g('training.schedule.kind')}`, `${g('training.schedule.warmup_epochs')} warm-up epoch, then eases down to zero.`)
-      + step(2, 'Batches', '', `${g('training.batch.p')} × ${g('training.batch.k')}`, `${g('training.batch.p')} products, ${g('training.batch.k')} photos each, so every photo has partners.`)
-      + step(3, 'Weight decay', '', f(g('training.weight_decay')), 'Keeps the weights small, so the model does not memorise.')
-      + step(4, 'Precision', '', g('training.mixed_precision'), 'Half-size numbers on the GPU: faster, less memory.')
-      + step(5, 'Stopping', '', `patience ${g('training.patience')}`, `Up to ${g('training.epochs')} epochs; stop after ${g('training.patience')} with no gain on validation, keep the best.`);
+    const lh = g('training.lr.head'), lb = g('training.lr.backbone'), logw = v => ((Math.log10(v) + 6) / 4 * 100).toFixed(1);
+    const sp = (g('search.space') || {})['training.weight_decay'] || {}, wd = g('training.weight_decay');
+    const wdPos = sp.high ? ((wd - sp.low) / (sp.high - sp.low) * 100).toFixed(1) : 50;
+    const E = g('training.epochs') || 20, W = 250, Hh = 72, X = e => (6 + e / E * (W - 12)).toFixed(1), Y = v => (Hh - 16 - v * (Hh - 22)).toFixed(1);
+    const pts = [[0, .1], [g('training.schedule.warmup_epochs') || 1, 1]];
+    for (let i = 1; i <= 24; i++) { const w0 = pts[1][0], e = w0 + (E - w0) * i / 24; pts.push([e, .5 * (1 + Math.cos(Math.PI * i / 24))]); }
+    const lr = `<svg class="lrc" width="${W}" height="${Hh}" viewBox="0 0 ${W} ${Hh}" aria-label="Learning rate: one warm-up epoch, then a cosine curve down to zero"><path class="ax" d="M6 ${Hh - 16}H${W - 6}"/><path d="M${pts.map(([e, v]) => `${X(e)} ${Y(v)}`).join('L')}"/><text x="${X(pts[1][0])}" y="${Hh}" class="lt">warm-up</text><text x="${W - 6}" y="${Hh}" class="lt" text-anchor="end">epoch ${E}</text></svg>`;
+    const P = g('training.batch.p'), K = g('training.batch.k');
+    const dots = `<div class="tdots">${Array.from({length: 12}, (_, i) => `<span>${Array.from({length: K}, () => `<i class="${i === 0 ? 'on' : ''}"></i>`).join('')}</span>`).join('')}<em>… ${P}</em></div>`;
+    const stop = `<div class="tepochs">${[.3, .45, .55, .62, .66, .69, .7, .69, .7, .68].map((v, i) => `<i class="${i === 6 ? 'best' : i > 6 ? 'after' : ''}" style="height:${(v * 60).toFixed(0)}px"></i>`).join('')}</div>`;
+    return step(0, 'Optimizer', `<div class="tbars"><div><span>head</span><i style="width:${logw(lh)}%"></i><b>${f(lh)}</b></div><div><span>blocks</span><i class="pre" style="width:${logw(lb)}%"></i><b>${f(lb)}</b></div></div>`,
+        'AdamW', `Two learning rates: Meta's blocks learn ${Math.round(lh / lb)}× slower than our new head, so we keep what they know.`)
+      + step(1, 'Learning rate over time', lr, g('training.schedule.kind'), 'One warm-up epoch from 10%, then it eases down to zero.')
+      + step(2, 'Batches', dots, `${P} × ${K}`, `${P} products, ${K} photos each, so every photo has partners to compare with.`)
+      + step(3, 'Weight decay', `<div class="trange"><span>${sp.low}</span><i><b style="left:${wdPos}%"></b></i><span>${sp.high}</span></div><small class="tnote">searched range</small>`, f(wd), 'Pulls the weights toward zero a little each step, so the model does not memorise.')
+      + step(4, 'Precision', `<div class="tbars"><div><span>32-bit</span><i class="pre" style="width:100%"></i></div><div><span>${g('training.mixed_precision')}</span><i style="width:50%"></i></div></div>`, g('training.mixed_precision'), 'Half-size numbers on the GPU: faster and half the memory.')
+      + step(5, 'Stopping', stop + '<small class="tnote">drawn example</small>', `patience ${g('training.patience')}`, `Up to ${E} epochs. After ${g('training.patience')} with no gain on validation it stops and keeps the best (pink).`);
   },
-  band: () => { const name = d => d === 'cuda' ? 'NVIDIA GPU' : d === 'mps' ? 'Apple GPU (MacBook)' : d === 'cpu' ? 'CPU' : d.replace(/^cuda \((.*)\)$/, '$1');
-    const devs = [...new Set(Object.values(N.runs || {}).map(r => r.device).filter(Boolean).map(name))];
-    return `<div class="slab"><span>Where the runs trained</span></div><p class="tline">${devs.join(' · ')}</p>`; }
+  band: () => {
+    const name = d => d === 'cuda' ? 'NVIDIA GPU' : d === 'mps' ? 'MacBook' : d === 'cpu' ? 'CPU' : d.replace(/^cuda \((.*)\)$/, '$1').replace(/^Legion, RTX 3060 Laptop$/, 'Legion laptop');
+    const by = {};
+    Object.entries(N.runs || {}).forEach(([k, r]) => { if (!r.device) return; const n = +k.split(':')[0]; (by[name(r.device)] = by[name(r.device)] || new Set()).add(n); });
+    return `<div class="tchecks"><span class="slab">Where each rung ran</span>${Object.entries(by).sort((a, b) => Math.min(...a[1]) - Math.min(...b[1])).map(([d, ns]) => `<span class="tchip dev"><b>${d}</b>rung${ns.size > 1 ? 's' : ''} ${[...ns].sort((x, y) => x - y).join(', ')}</span>`).join('')}</div>`;
+  }
 });
 
 /* =====================================================================
@@ -165,15 +183,28 @@ techSlide('tuning', {
   flow: true,
   steps: () => {
     const c = C[R['5']] || {}, sr = c.search || {};
-    return step(0, 'Search', '', `Optuna, ${sr.trials} tries`, `Each try trains ${sr.epochs} epochs on ${Math.round((sr.subset || 0) * 100)}% of the training products. Weak tries stop early.`)
-      + step(1, 'Folds', '', '3 folds', 'Split the training products in 3: train on 2, check on 1, three times. The winner must hold up on all three.')
-      + step(2, 'Seeds', '', '3 seeds', 'Train the winner 3 times from different random starts. We report the mean.')
-      + step(3, 'Test', '', 'opened once', 'Only for the final number of a rung. Everything before uses validation data.');
+    const tries = `<div class="ttries">${Array.from({length: sr.trials || 20}, (_, i) => `<i class="${i === 14 ? 'on' : [3, 6, 9, 11, 17].includes(i) ? 'cut' : ''}"></i>`).join('')}</div>`;
+    const folds = `<div class="tfolds">${[0, 1, 2].map(r => `<span>${[0, 1, 2].map(k => `<i class="${k === r ? 'chk' : ''}"></i>`).join('')}</span>`).join('')}</div>`;
+    const seeds = `<div class="tseeds">${[.62, .5, .7].map((y, i) => `<i style="top:${(y * 60).toFixed(0)}px;left:${20 + i * 26}%"></i>`).join('')}<b></b></div>`;
+    const test = `<div class="ttest"><span>test set</span><i>opened 1×</i></div>`;
+    return step(0, 'Search', tries, `Optuna, ${sr.trials} tries`, `Each try: ${sr.epochs} epochs on ${Math.round((sr.subset || 0) * 100)}% of the training products. Weak tries stop early (faded).`)
+      + step(1, 'Folds', folds, '3 folds', 'Train on 2 parts, check on the 3rd (blue), three times. The winner must hold up on all three.')
+      + step(2, 'Seeds', seeds, '3 seeds', 'Train the winner 3 times from new random starts. We report the mean (the line).')
+      + step(3, 'Test', test, 'opened once', 'Only for the final number of a rung. Everything before uses validation.');
   },
-  band: () => { const sp = ((C[R['5']] || {}).search || {}).space || {};
-    const rng = v => v.type === 'choice' ? v.values.join(', ') : `${v.low} to ${v.high}`;
-    return `<div class="slab"><span>What the search tried (rung 5, triplet)</span></div><p class="tline">${Object.entries(sp).map(([k, v]) => `${k.replace(/^training\./, '')}: ${rng(v)}`).join(' · ')}</p>
-      <p class="tline sub">From rung 6 on, we choose on the average of the catalogue and moved-item scores. 95% intervals resample whole products.</p>`; }
+  band: () => {
+    const c = C[R['5']] || {}, sp = (c.search || {}).space || {}, g = k => (k.startsWith('training.') ? k : 'training.' + k).split('.').reduce((v, x) => v == null ? v : v[x], c);
+    const nice = {'loss_params.margin': 'triplet margin', 'lr.backbone': 'learning rate (blocks)', 'training.batch.p': 'products per batch', 'training.weight_decay': 'weight decay'};
+    const f = v => Math.abs(v) < 1e-3 ? v.toExponential(0).replace('e-0', 'e-') : String(+(+v).toPrecision(3));
+    const row = ([k, v]) => {
+      const chosen = g(k);
+      if (v.type === 'choice') return `<div class="trow"><span>${nice[k] || k}</span><span class="tchoice">${v.values.map(x => `<i class="${x === chosen ? 'on' : ''}">${x}</i>`).join('')}</span><b>${chosen}</b></div>`;
+      const lg = v.type === 'log_float', t = x => lg ? (Math.log10(x) - Math.log10(v.low)) / (Math.log10(v.high) - Math.log10(v.low)) : (x - v.low) / (v.high - v.low);
+      return `<div class="trow"><span>${nice[k] || k}</span><span class="trange"><span>${f(v.low)}</span><i><b style="left:${(t(chosen) * 100).toFixed(1)}%"></b></i><span>${f(v.high)}</span></span><b>${f(chosen)}</b></div>`;
+    };
+    return `<div class="slab"><span>What the search tried, and what it chose (rung 5, triplet)</span></div><div class="tgrid">${Object.entries(sp).map(row).join('')}</div>
+      <p class="tline sub">From rung 6 on, we choose on the average of the catalogue and moved-item scores. 95% intervals resample whole products.</p>`;
+  }
 });
 
 })();
