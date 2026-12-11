@@ -43,6 +43,10 @@ PAGE_ADDRESSES = {
     "/audience/": "text/html",
     "/audience/audience.css": "text/css",
     "/audience/audience.js": "text/javascript",
+    "/memory": "text/html",
+    "/memory/": "text/html",
+    "/memory/memory.css": "text/css",
+    "/memory/memory.js": "text/javascript",
     "/home/home.css": "text/css",
     "/home/home.js": "text/javascript",
 }

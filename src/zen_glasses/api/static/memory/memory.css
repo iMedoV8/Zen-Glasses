@@ -1,0 +1,555 @@
+/* Memory page (task 406): what the glasses remember, in the mission-control look (Decision 22). */
+:root {
+  color-scheme: dark;
+  --ink: #07090c;
+  --panel: #0e1218;
+  --raised: #141a22;
+  --edge: #ffffff1f;
+  --edge-strong: #ffffff2e;
+  --mine: #ff3b6b;
+  --sure: #2ee6a8;
+  --forget: #ff5a4a;
+  --text: #f4f6f8;
+  --dim: rgb(244 246 248 / 66%);
+  --font: "Barlow Semi Condensed", "Avenir Next Condensed", "Arial Narrow", system-ui, sans-serif;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--ink);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 18px;
+  line-height: 1.3;
+  -webkit-font-smoothing: antialiased;
+}
+
+p, h1, h2, h3 {
+  margin: 0;
+}
+
+button, input, select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2px solid var(--sure);
+  outline-offset: 2px;
+}
+
+svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* Top bar: same rhythm as mission control. */
+.mm-bar {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  padding: 18px 32px;
+  border-bottom: 1px solid var(--edge);
+}
+
+.mm-wordmark {
+  font-size: 1.6rem;
+  font-weight: 600;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+}
+
+.mm-where {
+  padding-left: 24px;
+  border-left: 1px solid var(--edge-strong);
+  color: var(--dim);
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.mm-local {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--dim);
+  font-weight: 500;
+}
+
+.mm-local svg {
+  width: 20px;
+  height: 20px;
+  color: var(--sure);
+}
+
+.mm-back {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  color: var(--text);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.mm-back svg {
+  width: 18px;
+  height: 18px;
+}
+
+.mm-back:hover {
+  color: var(--sure);
+}
+
+.mm-forget-all {
+  padding: 10px 20px;
+  border: 1px solid rgb(255 90 74 / 55%);
+  border-radius: 999px;
+  background: none;
+  color: var(--forget);
+  font-weight: 600;
+}
+
+.mm-forget-all:hover {
+  background: rgb(255 90 74 / 12%);
+}
+
+/* Layout. */
+.mm-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2.15fr) minmax(320px, 1fr);
+  gap: 32px;
+  padding: 32px;
+  align-items: start;
+}
+
+.mm-head {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+}
+
+.mm-head h1,
+.mm-head h2 {
+  font-size: 2rem;
+  font-weight: 600;
+  line-height: 1.1;
+}
+
+.mm-head-people {
+  margin-top: 44px;
+  margin-bottom: 18px;
+}
+
+.mm-count {
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.mm-note {
+  margin: 6px 0 20px;
+  color: var(--dim);
+}
+
+/* Items: a picture-first grid, like a contact sheet of the last sighting. */
+.mm-items {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 18px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mm-item {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  overflow: hidden;
+  border: 1px solid var(--edge);
+  border-radius: 18px;
+  background: var(--panel);
+}
+
+.mm-shot {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  background: var(--raised);
+}
+
+.mm-shot img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.mm-shot-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--dim);
+  font-size: 0.95rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* The pink corner marks "yours", as the helmet's pink outline does. */
+.mm-shot::after {
+  content: "";
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  width: 18px;
+  height: 18px;
+  border-top: 3px solid var(--mine);
+  border-left: 3px solid var(--mine);
+  border-top-left-radius: 4px;
+}
+
+.mm-item-body {
+  display: grid;
+  gap: 4px;
+  padding: 16px 18px 6px;
+}
+
+.mm-name strong {
+  font-size: 1.35rem;
+  font-weight: 600;
+}
+
+.mm-kind {
+  color: var(--dim);
+  font-size: 0.95rem;
+}
+
+.mm-seen {
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.mm-item .mm-forget {
+  justify-self: start;
+  margin: 8px 18px 16px;
+}
+
+/* People: a quiet list; faces are never shown here. */
+.mm-people {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mm-person {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--edge);
+  border-radius: 18px;
+  background: var(--panel);
+}
+
+.mm-initial {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1.5px solid var(--mine);
+  border-radius: 50%;
+  font-size: 1.2rem;
+  font-weight: 600;
+}
+
+.mm-forget {
+  padding: 6px 14px;
+  border: 1px solid var(--edge-strong);
+  border-radius: 999px;
+  background: none;
+  color: var(--dim);
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.mm-forget:hover {
+  border-color: rgb(255 90 74 / 55%);
+  color: var(--forget);
+}
+
+/* Empty states teach the next step. */
+.mm-empty {
+  display: grid;
+  gap: 6px;
+  max-width: 560px;
+  padding: 26px 28px;
+  border: 1px dashed var(--edge-strong);
+  border-radius: 18px;
+  color: var(--dim);
+}
+
+.mm-empty-title {
+  color: var(--text);
+  font-size: 1.25rem;
+  font-weight: 600;
+}
+
+/* Side panels. */
+.mm-side {
+  display: grid;
+  gap: 24px;
+}
+
+.mm-panel {
+  padding: 22px 24px;
+  border: 1px solid var(--edge);
+  border-radius: 18px;
+  background: var(--panel);
+}
+
+.mm-panel h2 {
+  margin-bottom: 14px;
+  color: var(--dim);
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.mm-muted {
+  color: var(--dim);
+}
+
+.mm-reminders {
+  display: grid;
+  gap: 14px;
+  margin: 0 0 6px;
+  padding: 0;
+  list-style: none;
+}
+
+.mm-reminder {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: start;
+  gap: 12px;
+}
+
+.mm-reminder-text {
+  font-size: 1.2rem;
+  font-weight: 600;
+}
+
+.mm-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--edge-strong);
+  border-radius: 50%;
+  background: none;
+  color: var(--dim);
+}
+
+.mm-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.mm-icon:hover {
+  color: var(--forget);
+  border-color: rgb(255 90 74 / 55%);
+}
+
+/* New reminder form. */
+.mm-form {
+  display: grid;
+  gap: 8px;
+  margin-top: 22px;
+  padding-top: 20px;
+  border-top: 1px solid var(--edge);
+}
+
+.mm-form h3 {
+  margin-bottom: 4px;
+  font-size: 1.15rem;
+  font-weight: 600;
+}
+
+.mm-form label {
+  color: var(--dim);
+  font-size: 0.95rem;
+}
+
+.mm-form select,
+.mm-form input:not([type="checkbox"]),
+.mm-dialog input {
+  width: 100%;
+  min-height: 46px;
+  padding: 8px 14px;
+  border: 1px solid var(--edge-strong);
+  border-radius: 12px;
+  background: var(--raised);
+}
+
+.mm-form select:focus-visible,
+.mm-form input:focus-visible,
+.mm-dialog input:focus-visible {
+  border-color: var(--sure);
+  outline: none;
+}
+
+.mm-form input::placeholder {
+  color: rgb(244 246 248 / 40%);
+}
+
+.mm-form .mm-check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0 6px;
+  color: var(--text);
+}
+
+.mm-check input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--sure);
+}
+
+.mm-primary,
+.mm-secondary,
+.mm-danger {
+  min-height: 48px;
+  padding: 10px 22px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-weight: 700;
+}
+
+.mm-primary {
+  background: var(--text);
+  color: var(--ink);
+}
+
+.mm-primary:hover {
+  background: #dfe5ea;
+}
+
+.mm-secondary {
+  border-color: var(--edge-strong);
+  background: none;
+}
+
+.mm-danger {
+  background: var(--forget);
+  color: var(--ink);
+}
+
+.mm-danger:disabled {
+  border: 1px dashed rgb(255 90 74 / 55%);
+  background: none;
+  color: rgb(255 90 74 / 70%);
+  cursor: default;
+}
+
+.mm-form-error {
+  color: var(--forget);
+}
+
+.mm-rules ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-left: 1.1em;
+  color: var(--dim);
+}
+
+/* Confirm dialogs. */
+.mm-dialog {
+  width: min(480px, calc(100vw - 48px));
+  padding: 28px;
+  border: 1px solid var(--edge-strong);
+  border-radius: 20px;
+  background: var(--panel);
+  color: var(--text);
+}
+
+.mm-dialog::backdrop {
+  background: rgb(7 9 12 / 72%);
+}
+
+.mm-dialog form {
+  display: grid;
+  gap: 12px;
+}
+
+.mm-dialog h2 {
+  font-size: 1.6rem;
+  font-weight: 600;
+}
+
+.mm-dialog label {
+  margin-top: 6px;
+  color: var(--dim);
+}
+
+.mm-counts {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 1.1em;
+  font-variant-numeric: tabular-nums;
+}
+
+.mm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+/* Short confirmation after an action. */
+.mm-toast {
+  position: fixed;
+  bottom: 28px;
+  left: 50%;
+  padding: 12px 22px;
+  border: 1px solid var(--edge-strong);
+  border-radius: 999px;
+  background: var(--raised);
+  font-weight: 600;
+  transform: translateX(-50%);
+}
+
+@media (max-width: 900px) {
+  .mm-bar {
+    flex-wrap: wrap;
+    gap: 14px 20px;
+    padding: 16px 20px;
+  }
+
+  .mm-grid {
+    grid-template-columns: 1fr;
+    padding: 20px;
+  }
+}

@@ -3,12 +3,13 @@ const RETURN_PAGES = new Set(["/headset/", "/audience/", "/memory/"]);
 const LIVE_PATHS = new Set(["/ws/glasses", "/ws/audience", "/ws/audio"]);
 
 export class BrainError extends Error {
-  constructor(status, code, message, retryAfter = null) {
+  constructor(status, code, message, retryAfter = null, details = null) {
     super(message);
     this.name = "BrainError";
     this.status = status;
     this.code = code;
     this.retryAfter = retryAfter;
+    this.details = details;
   }
 }
 
@@ -53,20 +54,23 @@ async function send(url, { method = "GET", json, form, signal }, token = null) {
   if (response.ok) return response;
 
   const payload = await response.json().catch(() => null);
-  const { code, message } = payload?.error ?? {};
+  const { code, message, details } = payload?.error ?? {};
   const seconds = Number(response.headers.get("Retry-After"));
   throw new BrainError(
     response.status,
     typeof code === "string" ? code : "HTTP_ERROR",
     typeof message === "string" ? message : "The brain could not answer this request.",
     Number.isSafeInteger(seconds) && seconds > 0 ? seconds : null,
+    details,
   );
 }
 
 export async function request(path, options = {}) {
   const url = apiUrl(path);
   try {
-    return await send(url, options, savedToken());
+    const token = savedToken();
+    if (!token) throw new BrainError(401, "NOT_PAIRED", "Pair with the brain first.");
+    return await send(url, options, token);
   } catch (error) {
     if (error instanceof BrainError && error.status === 401) goToPair();
     throw error;
@@ -93,7 +97,8 @@ export function goToPair() {
     // Open pairing even when storage is unavailable.
   }
   const path = window.location.pathname;
-  const query = RETURN_PAGES.has(path) ? `?${new URLSearchParams({ next: path })}` : "";
+  const next = path.endsWith("/") ? path : `${path}/`;
+  const query = RETURN_PAGES.has(next) ? `?${new URLSearchParams({ next })}` : "";
   window.location.replace(`/pair/${query}`);
 }
 
