@@ -15,10 +15,11 @@
 8. Speakers: even thirds by minutes, in back-to-back blocks.
 9. After the first stills: **simpler**. Same facts, plain words, **no maths equations**. Name the techniques (triplet loss, batch-hard mining, LLRD, LoRA, WiSE-FT) in plain sentences.
 10. The tuning slide is removed; its facts (search, folds, seeds, test opened once) move into the training recipe slide as one strip. The rung 1 slide and the ladder recap change speaker to keep the thirds even.
+11. The ladder recap is slide 17, right after rung 8; Watch it learn follows it.
 
 ## In short
 
-The deck grows from 18 to 28 slides (about 30 minutes). The training story now runs data and splits → the model → the recipe and how settings are chosen → one slide per rung → Watch it learn → the ladder recap. Every number on the new slides is read from a file: `results/`, the rung configs in `configs/`, the split lists in `splits/`, or the model code. Nothing is typed in by hand.
+The deck grows from 18 to 28 slides (about 30 minutes). The training story now runs data and splits → the model → the recipe and how settings are chosen → one slide per rung → the ladder recap → Watch it learn. Every number on the new slides is read from a file: `results/`, the rung configs in `configs/`, the split lists in `splits/`, or the model code. Nothing is typed in by hand.
 
 ## Requirements
 
