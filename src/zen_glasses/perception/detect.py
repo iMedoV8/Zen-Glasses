@@ -177,24 +177,44 @@ class Detector:
         return sorted(out, key=lambda d: -d["conf"])
 
 
+_LETTERBOX_BGR = (104, 116, 124)  # ImageNet mean in BGR -> 0.0 after model normalization.
+
+
 def square_crop(
-    frame_bgr: np.ndarray, box=None, margin: float = 0.15, out_size: int | None = 256
+    frame_bgr: np.ndarray, box=None, margin: float = 0.05, out_size: int | None = 256
 ) -> Image.Image:
-    """Cut a square around `box` (or the frame centre if box is None), resize, return as RGB PIL image."""
+    """Cut around `box` (or frame centre), letterbox-pad to square without neighbor bleed, return RGB PIL."""
     h, w = frame_bgr.shape[:2]
     if box is None:
         side = min(h, w)
         cx, cy = w / 2, h / 2
+        half = side / 2
+        ix1, iy1 = int(max(0, cx - half)), int(max(0, cy - half))
+        ix2, iy2 = int(min(w, cx + half)), int(min(h, cy + half))
     else:
         x1, y1, x2, y2 = box
-        side = max(x2 - x1, y2 - y1) * (1 + 2 * margin)
-        cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
-    half = side / 2
-    x1, y1 = int(max(0, cx - half)), int(max(0, cy - half))
-    x2, y2 = int(min(w, cx + half)), int(min(h, cy + half))
-    crop = frame_bgr[y1:y2, x1:x2]
-    if out_size is not None:
-        crop = cv2.resize(crop, (out_size, out_size), interpolation=cv2.INTER_AREA)
+        mx = (x2 - x1) * margin
+        my = (y2 - y1) * margin
+        ix1, iy1 = int(max(0, x1 - mx)), int(max(0, y1 - my))
+        ix2, iy2 = int(min(w, x2 + mx)), int(min(h, y2 + my))
+        if ix2 <= ix1:
+            ix2 = min(w, ix1 + 1)
+            ix1 = max(0, ix2 - 1)
+        if iy2 <= iy1:
+            iy2 = min(h, iy1 + 1)
+            iy1 = max(0, iy2 - 1)
+    crop = frame_bgr[iy1:iy2, ix1:ix2]
+    if out_size is None:
+        # Unpadded tight crop for teaching sharpness checks (flat padding would dilute Laplacian variance).
+        return Image.fromarray(cv2.cvtColor(crop, cv2.COLOR_BGR2RGB))
+    ch, cw = crop.shape[:2]
+    if ch != cw:
+        side = max(ch, cw)
+        canvas = np.full((side, side, 3), _LETTERBOX_BGR, dtype=crop.dtype)
+        y0, x0 = (side - ch) // 2, (side - cw) // 2
+        canvas[y0 : y0 + ch, x0 : x0 + cw] = crop
+        crop = canvas
+    crop = cv2.resize(crop, (out_size, out_size), interpolation=cv2.INTER_AREA)
     return Image.fromarray(cv2.cvtColor(crop, cv2.COLOR_BGR2RGB))
 
 

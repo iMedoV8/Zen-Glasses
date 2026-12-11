@@ -228,3 +228,88 @@ def test_privacy_no_video_stored_video_search_setting_defaults_off(monkeypatch):
     monkeypatch.setenv("ZEN_VIDEO_SEARCH", "maybe")
     with pytest.raises(ValueError, match="ZEN_VIDEO_SEARCH: expected true or false"):
         load_settings()
+
+
+def test_mine_name_only_if_sure_recognition_defaults_from_app_yaml(monkeypatch):
+    from zen_glasses.config import BrainSettings
+
+    for name in ("ZEN_TRAINED_OBJECT_THRESHOLD", "ZEN_MATCH_TOP_K", "ZEN_MATCH_MARGIN"):
+        monkeypatch.delenv(name, raising=False)
+    assert BrainSettings.model_fields["trained_object_threshold"].default is None
+    assert BrainSettings.model_fields["match_top_k"].default == 3
+    assert BrainSettings.model_fields["match_margin"].default == 0.05
+    settings = load_settings()
+    assert settings.trained_object_threshold == 0.78
+    assert settings.match_top_k == 3
+    assert settings.match_margin == 0.05
+
+
+def test_mine_name_only_if_sure_recognition_environment_overrides(monkeypatch):
+    monkeypatch.setenv("ZEN_TRAINED_OBJECT_THRESHOLD", "0.82")
+    monkeypatch.setenv("ZEN_MATCH_TOP_K", "5")
+    monkeypatch.setenv("ZEN_MATCH_MARGIN", "0.08")
+    settings = load_settings()
+    assert settings.trained_object_threshold == 0.82
+    assert settings.match_top_k == 5
+    assert settings.match_margin == 0.08
+
+    monkeypatch.setenv("ZEN_TRAINED_OBJECT_THRESHOLD", "")
+    monkeypatch.setenv("ZEN_MATCH_MARGIN", "0")
+    settings = load_settings()
+    assert settings.trained_object_threshold is None
+    assert settings.match_margin == 0.0
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("trained_object_threshold", "0"),
+        ("trained_object_threshold", "1.01"),
+        ("trained_object_threshold", '"0.78"'),
+        ("trained_object_threshold", "true"),
+        ("trained_object_threshold", ".nan"),
+        ("match_top_k", "0"),
+        ("match_top_k", "51"),
+        ("match_top_k", "true"),
+        ("match_margin", "-0.01"),
+        ("match_margin", "1"),
+        ("match_margin", "true"),
+        ("match_margin", ".nan"),
+    ],
+)
+def test_mine_name_only_if_sure_rejects_invalid_yaml_recognition_settings(
+    tmp_path, monkeypatch, field, value
+):
+    from zen_glasses.config import APP_CONFIG
+
+    for name in ("ZEN_TRAINED_OBJECT_THRESHOLD", "ZEN_MATCH_TOP_K", "ZEN_MATCH_MARGIN"):
+        monkeypatch.delenv(name, raising=False)
+    config = tmp_path / "app.yaml"
+    lines = [
+        line
+        for line in APP_CONFIG.read_text(encoding="utf-8").splitlines()
+        if not line.startswith(f"{field}:")
+    ]
+    config.write_text("\n".join([*lines, f"{field}: {value}"]), encoding="utf-8")
+    with pytest.raises(ValueError, match=rf"{field}: (?!Extra inputs)"):
+        load_settings(config)
+
+
+@pytest.mark.parametrize(
+    ("setting", "value"),
+    [
+        ("ZEN_TRAINED_OBJECT_THRESHOLD", "0"),
+        ("ZEN_TRAINED_OBJECT_THRESHOLD", "1.1"),
+        ("ZEN_TRAINED_OBJECT_THRESHOLD", "nan"),
+        ("ZEN_TRAINED_OBJECT_THRESHOLD", "abc"),
+        ("ZEN_MATCH_TOP_K", "0"),
+        ("ZEN_MATCH_TOP_K", "abc"),
+        ("ZEN_MATCH_MARGIN", "-0.1"),
+        ("ZEN_MATCH_MARGIN", "1"),
+        ("ZEN_MATCH_MARGIN", "abc"),
+    ],
+)
+def test_mine_name_only_if_sure_rejects_invalid_env_recognition_settings(monkeypatch, setting, value):
+    monkeypatch.setenv(setting, value)
+    with pytest.raises(ValueError, match=rf"{setting}: (?!unknown brain setting)"):
+        load_settings()

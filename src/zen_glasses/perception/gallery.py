@@ -45,7 +45,11 @@ class Gallery:
         self._vectors = self._vectors[keep]
         self._entities = self._entities[keep]
 
-    def best_match(self, query: np.ndarray, eligible: set[int] | None = None) -> tuple[int | None, float]:
+    def best_match(
+        self, query: np.ndarray, eligible: set[int] | None = None, *, top_k: int = 1
+    ) -> tuple[int | None, float]:
+        if type(top_k) is not int or top_k < 1:
+            raise ValueError("top_k must be a positive integer.")
         query = np.asarray(query, dtype=np.float64)
         if query.shape != (self.dim,):
             raise ValueError("Expected a fingerprint of the gallery's dimension.")
@@ -58,9 +62,23 @@ class Gallery:
             return None, 0.0
 
         scores = vectors @ unit
-        best = scores.argmax()
-        score = scores[best]
-        entity = entities[best]
-        if np.any((scores == score) & (entities != entity)):
-            return None, float(score)
-        return int(entity), float(score)
+        if top_k == 1:
+            best = scores.argmax()
+            score = scores[best]
+            entity = entities[best]
+            if np.any((scores == score) & (entities != entity)):
+                return None, float(score)
+            return int(entity), float(score)
+
+        best_entity: int | None = None
+        best_score = -np.inf
+        tied = False
+        for entity_id in np.unique(entities):
+            entity_scores = scores[entities == entity_id]
+            k = min(top_k, len(entity_scores))
+            agg = float(entity_scores.max() if k == 1 else np.partition(entity_scores, -k)[-k:].mean())
+            if agg > best_score:
+                best_entity, best_score, tied = int(entity_id), agg, False
+            elif agg == best_score:
+                tied = True
+        return (None, float(best_score)) if tied else (best_entity, float(best_score))

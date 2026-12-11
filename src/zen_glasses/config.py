@@ -4,7 +4,7 @@ import os
 import re
 from ipaddress import IPv6Address, ip_address, ip_network
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -97,6 +97,9 @@ class BrainSettings(BaseModel):
     voice_whisper_dir: str = Field(default="artifacts/whisper-small", min_length=1)
     everyday_kinds: tuple[EverydayKind, ...] = Field(default=(), max_length=30)
     everyday_min_confidence: float = Field(default=0.3, gt=0, le=1, allow_inf_nan=False)
+    trained_object_threshold: float | None = Field(default=None, gt=0, le=1, allow_inf_nan=False)
+    match_top_k: int = Field(default=3, ge=1, le=50)
+    match_margin: float = Field(default=0.05, ge=0, lt=1, allow_inf_nan=False)
 
     @field_validator("everyday_kinds", mode="before")
     @classmethod
@@ -140,6 +143,7 @@ def load_settings(path: Path = APP_CONFIG) -> BrainSettings:
         if name != f"ZEN_{field.upper()}" or field not in BrainSettings.model_fields:
             raise ValueError(f"{name}: unknown brain setting")
         annotation = BrainSettings.model_fields[field].annotation
+        optional_types = set(get_args(annotation))
         if annotation is int:
             try:
                 value = int(value)
@@ -150,6 +154,14 @@ def load_settings(path: Path = APP_CONFIG) -> BrainSettings:
                 value = float(value)
             except ValueError:
                 raise ValueError(f"{name}: expected a number") from None
+        elif optional_types == {float, type(None)}:
+            if not value.strip():
+                value = None
+            else:
+                try:
+                    value = float(value)
+                except ValueError:
+                    raise ValueError(f"{name}: expected a number") from None
         elif annotation is bool:
             word = value.casefold()
             if word not in {"true", "false", "1", "0"}:

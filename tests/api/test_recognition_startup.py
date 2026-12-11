@@ -103,3 +103,63 @@ def test_faces_startup_loads_both_models_in_a_separate_step(monkeypatch, capsys,
     else:
         assert pipeline.faces is None
         assert missing in terminal and "not loaded" in terminal
+
+
+def test_mine_name_only_if_sure_startup_applies_trained_cutoff_and_matching_options(monkeypatch):
+    from zen_glasses.api import startup
+
+    def load(_folder, slot, _device):
+        return SimpleNamespace(
+            name="zen-ft" if slot == "trained" else "dinov3-frozen",
+            trained_by="us" if slot == "trained" else "pretrained",
+            threshold=0.6734 if slot == "trained" else 0.8268,
+        )
+
+    monkeypatch.setattr(startup, "pick_device", lambda: "cpu")
+    monkeypatch.setattr(startup.ObjectMatcher, "load", load)
+    monkeypatch.setattr(startup, "Detector", lambda _: object())
+
+    pipeline = startup.load_recognition(trained_object_threshold=0.78, match_top_k=3, match_margin=0.05)
+    assert pipeline.models["trained"].threshold == 0.78
+    assert pipeline.models["untrained"].threshold == 0.8268
+    assert pipeline._match_top_k == 3
+    assert pipeline._match_margin == 0.05
+
+    default_pipeline = startup.load_recognition(trained_object_threshold=None)
+    assert default_pipeline.models["trained"].threshold == 0.6734
+    assert default_pipeline.models["untrained"].threshold == 0.8268
+
+
+def test_mine_name_only_if_sure_main_forwards_recognition_settings(tmp_path, monkeypatch):
+    import uvicorn
+
+    from zen_glasses.api import __main__ as brain
+    from zen_glasses.api import startup
+
+    cert = tmp_path / "brain.pem"
+    key = tmp_path / "brain-key.pem"
+    cert.touch()
+    key.touch()
+    monkeypatch.setenv("ZEN_SSL_CERTFILE", str(cert))
+    monkeypatch.setenv("ZEN_SSL_KEYFILE", str(key))
+    monkeypatch.setenv("ZEN_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("ZEN_DETECTIONS", "real")
+    monkeypatch.setenv("ZEN_TRAINED_OBJECT_THRESHOLD", "0.79")
+    monkeypatch.setenv("ZEN_MATCH_TOP_K", "4")
+    monkeypatch.setenv("ZEN_MATCH_MARGIN", "0.06")
+
+    seen = {}
+
+    def fake_load_recognition(**kwargs):
+        seen.update(kwargs)
+        return SimpleNamespace(models={}, detector=None, faces=None, active_slot=None)
+
+    monkeypatch.setattr(startup, "load_recognition", fake_load_recognition)
+    monkeypatch.setattr(startup, "load_faces", lambda *_: None)
+    monkeypatch.setattr(brain, "_load_laptop_speech", lambda *_, **__: None)
+    monkeypatch.setattr(uvicorn, "run", lambda *_, **__: None)
+
+    brain.main()
+    assert seen["trained_object_threshold"] == 0.79
+    assert seen["match_top_k"] == 4
+    assert seen["match_margin"] == 0.06

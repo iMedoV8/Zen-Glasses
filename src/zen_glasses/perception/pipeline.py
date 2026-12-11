@@ -4,7 +4,7 @@ import logging
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from itertools import count
-from math import ceil, floor
+from math import ceil, floor, isfinite
 from threading import Event, Lock, Thread
 from time import monotonic
 
@@ -97,12 +97,20 @@ class PerceptionPipeline:
         *,
         everyday_kinds: Iterable[str] = (),
         everyday_min_confidence: float = 0.3,
+        match_top_k: int = 1,
+        match_margin: float = 0.0,
     ):
+        if type(match_top_k) is not int or match_top_k < 1:
+            raise ValueError("match_top_k must be a positive integer.")
+        if type(match_margin) not in (int, float) or not isfinite(match_margin) or not 0 <= match_margin < 1:
+            raise ValueError("match_margin must be a finite number in [0, 1).")
         self.detector = detector
         self.models = models.copy()
         self.active_slot = "trained" if "trained" in models else "untrained" if models else None
         self._everyday_kinds = frozenset(everyday_kinds)
         self._everyday_min_confidence = everyday_min_confidence
+        self._match_top_k = match_top_k
+        self._match_margin = float(match_margin)
         self._items: dict[int, TaughtItem] = {}
         self._encoded_detector = isinstance(detector, Detector)
         self._prompts: list[str] | None = detector.prompts if self._encoded_detector else []
@@ -448,14 +456,24 @@ class PerceptionPipeline:
         if recognizable:
             fingerprints = model.embedder.embed([_crop(frame, boxes[i]) for i in recognizable])
             for i, vector in zip(recognizable, fingerprints, strict=True):
-                matches[i] = model.gallery.best_match(vector, by_kind[kinds[i]])
+                matches[i] = model.gallery.best_match(vector, by_kind[kinds[i]], top_k=self._match_top_k)
+        by_entity: dict[int, list[tuple[float, int]]] = {}
+        for index, (entity_id, score) in enumerate(matches):
+            if entity_id is not None:
+                by_entity.setdefault(entity_id, []).append((score, index))
         candidates = [None] * len(matches)
-        used = set()
-        for index in sorted(range(len(matches)), key=lambda index: -matches[index][1]):
-            entity_id, score = matches[index]
-            if entity_id is not None and score >= model.threshold and entity_id not in used:
-                candidates[index] = entity_id
-                used.add(entity_id)
+        for entity_id, entries in by_entity.items():
+            entries.sort(key=lambda entry: (-entry[0], entry[1]))
+            best_score, best_index = entries[0]
+            if best_score < model.threshold:
+                continue
+            if (
+                len(entries) > 1
+                and self._match_margin > 0
+                and best_score - entries[1][0] < self._match_margin
+            ):
+                continue
+            candidates[best_index] = entity_id
 
         tracks = self._tracker.update(boxes, candidates, arrived_at=arrived_at)
         ids = [track for track, _ in tracks]

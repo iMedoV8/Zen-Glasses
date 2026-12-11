@@ -23,3 +23,6 @@ voice_vad_path: artifacts/silero-vad/silero_vad.onnx
 voice_whisper_dir: artifacts/whisper-small
 everyday_kinds: [bottle, cup, phone, laptop, keyboard, computer mouse, keys, wallet, book, backpack, glasses, headphones, remote control, pen, watch, scissors, chair, plant]
 everyday_min_confidence: 0.3  # detector score needed to show an everyday object
+trained_object_threshold: 0.78  # optional cosine cutoff override for our trained model; null uses manifest.json
+match_top_k: 3  # average top-k saved views per item when matching live frames
+match_margin: 0.05  # minimum score gap when two boxes in one frame compete for the same item
