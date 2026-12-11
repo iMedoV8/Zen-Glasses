@@ -1,0 +1,5 @@
+measure,value,unit,target,meets_target,n,device,commit,config
+live_fps,12.497680208964882,pictures/s,4,True,100,mps,0ec9005fc7b575199e80ebff9311ad184363c1b9,configs/bench.yaml
+reminder_delay_s,1.1217526249820367,s,1.5,True,5,mps,0ec9005fc7b575199e80ebff9311ad184363c1b9,configs/bench.yaml
+"typed command, word rules, cloud off",0.00041889603016898036,s,1.5,True,10,mps,0ec9005fc7b575199e80ebff9311ad184363c1b9,configs/bench.yaml
+memory_mb,1514.749952,MB,6000,True,1,mps,0ec9005fc7b575199e80ebff9311ad184363c1b9,configs/bench.yaml

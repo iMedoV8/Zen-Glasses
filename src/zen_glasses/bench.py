@@ -227,7 +227,7 @@ def run(config_path: Path, output_dir: Path) -> None:
             slot: {
                 "name": package,
                 "trained_by": pipeline.models[slot].trained_by,
-                "key": pipeline.models[slot].model_key,
+                "package_sha256": pipeline.models[slot].model_key,
             }
             for slot, package in PACKAGES.items()
         },
