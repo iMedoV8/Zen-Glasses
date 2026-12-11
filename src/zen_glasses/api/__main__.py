@@ -8,7 +8,7 @@ from uvicorn.protocols.websockets.websockets_sansio_impl import WebSocketsSansIO
 
 from zen_glasses.api.app import create_app
 from zen_glasses.api.pairing import Pairing
-from zen_glasses.assistant.cloud import load_api_key, make_cloud
+from zen_glasses.assistant.cloud import load_api_key, make_clouds
 from zen_glasses.assistant.speech import WhisperSpeech
 from zen_glasses.config import load_settings
 from zen_glasses.memory.database import MemoryStartError
@@ -60,8 +60,9 @@ def main() -> None:
 
     try:
         api_key = load_api_key()
-        print("cloud key: set" if api_key else "cloud key: not set", flush=True)
-        cloud = make_cloud(api_key)
+        gemini_key = load_api_key(variable="GEMINI_API_KEY")
+        print("cloud key: set" if api_key or gemini_key else "cloud key: not set", flush=True)
+        clouds = make_clouds(settings, api_key, gemini_key)
         local_speech = None
         if settings.detections == "real":
             local_speech = _load_laptop_speech(
@@ -79,7 +80,7 @@ def main() -> None:
             if pipeline is not None:
                 load_faces(pipeline, settings.face_threshold)
         app = create_app(
-            settings, pairing, pipeline=pipeline, store=store, cloud=cloud, local_speech=local_speech
+            settings, pairing, pipeline=pipeline, store=store, clouds=clouds, local_speech=local_speech
         )
         server_log = logging.getLogger("uvicorn.error")
         log_filter = _WebSocketLogFilter()

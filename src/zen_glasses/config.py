@@ -10,8 +10,12 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 # Other parts of the project read these; they are not brain settings.
-NOT_SETTINGS = {"ZEN_DEVICE", "ZEN_CLOUD_API_KEY"}
+NOT_SETTINGS = {"ZEN_DEVICE", "ZEN_CLOUD_API_KEY", "GEMINI_API_KEY"}
 APP_CONFIG = Path(__file__).resolve().parents[2] / "configs" / "app.yaml"
+GROQ_COMMAND_MODEL = "openai/gpt-oss-120b"
+GROQ_VISION_MODEL = "qwen/qwen3.8-27b"
+GEMINI_COMMAND_MODEL = "gemini-3.5-flash-lite"
+GEMINI_VISION_MODEL = "gemini-3.5-flash-lite"
 LOCAL_NETWORKS = tuple(
     ip_network(network)
     for network in (
@@ -61,6 +65,10 @@ class BrainSettings(BaseModel):
     face_threshold: float = Field(default=0.363, gt=0, le=1, allow_inf_nan=False)
     cloud_enabled: bool = True
     video_search: bool = False
+    cloud_command_model_groq: str = Field(default=GROQ_COMMAND_MODEL, min_length=1)
+    cloud_vision_model_groq: str = Field(default=GROQ_VISION_MODEL, min_length=1)
+    cloud_command_model_gemini: str = Field(default=GEMINI_COMMAND_MODEL, min_length=1)
+    cloud_vision_model_gemini: str = Field(default=GEMINI_VISION_MODEL, min_length=1)
     connect_address: str | None = None
     connect_hostname: str | None = None
 

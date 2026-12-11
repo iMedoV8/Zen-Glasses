@@ -150,6 +150,7 @@ class Voice(Message):
 class Cloud(Message):
     type: Literal["cloud"] = "cloud"
     state: Literal["sending", "idle", "unavailable"]
+    jpeg_b64: str | None = None  # Only the audience's copy can carry the ask picture.
 
 
 class Heartbeat(Message):

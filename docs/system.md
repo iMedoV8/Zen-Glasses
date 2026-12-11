@@ -22,7 +22,7 @@ flowchart LR
         aud[Audience page]
         memp[Memory page]
     end
-    subgraph Cloud[Cloud provider, only on request]
+    subgraph Cloud[Cloud providers, only on request]
         cstt[Speech to text]
         cllm[Language model]
         cvlm[Vision model]
@@ -44,7 +44,7 @@ flowchart LR
 - The **iPhone** runs the `/headset` page as a Home Screen web app (so no browser bars cover the view; [Decision 17](design.md#decisions)). It sends camera pictures to the laptop and draws the labels it gets back, in two eye views.
 - The **brain** runs on the laptop. For each picture: YOLO-World finds objects → our model makes fingerprints and names them (or says "not sure") → YuNet and SFace handle faces → sightings, reminders and up-close events are saved in SQLite.
 - The **pages** are plain HTML, CSS and JavaScript files that the brain serves itself ([Decision 16](design.md#decisions)): `/headset` (phone), `/audience` (projector), `/memory` and `/pair` (laptop). One server means one address and one HTTPS certificate (made with mkcert and trusted once on the iPhone).
-- The **cloud** is used only when the wearer speaks or asks: command audio goes to cloud speech-to-text, command text to a cloud language model, the records that match a memory question to the language model as context, and for "ask about what I see" one picture (not blurred) to a cloud vision model ([Decision 13 (cloud on request)](design.md#decisions)). The live stream never leaves the laptop.
+- The **cloud** is used only when the wearer speaks or asks: command audio goes to cloud speech-to-text, command text to a cloud language model, the records that match a memory question to the language model as context, and for "ask about what I see" one picture (not blurred) to the vision provider chain ([Decision 13 (cloud on request)](design.md#decisions)). The live stream never leaves the laptop.
 
 **Time budget per picture** (estimates): detector about 100 ms, fingerprints about 40 ms, faces about 40 ms, the rest about 20 ms → about 4–5 pictures a second. The phone sends the next picture only after the answer to the previous one (one picture "in flight"), so pictures never pile up. The brain never lets slow work (files, models, the internet) block the live view.
 
@@ -78,7 +78,7 @@ tests/                 # tests, plus test_repo_hygiene.py
 - `api` is the only folder that knows about HTTP.
 - `perception` never touches the database; `memory` never loads models.
 - The training folders (`data`, `train`, `evaluate`, `export`, `sagemaker`) are never imported by the brain. The brain only loads finished model packages from `artifacts/`.
-- `assistant/cloud.py` is the **only** code that talks to the cloud provider. `sagemaker/` is the **only** code that talks to AWS, only for training jobs and never for the live glasses.
+- `assistant/cloud.py` is the **only** code that talks to the cloud providers. `sagemaker/` is the **only** code that talks to AWS, only for training jobs and never for the live glasses.
 
 **The small interfaces everything else uses** (exact types are settled in each spec):
 
@@ -418,7 +418,7 @@ Brain → page:
   `frame_id: null`. A `BUSY` reply gives the retry delay in milliseconds.
 - Each socket has one writer with bounded queues. A write still waiting after five seconds
   closes the socket. Waiting teaching updates can be replaced by a newer status.
-- `cloud` messages drive the "sending to cloud" sign; `state` is `sending`, `idle` or `unavailable`.
+- `cloud` messages drive the "sending to cloud" sign. The `state` is `sending`, `idle` or `unavailable`. The headset receives the state alone.
 - Clip and typed commands return an HTTP reply to the wearer. Their live `assistant` copies go to
   audience pages. A streamed command sends an `assistant` reply to the headset over this socket
   and an audience copy with the usual reply and evidence fields. Only the headset copy includes
@@ -489,13 +489,16 @@ travel on `/ws/glasses`.
 
 ```json
 { "type": "frame_preview", "frame_id": 1042, "jpeg_b64": "…" }
+{ "type": "cloud", "state": "sending", "jpeg_b64": "…" }
 { "type": "log", "ts": "2026-11-23T10:05:10Z", "line": "Sighting: Sara's bottle (0.93) near laptop" }
 { "type": "metrics", "fps": 4.2, "latency_ms_p50": 230, "object_model": { "name": "zen-ft", "trained_by": "us" } }
 { "type": "assistant", "reply": "You saw Omar and Sara.", "speak": true, "source": "cloud_language", "trained_by": "pretrained" }
 ```
 
-The `Assistant` message accepts `cloud_language` and `cloud_vision` as sources. Task 309 will
-use `cloud_vision` for answers about the current view.
+An ask's `cloud` message carries the exact JPEG in `jpeg_b64` only on `/ws/audience`.
+The audience shows it alongside the answer and clears the preview after a short time.
+`Assistant` messages use `cloud_language` for cloud-written memory answers and `cloud_vision`
+for answers about the current view. Both carry `trained_by: "pretrained"`.
 
 Each audience page receives reminders after the headset sends them successfully. On each turn
 it sends its latest waiting teaching status, then its latest waiting picture batch, then its
@@ -512,14 +515,15 @@ The median latency and the model used travel with the same detection and preview
 
 The cloud language model may only pick one of these; its choice is checked on the laptop before anything runs. The simple rules produce the same commands.
 
-The brain tries the cloud language model first when `cloud_enabled` is on and a usable provider
-client exists. It sends the command text and the fixed command list. It checks the result on the
-laptop. The word rules take over after a 5 s timeout, an error or an invalid answer. The rules
-cover the demo phrases and skip everyday remarks such as "this is great" when looking for a person's name.
+When `cloud_enabled` is on, typed and clip commands can send their text and the fixed command
+list to Groq, then to Gemini if Groq is unavailable. The brain checks the result on the laptop.
+The word rules take over if the providers are unavailable, the 5-second window ends or the
+chosen command fails its checks. Explicit view questions are recognized by the existing word
+rules so a model suggestion alone cannot send a picture. The rules also skip everyday remarks
+such as "this is great" when looking for a person's name.
 
-The team lead chose Groq. The brain uses `openai/gpt-oss-120b` for commands and memory answers,
-and `whisper-large-v3-turbo` for speech-to-text. Without a usable client, the word rules handle
-typed commands. Adapter tests use mocked HTTP requests.
+Cloud clip speech-to-text uses Groq Whisper, then faster-whisper on the laptop. Command and
+vision model names are set in `configs/app.yaml`. Adapter tests use mocked HTTP requests.
 
 | Command | Details | Asks for a "yes" first? |
 |---|---|---|
@@ -532,10 +536,14 @@ typed commands. Adapter tests use mocked HTTP requests.
 | `forget` | `name`, `confirmed` | **Yes** |
 | `ask_about_view` | `question` (≤ 300 characters) | No |
 
-`ask_about_view` takes the latest picture from the headset stream, shrinks it and removes its metadata, and sends one picture plus the question to the cloud vision model, which gets **no tools**. Its answer is only shown and spoken.
+`ask_about_view` uses the latest valid picture from the headset stream. The brain holds it in
+memory until a new picture arrives or the headset disconnects. It shrinks the longest side
+to at most 1024 pixels and removes metadata by encoding a fresh JPEG. An explicit ask can
+send the question and JPEG at most once every three seconds. The same picture can go to
+Groq if Gemini is unavailable within the eight-second answer window. Vision providers get
+**no tools**. The brain shows and speaks the answer. The ask creates no files or database rows.
 
-Task 309 is pending. Task 308 recognises `ask_about_view` and `did_i` and returns the
-"not yet" replies listed below. Task 310 will check up-close events.
+Task 310 will check up-close events for `did_i`.
 
 For voice or typing, `forget` asks before deleting. Within 30 seconds, the rules accept `yes`,
 `yes please`, `yes delete it`, `yes, delete it` or `confirm` as a clear yes. The rules check
@@ -549,8 +557,8 @@ the wearer to the memory page.
 and "stop" work while collecting or preparing, with no delete confirmation pending.
 The cancel rule can run while another command is still being understood.
 
-For memory questions, a usable cloud language model gets the question and only the names and
-local dates or times from the matching sightings. `where_last_seen` sends the name, date and time
+For memory questions, both providers get the same fields when called. They get the question
+and only the names and local dates or times from the matching sightings. `where_last_seen` sends the name, date and time
 of the last sighting. `who_did_i_see` sends each matching person's name and the times they were
 first and last seen in the requested period. The cloud gets no local answer sentence, nearby
 names, snapshots or URLs. The app uses the local sentence when the cloud is unavailable or
@@ -576,7 +584,7 @@ command in `heard` on the headset socket. Logs contain no transcript text.
 | Typed message | ≤ 500 characters |
 | Video upload | ≤ 200 MB, ≤ 2 minutes |
 | Ask about what I see | ≤ 1 every 3 s; question ≤ 300 characters; picture ≤ 1024 px; answer timeout 8 s |
-| Cloud language model | Timeout 5 s, then the simple rules |
+| Cloud language model | 5 s across Groq and Gemini, then the word rules or a local memory answer |
 | Cloud speech-to-text | Timeout 5 s, then faster-whisper on the laptop |
 | Headset connections | 1 (a second one is refused); audience pages ≤ 3 |
 | Live connection check | The brain sends a ping (a small "are you there?" message) every 2 s and closes the connection if no answer comes within 2 s. It closes it at once, without waiting for a secure goodbye that a lost phone cannot send. In a test on one laptop, this freed a frozen headset's place in 4 s instead of 34 s. Not tested on a phone yet |
@@ -605,8 +613,8 @@ The laptop model runs in English with one guess per word to be faster.
 `GET /api/health` reports whether the laptop clip model is configured. The live worker reports
 its readiness over `/ws/glasses`.
 
-In task 308, the 5 s timeout applies to each cloud call. A memory answer uses the local
-sentence if its cloud call fails or times out.
+Command picking and memory answering each get a separate 5-second window. A memory
+question uses the local sentence when the provider chain fails or times out.
 
 #### Local voice worker
 
@@ -628,8 +636,10 @@ A wake or tap sends `listening` so the phone can interrupt its own speech.
 
 The worker discards background speech and keeps audio in memory. Qwen proposes one fixed
 command from the text. The brain checks the proposal and uses the rules if needed. Memory
-answers use the existing local templates. Deleting still requires a spoken yes. Each command
-gets one database log row and one terminal line with the stage durations in milliseconds.
+answers use the existing local templates. An explicit Ask about what I see can send the
+question text and one picture to the vision providers when the cloud switch is on. Deleting
+still requires a spoken yes. Commands other than asks get one database log row. The terminal
+shows the stage durations in milliseconds.
 
 ##### Local voice models
 
@@ -842,7 +852,8 @@ The look is [Decision 22 (helmet look and one-scan connect)](design.md#decisions
 | Where, found / never | "Last seen at 08:12 near the laptop." / "I haven't seen your passport yet." |
 | Did I, found / not | "I saw your medicine held up close at 08:14." / "I didn't see your medicine held up close today." |
 | Did I (task 310 pending) | "I can't answer that yet." |
-| Ask about what I see (task 309 pending) | "I can't do that yet." |
+| Ask with no live picture | "I can't see anything yet." |
+| Asking again within three seconds | "One moment, I'm still looking." |
 | Who | "Today you saw Omar at 10:05 and Sara at 13:40." |
 | Who (task 308, most recent first) | "Today you saw Sara at 13:40 and Omar at 10:05." |
 | Nobody seen | "I haven't seen anyone you taught me today." |
@@ -852,7 +863,7 @@ The look is [Decision 22 (helmet look and one-scan connect)](design.md#decisions
 | Forget cancelled / forget everything | "OK, nothing was deleted." / "Use the memory page for that." |
 | Speech unavailable / no words recognised | "I can't understand speech right now. You can type instead." / "Sorry, I didn't catch that." |
 | Not understood | "Sorry, I can: learn something, remind you, find something, tell you who you saw, check if you did something, list reminders, forget, or answer a question about what you see." |
-| Cloud off / unreachable / blocked | "Cloud answers are off." / "I can't reach the cloud right now." / "I can't send this view right now." |
+| Ask with cloud off, unavailable or timed out | "I can't reach the cloud right now." |
 | Cloud off or unreachable (task 308) | Use the word rules and local memory replies. |
 
 Every spoken reply is also shown as text.
@@ -864,9 +875,8 @@ What leaves the laptop, and what never does:
 | Data | Leaves the laptop? | Protection |
 |---|---|---|
 | Camera pictures | The live stream: no. One picture (not blurred) on an explicit ask | Secure WebSocket, pairing; event snapshots kept 7 days; teaching close-ups kept until the item is forgotten ([Decision 20](design.md#decisions)) |
-| Camera pictures in task 308 | Sending one picture to the cloud on an explicit ask waits for task 309. | |
 | Audio | To cloud speech-to-text, only when cloud is on | Deleted on the laptop right after it becomes text; faster-whisper when cloud is off |
-| Task 409 stream and command text | No | The worker keeps audio in memory and discards background speech. The headset gets the recognised command. Terminal output gives timings. |
+| Task 409 stream and command text | The question text from an explicit view ask can go with its picture | The worker keeps audio and other commands local. The headset gets the recognised command. Terminal output gives timings. |
 | Audio in task 308 | Only to Groq's `whisper-large-v3-turbo` when the switch is on and the client is usable. | Temporary audio is deleted after the request, even on failure. The laptop backup needs its local faster-whisper model. |
 | Command text | To the cloud language model, only when cloud is on | The text and the command list; provider terms read first |
 | Command text in task 308 | The switch must be on and the language model must be usable. | Transcripts stay out of logs. |
@@ -883,7 +893,7 @@ What leaves the laptop, and what never does:
 | The cloud vision model has no tools | `ask-question` | Test with a fake provider |
 | Cloud switch and working offline | `ask-cloud-switch` | Test |
 | API key only from `.env`, never logged; secret scan | `privacy-nothing-in-git` | Secret scan in CI |
-| Task 308 reads `ZEN_CLOUD_API_KEY` from the environment first, then the git-ignored `.env` with `python-dotenv`. `make setup` installs the optional `voice` group. For the key, startup prints only `cloud key: set` or `cloud key: not set`. | `privacy-nothing-in-git` | Key-handling tests |
+| Groq uses `ZEN_CLOUD_API_KEY` and Gemini uses `GEMINI_API_KEY`. The brain checks the environment first, then the git-ignored `.env`. Startup reports whether a cloud key is set. | `privacy-nothing-in-git` | Key-handling tests |
 | A face is learned only when the wearer names it | `faces-learn-on-naming` | Test |
 | Strangers never named, and nothing stored about them (they may appear in the background of a snapshot, [Decision 19](design.md#decisions), or of a teaching close-up, [Decision 20](design.md#decisions)) | `faces-strangers-unknown` | Test |
 | Forget deletes what Decision 22 lists, and says what may remain | `forget-delete-all` | One full test: database, files, live results, model switch and restart |

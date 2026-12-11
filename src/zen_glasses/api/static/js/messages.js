@@ -121,6 +121,7 @@
  * @typedef {object} Cloud
  * @property {"cloud"} type
  * @property {"sending" | "idle" | "unavailable"} state
+ * @property {string | null} [jpeg_b64] - The exact JPEG sent for an ask. Audience only.
  */
 
 /**

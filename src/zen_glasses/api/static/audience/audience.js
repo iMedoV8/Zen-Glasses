@@ -33,6 +33,9 @@ let lastPicture = -Infinity;
 let fps = 0;
 let latency = NaN;
 let cloudOn = null;
+let cloudState = null;
+let askPicture = null;
+let askPictureTimer;
 let newestPreview = null;
 let shownFrameId = null;
 let paintQueued = false;
@@ -308,11 +311,30 @@ function showTeaching(message) {
   }
 }
 
-function say(lead, reply) {
+function say(lead, reply, source) {
+  if (source !== "cloud_vision" && cloudState !== "sending") clearAskPicture();
+  if (source === "cloud_vision" || source === "cloud_language") lead += " · cloud model (pretrained)";
   const block = el("div", "mc-said-entry");
   block.append(el("p", "mc-said-lead", lead), el("p", "mc-said-reply", reply));
   ui.said.replaceChildren(block);
+  if (askPicture) ui.said.append(askPicture);
   setText(ui.status, `${lead} ${reply}`);
+}
+
+function clearAskPicture() {
+  window.clearTimeout(askPictureTimer);
+  askPicture?.remove();
+  askPicture = null;
+}
+
+function showAskPicture(jpeg) {
+  if (typeof jpeg !== "string" || !/^[A-Za-z0-9+/=]+$/.test(jpeg)) return;
+  clearAskPicture();
+  askPicture = el("img", "mc-ask-picture");
+  askPicture.alt = "Picture sent to the cloud";
+  askPicture.src = `data:image/jpeg;base64,${jpeg}`;
+  say("Zen", "Sending to cloud…");
+  askPictureTimer = window.setTimeout(clearAskPicture, 20000);
 }
 
 ui.form.addEventListener("submit", async (event) => {
@@ -323,7 +345,7 @@ ui.form.addEventListener("submit", async (event) => {
   say(`You · typed “${text}”`, "…");
   try {
     const answer = await (await request("/api/assistant/chat", { method: "POST", json: { text } })).json();
-    say(`You · typed “${text}”`, `Zen · ${answer.reply}`);
+    say(`You · typed “${text}”`, `Zen · ${answer.reply}`, answer.source);
     refreshMemory();
   } catch (error) {
     say(`You · typed “${text}”`, error instanceof BrainError ? error.message : "The brain did not answer.");
@@ -365,7 +387,10 @@ for (const button of slotButtons) {
 function showCloud() {
   ui.cloud.setAttribute("aria-pressed", String(cloudOn === true));
   ui.cloud.dataset.state = cloudOn === null ? "unknown" : cloudOn ? "on" : "off";
-  ui.cloudText.textContent = cloudOn === false ? "Cloud off" : cloudOn ? "Cloud on" : "Cloud";
+  ui.cloudText.textContent = cloudState === "sending" ? "Sending to cloud"
+    : cloudOn === false ? "Cloud off"
+    : cloudState === "unavailable" ? "Cloud unavailable"
+    : cloudOn ? "Cloud on" : "Cloud";
 }
 
 ui.cloud.addEventListener("click", async () => {
@@ -373,6 +398,8 @@ ui.cloud.addEventListener("click", async () => {
   try {
     await request("/api/settings/cloud", { method: "PUT", json: { cloud_enabled: next } });
     cloudOn = next;
+    cloudState = null;
+    if (!next) clearAskPicture();
   } catch (error) {
     setText(ui.status, error.message);
   }
@@ -469,6 +496,9 @@ const live = new LiveConnection("/ws/audience", {
     shownFrameId = null;
     detectionsByFrame.clear();
     drawBoxes([]);
+    clearAskPicture();
+    cloudState = null;
+    showCloud();
   },
   changed() {},
   message(message) {
@@ -491,15 +521,21 @@ const live = new LiveConnection("/ws/audience", {
     } else if (message.type === "enrolment") {
       showTeaching(message);
     } else if (message.type === "assistant") {
-      say("Zen", message.reply);
+      say("Zen", message.reply, message.source);
       refreshMemory();
     } else if (message.type === "reminder") {
       if (message.trigger?.id && message.trigger?.name) names.set(message.trigger.id, message.trigger.name);
       say(`Reminder · ${message.trigger?.name ?? ""}`, message.text);
       refreshMemory();
     } else if (message.type === "cloud") {
-      if (message.state === "unavailable") cloudOn = false;
-      else if (cloudOn === null) cloudOn = true;
+      cloudState = message.state;
+      if (cloudState === "unavailable") clearAskPicture();
+      if (cloudState === "sending") {
+        cloudOn = true;
+        showAskPicture(message.jpeg_b64);
+      } else if (cloudOn === null) {
+        cloudOn = cloudState !== "unavailable";
+      }
       showCloud();
     }
   },

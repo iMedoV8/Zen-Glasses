@@ -157,6 +157,28 @@ function expectPair(screen, frame) {
   assert.equal(screen.node("boxes").children[0].children[0].children[0].textContent, `frame ${frame}`, "visible box");
 }
 
+test("clears the ask picture as soon as the cloud becomes unavailable", async () => {
+  const screen = await page();
+  screen.message({ type: "cloud", state: "sending", jpeg_b64: "/9j/4AAQ" });
+  assert.equal(screen.node("said").children[1].src, "data:image/jpeg;base64,/9j/4AAQ");
+  screen.message({ type: "cloud", state: "unavailable" });
+  assert.equal(screen.node("said").children.length, 1);
+  screen.message({ type: "assistant", reply: "I can't reach the cloud right now." });
+  assert.equal(screen.node("said").children.length, 1);
+});
+
+test("keeps the ask picture during sending and clears it on a later non-vision reply", async () => {
+  const screen = await page();
+  screen.message({ type: "cloud", state: "sending", jpeg_b64: "/9j/4AAQ" });
+  screen.message({ type: "assistant", reply: "One moment, I'm still looking." });
+  assert.equal(screen.node("said").children[1].src, "data:image/jpeg;base64,/9j/4AAQ");
+  screen.message({ type: "cloud", state: "idle" });
+  screen.message({ type: "assistant", source: "cloud_vision", reply: "It looks like a sign." });
+  assert.equal(screen.node("said").children[1].src, "data:image/jpeg;base64,/9j/4AAQ");
+  screen.message({ type: "assistant", source: "cloud_language", reply: "Last seen at 08:12." });
+  assert.equal(screen.node("said").children.length, 1);
+});
+
 async function decode(screen, frame) {
   screen.images.find((image) => image.src.endsWith(`TEST${frame}`))?.decoding.resolve();
   await settle();
