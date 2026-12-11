@@ -69,6 +69,7 @@ src/zen_glasses/
     └── static/        # the pages: headset/, audience/, memory/, pair/ (plain HTML, CSS, JavaScript; headset has a web manifest)
 configs/               # one YAML per training rung; app.yaml for the brain
 notebooks/             # Kaggle and Colab notebooks: timing.ipynb, train_rung.ipynb (committed without outputs)
+study/training-notebooks/ # code-by-code walkthrough of the training code, notebooks 00–12
 app/app.py             # Streamlit lab app (from the prototype), for training only
 tests/                 # tests, plus test_repo_hygiene.py
 ```

@@ -15,6 +15,48 @@
         "true"
       ],
       "port": 8501
+    },
+    {
+      "name": "helmet-harness",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8765",
+        "--bind",
+        "127.0.0.1",
+        "--directory",
+        "/private/tmp/claude-501/-Users-imedo-Projects-IntroAiProject/addd6227-4ecb-466e-8423-11362489920e/scratchpad/helmet-harness"
+      ],
+      "port": 8765
+    },
+    {
+      "name": "deck-sampler",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8766",
+        "--bind",
+        "127.0.0.1",
+        "--directory",
+        "/Users/imedo/Projects/IntroAiProject/presentation/sampler"
+      ],
+      "port": 8766
+    },
+    {
+      "name": "zen-deck",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8767",
+        "--bind",
+        "127.0.0.1",
+        "--directory",
+        "/Users/imedo/Projects/IntroAiProject/presentation"
+      ],
+      "port": 8767
     }
   ]
 }
