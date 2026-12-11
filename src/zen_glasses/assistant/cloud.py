@@ -299,12 +299,14 @@ class FallbackCloud:
     def _try(self, call: Callable[[CloudClient, float], Result], timeout: float) -> Result:
         if not self.primary.has_key:
             return call(self.secondary, timeout)
+        if not self.secondary.has_key:
+            return call(self.primary, timeout)
         deadline = monotonic() + timeout
         try:
-            return call(self.primary, timeout)
+            return call(self.primary, timeout * 0.6)
         except CloudUnavailable:
             remaining = deadline - monotonic()
-            if not self.secondary.has_key or remaining <= 0:
+            if remaining < 0.5:
                 raise
         return call(self.secondary, remaining)
 

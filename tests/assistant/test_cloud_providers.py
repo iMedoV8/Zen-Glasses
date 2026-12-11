@@ -99,6 +99,7 @@ def test_voice_fallback_parser_groq_gemini_rules(tmp_path, monkeypatch, gemini_o
     async def run(store):
         providers = cloud.make_clouds(load_settings(), KEY, "another-fake-key")
         async with _assistant(store, providers.commands, []) as assistant:
+            assistant.cloud_timeout = 5.0
             reply = await assistant.handle_text("list reminders")
             assert reply.path == ("cloud" if gemini_ok else "rules")
             assert reply.reply == "You have no reminders."
@@ -115,6 +116,53 @@ def test_ask_memory_context_fallback_sends_the_same_records():
     chain = cloud.FallbackCloud(first, second)
     assert chain.answer_memory("Where are my keys?", records, 5.0) == "Last seen at 08:12."
     assert first.calls[0][:3] == second.calls[0][:3] == ("answer_memory", "Where are my keys?", records)
+
+
+@pytest.mark.parametrize(
+    ("method", "args", "budget", "answer"),
+    [
+        ("describe_picture", (QUESTION, PICTURE), 8.0, "A sign."),
+        ("pick_command", ("list reminders", TOOL_SCHEMAS), 5.0, {"tool": "list_reminders"}),
+    ],
+)
+def test_cloud_fallback_slow_primary_leaves_time_for_secondary(monkeypatch, method, args, budget, answer):
+    now = [10.0]
+    monkeypatch.setattr(cloud, "monotonic", lambda: now[0])
+    first = cloud.FakeCloud()
+    second = cloud.FakeCloud(answer="A sign.", command={"tool": "list_reminders"})
+    secondary_call = getattr(second, method)
+
+    def times_out(*args):
+        now[0] += args[-1]
+        raise cloud.CloudUnavailable
+
+    def answers(*args):
+        assert args[-1] >= 1.0
+        now[0] += 1.0
+        return secondary_call(*args)
+
+    monkeypatch.setattr(first, method, times_out)
+    monkeypatch.setattr(second, method, answers)
+    chain = cloud.FallbackCloud(first, second)
+    assert getattr(chain, method)(*args, budget) == answer
+    assert second.calls[0][-1] == pytest.approx(budget * 0.4)
+    assert now[0] < 10.0 + budget
+
+
+def test_ask_question_fallback_skips_secondary_with_under_half_a_second(monkeypatch):
+    now = [10.0]
+    monkeypatch.setattr(cloud, "monotonic", lambda: now[0])
+    first = cloud.FakeCloud()
+    second = cloud.FakeCloud(answer="A sign.")
+
+    def fails_after_most_of_the_deadline(*_):
+        now[0] += 7.75
+        raise cloud.CloudUnavailable
+
+    monkeypatch.setattr(first, "describe_picture", fails_after_most_of_the_deadline)
+    with pytest.raises(cloud.CloudUnavailable):
+        cloud.FallbackCloud(first, second).describe_picture(QUESTION, PICTURE, 8.0)
+    assert not second.calls
 
 
 def test_voice_speech_to_text_gemini_key_alone_keeps_clip_speech_local():

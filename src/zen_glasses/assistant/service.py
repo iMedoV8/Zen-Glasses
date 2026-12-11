@@ -118,6 +118,7 @@ class Assistant:
         self.push = push
         self.latest_jpeg: bytes | None = None
         self._last_ask = float("-inf")
+        self._ask_in_flight = False
         self._cloud_state: CloudState | None = None
         self._waiting: _WaitingForget | _WaitingAddViews | None = None
         self._turn = asyncio.Lock()
@@ -172,7 +173,7 @@ class Assistant:
     async def _understand(self, text: str) -> tuple[Command | None, CommandPath]:
         if await self._cloud_is_usable(self.cloud):
             raw = await self._call_cloud(self.cloud.pick_command, text, TOOL_SCHEMAS)
-            if (command := parse_command(raw)) is not None:
+            if (command := parse_command(raw)) is not None and not isinstance(command, AskAboutView):
                 return command, "cloud"
         return rules.parse(text), "rules"
 
@@ -183,9 +184,7 @@ class Assistant:
                 return replace(local, reply=answer, source="cloud_language", trained_by="pretrained")
         return local
 
-    async def _ask_about_view(self, question: str, arrived_at: float) -> Reply:
-        if arrived_at - self._last_ask < ASK_INTERVAL:
-            return Reply(_ASK_TOO_SOON)
+    async def _ask_about_view(self, question: str) -> Reply:
         if not await self._cloud_is_enabled():
             self._push_cloud_state("unavailable")
             return Reply(_CLOUD_UNAVAILABLE)
@@ -195,11 +194,14 @@ class Assistant:
         if not self.vision_cloud.has_key:
             self._push_cloud_state("unavailable")
             return Reply(_CLOUD_UNAVAILABLE)
-        self._last_ask = self.clock()
         try:
             jpeg = await asyncio.to_thread(prepare_picture, latest)
         except (OSError, ValueError, SyntaxError):
             return Reply("I can't see anything yet.")
+        if not await self._cloud_is_enabled():
+            self._push_cloud_state("unavailable")
+            return Reply(_CLOUD_UNAVAILABLE)
+        self._last_ask = self.clock()
         answer = await self._call_cloud(
             self._describe_picture, question, jpeg, timeout=ASK_TIMEOUT, jpeg=jpeg
         )
@@ -270,12 +272,17 @@ class Assistant:
 
         parsed = rules.parse(text)
         ask = parsed if isinstance(parsed, AskAboutView) else None
-        if ask is not None and arrived_at - self._last_ask < ASK_INTERVAL:
-            return self._publish_reply(Reply(_ASK_TOO_SOON), ask.tool, "rules")
-        async with self._turn:
-            return await self._handle_text(
-                text, arrived_at, ask=ask, local_voice=local_voice, proposed=command
-            )
+        if ask is not None:
+            if self._ask_in_flight or arrived_at - self._last_ask < ASK_INTERVAL:
+                self._waiting = None
+                return self._publish_reply(Reply(_ASK_TOO_SOON), ask.tool, "rules")
+            self._ask_in_flight = True
+        try:
+            async with self._turn:
+                return await self._handle_text(text, ask=ask, local_voice=local_voice, proposed=command)
+        finally:
+            if ask is not None:
+                self._ask_in_flight = False
 
     async def handle_wake_audio(self, audio: Path) -> Reply | None:
         local = self.speech.local
@@ -307,7 +314,6 @@ class Assistant:
     async def _handle_text(
         self,
         text: str,
-        arrived_at: float,
         *,
         ask: AskAboutView | None = None,
         local_voice: bool = False,
@@ -326,9 +332,11 @@ class Assistant:
                 reply, ok = await self._confirm_forget(waiting, answer)
             elif ask is not None:
                 name, path = ask.tool, "rules"
-                reply = await self._ask_about_view(ask.question, arrived_at)
+                reply = await self._ask_about_view(ask.question)
             else:
                 if local_voice:
+                    if isinstance(proposed, AskAboutView):
+                        proposed = None
                     command, path = (
                         (proposed, "local") if proposed is not None else (rules.parse(text), "rules")
                     )

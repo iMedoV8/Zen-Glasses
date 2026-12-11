@@ -312,6 +312,7 @@ function showTeaching(message) {
 }
 
 function say(lead, reply, source) {
+  if (source !== "cloud_vision" && cloudState !== "sending") clearAskPicture();
   if (source === "cloud_vision" || source === "cloud_language") lead += " · cloud model (pretrained)";
   const block = el("div", "mc-said-entry");
   block.append(el("p", "mc-said-lead", lead), el("p", "mc-said-reply", reply));
@@ -520,7 +521,6 @@ const live = new LiveConnection("/ws/audience", {
     } else if (message.type === "enrolment") {
       showTeaching(message);
     } else if (message.type === "assistant") {
-      if (message.source !== "cloud_vision" && cloudState === "idle") clearAskPicture();
       say("Zen", message.reply, message.source);
       refreshMemory();
     } else if (message.type === "reminder") {
@@ -529,6 +529,7 @@ const live = new LiveConnection("/ws/audience", {
       refreshMemory();
     } else if (message.type === "cloud") {
       cloudState = message.state;
+      if (cloudState === "unavailable") clearAskPicture();
       if (cloudState === "sending") {
         cloudOn = true;
         showAskPicture(message.jpeg_b64);

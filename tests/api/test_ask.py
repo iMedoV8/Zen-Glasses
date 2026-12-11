@@ -8,6 +8,7 @@ import httpx
 import pytest
 from PIL import Image
 from test_assistant_cloud import _chat, _switch
+from test_live_forget import _save_sighting
 from test_recognition import Socket
 
 from zen_glasses.api.app import create_app
@@ -23,14 +24,16 @@ CLOUD_UNAVAILABLE = "I can't reach the cloud right now."
 
 
 @asynccontextmanager
-async def _brain(tmp_path, vision, *, enabled=True):
+async def _brain(tmp_path, vision, *, enabled=True, commands=None):
     codes = []
     pairing = Pairing(announce=codes.append)
     settings = load_settings().model_copy(
         update={"cloud_enabled": enabled, "detections": "real", "voice_stack": "clips"}
     )
     with MemoryStore(tmp_path) as store:
-        app = create_app(settings, pairing, store=store, clouds=CloudClients(NoCloud(), NoCloud(), vision))
+        app = create_app(
+            settings, pairing, store=store, clouds=CloudClients(NoCloud(), commands or NoCloud(), vision)
+        )
         token = pairing.pair(codes[0])
         transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 12345))
         async with (
@@ -128,6 +131,56 @@ def test_ask_cloud_switch_off(tmp_path, has_frame):
     asyncio.run(run())
 
 
+def test_ask_cloud_switch_off_during_picture_preparation(tmp_path, monkeypatch):
+    async def run():
+        fake = FakeCloud(answer=ANSWER)
+        prepare = service.prepare_picture
+        started, release = Event(), Event()
+
+        def prepare_after_switch(jpeg):
+            started.set()
+            assert release.wait(3)
+            return prepare(jpeg)
+
+        monkeypatch.setattr(service, "prepare_picture", prepare_after_switch)
+        async with _brain(tmp_path, fake) as (client, headset, app, token, _):
+            async with Socket(app, token, "audience") as audience:
+                await _picture(headset)
+                ask = asyncio.create_task(_chat(client, QUESTION))
+                try:
+                    assert await asyncio.to_thread(started.wait, 2)
+                    await _switch(client, False)
+                finally:
+                    release.set()
+                    reply = await ask
+                assert reply["reply"] == CLOUD_UNAVAILABLE
+                assert not fake.calls
+                assert await audience.receive() == {"type": "cloud", "state": "unavailable"}
+
+    asyncio.run(run())
+
+
+def test_ask_one_picture_prepare_error_does_not_start_cooldown(tmp_path, monkeypatch):
+    async def run():
+        fake = FakeCloud(answer=ANSWER)
+        prepare = service.prepare_picture
+
+        def broken_picture(_):
+            raise OSError("synthetic decode failure")
+
+        async with _brain(tmp_path, fake) as (client, headset, app, _, _):
+            app.state.assistant.clock = lambda: 10.0
+            await _picture(headset)
+            monkeypatch.setattr(service, "prepare_picture", broken_picture)
+            assert (await _chat(client, QUESTION))["reply"] == "I can't see anything yet."
+            assert not fake.calls
+            monkeypatch.setattr(service, "prepare_picture", prepare)
+            assert (await _chat(client, QUESTION))["reply"] == ANSWER
+            assert len(fake.calls) == 1
+
+    asyncio.run(run())
+
+
 def test_ask_question_rate_limit(tmp_path):
     async def run():
         fake = FakeCloud(answer=ANSWER)
@@ -146,7 +199,8 @@ def test_ask_question_rate_limit(tmp_path):
     asyncio.run(run())
 
 
-def test_ask_question_rate_limit_while_first_is_sending(tmp_path, monkeypatch):
+@pytest.mark.parametrize("elapsed", [0.0, 4.0])
+def test_ask_question_rate_limit_while_first_is_sending(tmp_path, monkeypatch, elapsed):
     async def run():
         fake = FakeCloud(answer=ANSWER)
         describe = fake.describe_picture
@@ -158,17 +212,93 @@ def test_ask_question_rate_limit_while_first_is_sending(tmp_path, monkeypatch):
             return describe(*args)
 
         monkeypatch.setattr(fake, "describe_picture", wait_for_release)
-        async with _brain(tmp_path, fake) as (client, headset, _, _, _):
+        async with _brain(tmp_path, fake) as (client, headset, app, _, _):
+            when = [10.0]
+            app.state.assistant.clock = lambda: when[0]
             await _picture(headset)
             first = asyncio.create_task(_chat(client, QUESTION))
             try:
                 assert await asyncio.to_thread(started.wait, 2)
+                when[0] += elapsed
                 second = await asyncio.wait_for(_chat(client, "Read this"), 0.5)
                 assert second["reply"] == "One moment, I'm still looking."
             finally:
                 release.set()
                 assert (await first)["reply"] == ANSWER
             assert len(fake.calls) == 1
+
+    asyncio.run(run())
+
+
+def test_ask_question_rate_limit_while_first_is_preparing(tmp_path, monkeypatch):
+    async def run():
+        fake = FakeCloud(answer=ANSWER)
+        prepare = service.prepare_picture
+        started, release = Event(), Event()
+
+        def prepare_when_released(jpeg):
+            started.set()
+            assert release.wait(3)
+            return prepare(jpeg)
+
+        monkeypatch.setattr(service, "prepare_picture", prepare_when_released)
+        async with _brain(tmp_path, fake) as (client, headset, app, _, _):
+            when = [10.0]
+            app.state.assistant.clock = lambda: when[0]
+            await _picture(headset)
+            first = asyncio.create_task(_chat(client, QUESTION))
+            try:
+                assert await asyncio.to_thread(started.wait, 2)
+                when[0] += 4.0
+                second = await asyncio.wait_for(_chat(client, "Read this"), 0.5)
+                assert second["reply"] == "One moment, I'm still looking."
+                assert not fake.calls
+            finally:
+                release.set()
+                assert (await first)["reply"] == ANSWER
+            assert len(fake.calls) == 1
+
+    asyncio.run(run())
+
+
+def test_ask_question_rate_limit_clears_waiting_confirmation(tmp_path):
+    async def run():
+        fake = FakeCloud(answer=ANSWER)
+        async with _brain(tmp_path, fake) as (client, headset, app, _, store):
+            app.state.assistant.clock = lambda: 10.0
+            bottle = store.add_entity("Bottle", "item")
+            await _picture(headset)
+            assert (await _chat(client, QUESTION))["reply"] == ANSWER
+            assert (await _chat(client, "Forget my bottle"))["confirm"]
+            assert (await _chat(client, QUESTION))["reply"] == "One moment, I'm still looking."
+            await _chat(client, "yes")
+            assert store.get_entity(bottle.id) == bottle
+            assert len(fake.calls) == 1
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("local_voice", [False, True], ids=["cloud", "streamed"])
+def test_ask_question_non_ask_model_proposal_falls_back_to_rules(tmp_path, local_voice):
+    async def run():
+        vision = FakeCloud(answer=ANSWER)
+        invented = {"tool": "ask_about_view", "question": QUESTION}
+        commands = FakeCloud(command=invented)
+        async with _brain(tmp_path, vision, commands=commands) as (client, headset, app, _, store):
+            bottle = store.add_entity("Bottle", "item")
+            _save_sighting(store, bottle)
+            await _picture(headset)
+            phrase = "where is my bottle"
+            if local_voice:
+                reply = await app.state.assistant.handle_voice_command(phrase, invented)
+                actual = (reply.command, reply.path, reply.reply)
+                assert not commands.calls
+            else:
+                reply = await _chat(client, phrase)
+                actual = (reply["command"], reply["path"], reply["reply"])
+                assert commands.calls[0][0] == "pick_command"
+            assert actual == ("where_last_seen", "rules", store.last_seen(bottle.id).answer)
+            assert not vision.calls
 
     asyncio.run(run())
 
@@ -182,7 +312,8 @@ def test_ask_question_fallback(tmp_path):
             assert (await _chat(client, QUESTION))["reply"] == ANSWER
             (first_call,), (second_call,) = first.calls, second.calls
             assert first_call[:3] == second_call[:3]
-            assert 0 < second_call[3] <= first_call[3] == 8.0
+            assert first_call[3] == pytest.approx(4.8)
+            assert 0.5 <= second_call[3] <= 8.0
 
     asyncio.run(run())
 
