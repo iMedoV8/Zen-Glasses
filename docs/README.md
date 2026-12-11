@@ -242,6 +242,8 @@ The real rungs run in a free GPU notebook ([Decision 11](design.md#decisions)). 
 
 Only SOP's training and validation pictures (and later CORe50's training and check sessions and the filtered backgrounds) go to a notebook, never SOP's test pictures, CORe50's test sessions, PODS, faces, voices or headset clips. Do not run `uv sync` in a notebook: on Linux it installs the CPU-only PyTorch that CI uses, and the run would ignore the GPU. The notebook installs our package on top of its own GPU PyTorch instead.
 
+For a code-by-code learning walkthrough, start with [`study/training-notebooks/00_start_here.ipynb`](../study/training-notebooks/00_start_here.ipynb), then read notebooks 01–12 in order. These explain the training code; they are separate from the Kaggle and Colab run notebooks above.
+
 ### Training on the Legion laptop (NVIDIA GPU)
 
 The team lead's Legion laptop (6 GB of GPU memory, 32 GB of memory) can run the rungs that train the last 2 blocks, and rung 0. Rung 6's full and LoRA variants may not fit in 6 GB; run those in a notebook rather than shrinking the batch, so the rungs stay comparable.
