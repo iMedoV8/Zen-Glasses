@@ -60,6 +60,7 @@ class BrainSettings(BaseModel):
     data_dir: str = Field(default="data", min_length=1)
     face_threshold: float = Field(default=0.363, gt=0, le=1, allow_inf_nan=False)
     cloud_enabled: bool = True
+    video_search: bool = False
     connect_address: str | None = None
     connect_hostname: str | None = None
 

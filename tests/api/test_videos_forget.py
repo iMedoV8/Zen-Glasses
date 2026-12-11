@@ -293,7 +293,9 @@ def test_forget_by_name_everything_includes_video(tmp_path, make_brain, monkeypa
                 )
 
     async def restart(brain, store, job_id):
-        settings = load_settings().model_copy(update={"detections": "real", "data_dir": str(tmp_path)})
+        settings = load_settings().model_copy(
+            update={"detections": "real", "data_dir": str(tmp_path), "video_search": True}
+        )
         brain.app = app_module.create_app(settings, brain.app.state.pairing, store=store)
         async with brain.lifespan(), brain.client() as client:
             empty(store)
@@ -703,3 +705,25 @@ def test_forget_works_when_video_service_did_not_start(tmp_path, make_brain):
 
     with MemoryStore(tmp_path) as store:
         asyncio.run(run(*make_brain(store, loader=failed_load)))
+
+
+def test_forget_works_when_video_search_is_off(tmp_path, make_brain, monkeypatch):
+    monkeypatch.delenv("ZEN_VIDEO_SEARCH", raising=False)
+
+    def must_not_load(_pipeline):
+        pytest.fail("Video model loader ran while video_search is off")
+
+    async def run(brain, service):
+        other = brain.store.add_entity("Test cable", "item")
+        async with brain.lifespan(), brain.client() as client:
+            assert brain.app.state.video_jobs is None
+            first = await client.delete(forget_item(other.id))
+            assert first.status_code == 200 and first.json()["status"] == "finished"
+            assert brain.store.get_entity(other.id) is None
+            everything = await client.post(FORGET_ALL)
+            assert everything.status_code == 200 and everything.json()["status"] == "finished"
+            assert service.version == 2 and brain.pipeline.detector.words == []
+            assert not video_rows(brain.store) and saved_files(tmp_path) == []
+
+    with MemoryStore(tmp_path) as store:
+        asyncio.run(run(*make_brain(store, loader=must_not_load, video_search=False)))

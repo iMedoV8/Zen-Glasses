@@ -45,6 +45,7 @@ from zen_glasses.memory.store import MemoryStore
 from zen_glasses.perception.matcher import ModelSlot
 from zen_glasses.perception.pipeline import ModelNotReady, PerceptionPipeline
 from zen_glasses.video.models import VideoModels
+from zen_glasses.video.uploads import remove_leftover_uploads
 
 logger = logging.getLogger(__name__)
 
@@ -167,12 +168,21 @@ def create_app(
                     except Exception as exc:
                         logger.error("Face fingerprint restoration failed: %s", type(exc).__name__)
             if memory is not None and store.is_open:
-                try:
-                    app.state.video_jobs = await asyncio.to_thread(
-                        start_video, memory, pipeline, teaching, video_model_loader
-                    )
-                except Exception as exc:
-                    logger.error("Video could not start: %s", type(exc).__name__)
+                if settings.video_search:
+                    try:
+                        app.state.video_jobs = await asyncio.to_thread(
+                            start_video, memory, pipeline, teaching, video_model_loader
+                        )
+                    except Exception as exc:
+                        logger.error("Video could not start: %s", type(exc).__name__)
+                else:
+                    # With video search off, still delete any upload an earlier run left behind.
+                    try:
+                        await asyncio.to_thread(
+                            remove_leftover_uploads, store._snapshots._root.with_name("videos")
+                        )
+                    except Exception as exc:
+                        logger.error("Old video uploads could not be removed: %s", type(exc).__name__)
             await voice.start()
             yield
         finally:
@@ -323,7 +333,8 @@ def create_app(
     app.include_router(create_enrolment_router(teaching))
     app.include_router(create_forget_router(forget))
     app.include_router(create_assistant_router(assistant, uploads))
-    app.include_router(create_video_router(pipeline))
+    if settings.video_search:
+        app.include_router(create_video_router(pipeline))
     paired_socket = [Depends(check_connection), Depends(require_token)]
     app.include_router(
         create_live_router(settings, pipeline, memory, teaching, reminders, forget, assistant, voice),

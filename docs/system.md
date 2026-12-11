@@ -145,7 +145,7 @@ class AskService:  # assistant/ask.py
 | `POST /api/assistant/chat` | A typed command → reply | `voice-push-to-talk`, `voice-fixed-commands` |
 | `POST /api/assistant/voice` | Recorded audio (webm/ogg/wav/m4a, ≤ 15 s, ≤ 2 MB) → reply | `voice-speech-to-text` |
 | `POST /api/assistant/listen` | Wake clip (WAV, ≤ 6 s, ≤ 2 MB) → wake status and a reply if there is a command. If local speech is missing or fails, returns `{"wake": false, "speech": "unavailable"}`. | `voice-wake-phrase`, `privacy-stays-on-laptop` |
-| `POST /api/videos` · `GET /api/videos/{id}` · `GET /api/videos/{id}/last-seen?entity_id` | Upload a video, check progress, ask where an item was | `video-last-seen`, `security-upload-checks` |
+| `POST /api/videos` · `GET /api/videos/{id}` · `GET /api/videos/{id}/last-seen?entity_id` | Upload a video, check progress, ask where an item was (off by default unless `video_search: true`) | `video-last-seen`, `security-upload-checks` |
 | `GET /api/snapshots/{date}/{file}` | A snapshot picture | `where-last-seen` |
 | `GET /api/settings` · `PUT /api/settings/object-model` | Read settings; switch trained/untrained | `mine-model-switch` |
 | `PUT /api/settings/cloud` | Turn cloud use on or off | `ask-cloud-switch` |

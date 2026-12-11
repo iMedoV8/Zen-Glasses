@@ -214,3 +214,17 @@ def test_screen_connect_page_rejects_nonlocal_hostname(monkeypatch, hostname):
     monkeypatch.setenv("ZEN_CONNECT_HOSTNAME", hostname)
     with pytest.raises(ValueError, match="ZEN_CONNECT_HOSTNAME: .*local hostname"):
         load_settings()
+
+
+def test_privacy_no_video_stored_video_search_setting_defaults_off(monkeypatch):
+    from zen_glasses.config import APP_CONFIG, BrainSettings
+
+    monkeypatch.delenv("ZEN_VIDEO_SEARCH", raising=False)
+    assert BrainSettings.model_fields["video_search"].default is False
+    assert "video_search: false" in APP_CONFIG.read_text(encoding="utf-8")
+    assert load_settings().video_search is False
+    monkeypatch.setenv("ZEN_VIDEO_SEARCH", "true")
+    assert load_settings().video_search is True
+    monkeypatch.setenv("ZEN_VIDEO_SEARCH", "maybe")
+    with pytest.raises(ValueError, match="ZEN_VIDEO_SEARCH: expected true or false"):
+        load_settings()
