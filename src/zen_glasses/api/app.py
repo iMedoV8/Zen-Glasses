@@ -167,7 +167,7 @@ def create_app(
                         await asyncio.to_thread(restore_people, store, pipeline)
                     except Exception as exc:
                         logger.error("Face fingerprint restoration failed: %s", type(exc).__name__)
-            if memory is not None and store.is_open:
+            if settings.video_search and memory is not None and store.is_open:
                 try:
                     app.state.video_jobs = await asyncio.to_thread(
                         start_video, memory, pipeline, teaching, video_model_loader
@@ -326,7 +326,8 @@ def create_app(
     app.include_router(create_enrolment_router(teaching))
     app.include_router(create_forget_router(forget))
     app.include_router(create_assistant_router(assistant, uploads))
-    app.include_router(create_video_router(pipeline))
+    if settings.video_search:
+        app.include_router(create_video_router(pipeline))
     paired_socket = [Depends(check_connection), Depends(require_token)]
     app.include_router(
         create_live_router(settings, pipeline, memory, teaching, reminders, forget, assistant, voice),

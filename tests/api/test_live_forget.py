@@ -299,7 +299,9 @@ def test_forget_delete_all_teaching_save_cannot_restore_rows_galleries_or_result
             assert teaching.get(status.id) is None
             assert brain.store.get_entity_by_name(name) is None
             assert all(model.gallery.best_match([1, 0]) == (None, 0) for model in pipeline.models.values())
-            assert [entry.status for entry in seen] == ["collecting", "saving", "failed"]
+            statuses = [entry.status for entry in seen]
+            assert set(statuses[:-2]) == {"collecting"}
+            assert statuses[-2:] == ["saving", "failed"]
             final = seen[-1]
             assert (final.id, final.message, final.entity_id) == (status.id, FORGOTTEN, None)
             assert name not in repr(final)
@@ -498,6 +500,20 @@ def _confirmed_result(pipeline, update=None):
     return FrameResult(items, "synthetic", "us", update)
 
 
+def _is_collecting(message, enrolment_id):
+    return (
+        message["type"] == "enrolment" and message["id"] == enrolment_id and message["status"] == "collecting"
+    )
+
+
+async def _receive_after_collecting(socket, enrolment_id):
+    async with asyncio.timeout(3):
+        while True:
+            message = await socket.receive()
+            if not _is_collecting(message, enrolment_id):
+                return message
+
+
 @pytest.mark.parametrize("paused", ["recognition", "send_lock"])
 def test_forget_delete_all_older_picture_gets_one_empty_answer_but_can_teach_another_item(
     reminder_brain, monkeypatch, paused
@@ -566,13 +582,15 @@ def test_forget_delete_all_older_picture_gets_one_empty_answer_but_can_teach_ano
 
                 if paused == "send_lock":
                     assert (await headset.receive())["type"] == "enrolment"
-                answer = await headset.receive()
+                answer = await _receive_after_collecting(headset, status.id)
                 assert answer["type"] == "detections" and answer["frame_id"] == 1 and answer["items"] == []
                 await asyncio.wait_for(worker.job, 3)
-                assert headset.outgoing.empty()
-                # The initial enrolment notice is allowed on the audience, but no old picture.
+                # Only the unrelated item's teaching updates may accompany the empty answer.
                 assert (await page.receive())["type"] == "enrolment"
-                assert page.outgoing.empty()
+                for connection in (headset, page):
+                    while not connection.outgoing.empty():
+                        assert _is_collecting(await connection.receive(), status.id)
+                await asyncio.wrap_future(memory.submit(lambda: None))
                 assert brain.store.list_sightings() == []
                 assert brain.store.list_reminders() == [reminder]
                 assert reminders.engine._last_confirmed == {}
@@ -581,10 +599,12 @@ def test_forget_delete_all_older_picture_gets_one_empty_answer_but_can_teach_ano
                 brain.now = 2
                 _show_item_view(pipeline, 1)
                 headset.frame(2, _drawn_jpeg())
-                fresh = await headset.receive()
+                fresh = await _receive_after_collecting(headset, status.id)
+                assert (fresh["type"], fresh["frame_id"]) == ("detections", 2)
                 assert [item["entity_id"] for item in fresh["items"]] == [other.id]
                 assert (await headset.receive())["reminder_id"] == reminder.id
-                assert (await page.receive())["frame_id"] == 2
+                fresh_audience = await _receive_after_collecting(page, status.id)
+                assert (fresh_audience["type"], fresh_audience["frame_id"]) == ("detections", 2)
         finally:
             release_send.set()
             release_recognition.set()
@@ -1085,12 +1105,16 @@ def test_forget_delete_all(tmp_path, monkeypatch):
     def gallery_ids(pipeline):
         return [set(map(int, model.gallery._entities)) for model in pipeline.models.values()]
 
-    async def picture(headset, worker):
+    async def picture(headset, worker, *, enrolment_id=None):
         nonlocal frame_id
         frame_id += 1
         arrival[0] += 1
         headset.frame(frame_id, jpeg)
-        answer = await headset.receive()
+        answer = (
+            await headset.receive()
+            if enrolment_id is None
+            else await _receive_after_collecting(headset, enrolment_id)
+        )
         assert (answer["type"], answer["frame_id"]) == ("detections", frame_id)
         await asyncio.wait_for(worker.job, 3)
         return answer["items"]
@@ -1285,8 +1309,8 @@ def test_forget_delete_all(tmp_path, monkeypatch):
                 assert (await headset.receive())["status"] == "collecting"
                 for view in range(10):
                     _show_item_view(pipeline, view)
-                    await picture(headset, worker)
-                assert (await headset.receive())["status"] == "saving"
+                    await picture(headset, worker, enrolment_id=enrolment_id)
+                assert (await _receive_after_collecting(headset, enrolment_id))["status"] == "saving"
                 assert (await headset.receive())["status"] == "learned"
                 learned = (await client.get(f"/api/enrolments/{enrolment_id}")).json()
                 assert learned["entity_id"] > person.id

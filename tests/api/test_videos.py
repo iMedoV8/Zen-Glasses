@@ -176,7 +176,9 @@ def test_video_last_seen_upload_to_answer(tmp_path, monkeypatch):
         codes = []
         pairing = Pairing(announce=codes.append)
         token = pairing.pair(codes[0])
-        settings = load_settings().model_copy(update={"detections": "real", "data_dir": str(data)})
+        settings = load_settings().model_copy(
+            update={"detections": "real", "data_dir": str(data), "video_search": True}
+        )
         app = create_app(settings, pairing, store=store)
         transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 12345))
         async with (
@@ -372,7 +374,9 @@ def test_security_upload_checks_errors_while_reading(tmp_path, monkeypatch, case
         monkeypatch.undo()
         with MemoryStore(tmp_path) as reopened:
             # Startup without recognition still retries removal.
-            settings = load_settings().model_copy(update={"detections": "real", "data_dir": str(tmp_path)})
+            settings = load_settings().model_copy(
+                update={"detections": "real", "data_dir": str(tmp_path), "video_search": True}
+            )
             app = create_app(settings, store=reopened)
 
             async def restart():
@@ -566,3 +570,51 @@ def test_video_last_seen_returns_404_if_forget_wins_the_race(tmp_path, monkeypat
 
     with MemoryStore(tmp_path) as store:
         asyncio.run(run(Brain(store, tmp_path)))
+
+
+def test_privacy_no_video_stored_video_search_off(tmp_path, monkeypatch):
+    monkeypatch.delenv("ZEN_VIDEO_SEARCH", raising=False)
+    loader_calls = []
+
+    def must_not_load(pipeline):
+        loader_calls.append(pipeline)
+        pytest.fail("Video model loader ran while video_search is off")
+
+    async def run(store):
+        settings = load_settings().model_copy(update={"detections": "real", "data_dir": str(tmp_path)})
+        assert settings.video_search is False
+        brain = Brain(store, tmp_path, loader=must_not_load, video_search=settings.video_search)
+        async with brain.lifespan(), brain.client() as client:
+            assert brain.app.state.video_jobs is None
+            assert loader_calls == []
+            uploaded = await client.post(VIDEOS, content=MP4_START, headers={"content-type": CONTENT_TYPE})
+            assert uploaded.status_code == 404
+            assert (await client.get(f"{VIDEOS}/{JOB_ID}")).status_code == 404
+            last_seen = await client.get(f"{VIDEOS}/{JOB_ID}/last-seen", params={"entity_id": brain.item.id})
+            assert last_seen.status_code == 404
+            assert video_rows(store) == [] and video_files(tmp_path) == []
+
+    with MemoryStore(tmp_path) as store:
+        asyncio.run(run(store))
+
+
+def test_video_last_seen_on_when_enabled(tmp_path, monkeypatch):
+    monkeypatch.setenv("ZEN_VIDEO_SEARCH", "true")
+
+    async def run(store):
+        settings = load_settings()
+        assert settings.video_search is True
+        brain = Brain(store, tmp_path, video_search=settings.video_search)
+        async with brain.lifespan(), brain.client() as client:
+            jobs = brain.app.state.video_jobs
+            assert jobs is not None
+            monkeypatch.setattr(jobs, "_open_frames", decoder)
+            uploaded = await client.post(VIDEOS, content=MP4_START, headers={"content-type": CONTENT_TYPE})
+            assert uploaded.status_code == 202
+            job_id = uploaded.json()["id"]
+            assert await asyncio.to_thread(jobs.wait, job_id, 3)
+            status = await client.get(f"{VIDEOS}/{job_id}")
+            assert status.status_code == 200 and status.json()["status"] == "done"
+
+    with MemoryStore(tmp_path) as store:
+        asyncio.run(run(store))

@@ -77,7 +77,7 @@ def teach(store):
 
 
 class Brain:
-    def __init__(self, store, data, *, recognition=True, loader=None):
+    def __init__(self, store, data, *, recognition=True, loader=None, video_search=True):
         self.store = store
         self.pipeline = PerceptionPipeline(Detector(), {"trained": matcher()}) if recognition else None
         self.video_models = VideoModels(Detector(), {"trained": matcher()})
@@ -85,7 +85,9 @@ class Brain:
         codes = []
         pairing = Pairing(announce=codes.append)
         self.token = pairing.pair(codes[0])
-        settings = load_settings().model_copy(update={"detections": "real", "data_dir": str(data)})
+        settings = load_settings().model_copy(
+            update={"detections": "real", "data_dir": str(data), "video_search": video_search}
+        )
         self.app = create_app(
             settings,
             pairing,

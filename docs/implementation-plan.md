@@ -1909,7 +1909,7 @@ for model, tries in sheet.groupby("condition"):
 
 **You need first:** the team lead's recognition pipeline (Phase 3.3) for video search.
 
-**Ask Claude Code** (task 211, short name `video-search`):
+**Ask Claude Code** (task 211, short name `video-search` — later, dropped for the talk on 11 Dec 2026 by the team lead; code merged, off unless `video_search: true`):
 
 > Video search (`video-last-seen`, `security-upload-checks`): `src/zen_glasses/video/search.py` turns an uploaded video into sightings with timestamps, reusing the frame extraction and the brain's recognition pipeline, and the endpoints `POST /api/videos`, `GET /api/videos/{id}` and `GET /api/videos/{id}/last-seen` from `docs/system.md` (file type and size checks: mp4/mov, ≤ 200 MB, ≤ 2 minutes). The team lead reviews the endpoint part. Tests use a short synthetic video.
 
@@ -2846,7 +2846,7 @@ class RateLimit:
 - **Up-close rule:** an item counts as "held up close" when its box covers at least 15% of the picture for 2 seconds or more ([requirements §8](requirements.md#8-did-i-do-it-today)). A quick glance does not count.
 - **Benchmark:** replaying the same recorded clip every time, so speed numbers can be compared fairly before and after a change.
 
-**Ask Claude Code** (task 310, short name `did-i`):
+**Ask Claude Code** (task 310, short name `did-i` — later, dropped for the talk on 11 Dec 2026 by the team lead):
 
 > The "did I do it today?" rule (`did-i-log-up-close`, `did-i-answer`): up-close events following `docs/system.md`; `GET /api/did-i`; answers say what was seen and when ("seen held up close at 8:14"), never that the action surely happened.
 

@@ -47,9 +47,9 @@ The instructor cares most about **training and training techniques**, so the tra
 | **People** | Learn a person's face when you name them, "who did I see today?", reminders about people | Ready-made face models (not trained by us) |
 | **Voice assistant** | "Remind me to ask Omar about the deadline" | A cloud service turns speech into text (the laptop does it when offline); a cloud AI picks the command; simple rules are the backup. Typing always works |
 | **Ask about what I see** | "What is this?", "Read this sign", "Translate this menu" | A cloud AI that understands pictures. One picture per question |
-| **Did I do it today?** | "Did I take my medicine?" → "Seen held up close at 08:14" | Rule: the item was held close to the camera for 2 seconds or more |
+| **Did I do it today?** *(later)* | "Did I take my medicine?" → "Seen held up close at 08:14" | Rule: the item was held close to the camera for 2 seconds or more. Later (dropped for the talk on 11 Dec 2026 by the team lead) |
 | **Forget** | "Forget Omar" → his saved data and the pictures where he was recognised are deleted | The memory database |
-| **Video search** | Upload a walk-through video and ask where something was | Our model on the video |
+| **Video search** *(later)* | Upload a walk-through video and ask where something was | Our model on the video. Off by default; later (dropped for the talk on 11 Dec 2026 by the team lead) |
 
 **Cut:** hand tracking (too fragile, and not about training).
 
