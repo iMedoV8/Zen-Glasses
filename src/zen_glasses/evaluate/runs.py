@@ -134,6 +134,7 @@ class ScoredSplit:
     retrieval: Retrieval
     protocol: str
     commit: str | None = None
+    root: Path | None = None  # where the pictures are, when not under the run's own data folder
 
 
 class RecordedRun:
