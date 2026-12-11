@@ -2,6 +2,7 @@ import { BrainError, request } from "/js/api.js";
 import { LiveConnection } from "/js/live.js";
 import { Camera, CameraError, PictureSender } from "/headset/camera.js";
 import { HeadsetView } from "/headset/cards.js";
+import { HeadsetMirror } from "/headset/mirror.js";
 import { Voice } from "/headset/voice.js";
 import { diag, diagnosticError, diagnosticErrorName, sampleMemory, setDiagnosticSender } from "/headset/diag.js";
 
@@ -90,11 +91,12 @@ const fitVoice = root.querySelectorAll("[data-fit-voice]");
 let fit = loadFit();
 let fitOpen = false;
 view.setFit(fit);
+let mirror;
 const camera = new Camera(view.videos, cameraChanged, (restarting) => {
   if (restarting) view.clear();
   else voice.cameraReady();
   showStatus();
-}, fail);
+}, fail, (stream) => mirror?.setStream(stream));
 const live = new LiveConnection("/ws/glasses", {
   opened() {
     if (teaching) teachingTimer = window.setTimeout(clearTeaching, TEACHING_RECONNECT_LIMIT);
@@ -107,6 +109,7 @@ const live = new LiveConnection("/ws/glasses", {
     setDiagnosticSender(null);
     diag("socket_close", "glasses");
     sender.stop();
+    mirror.stop();
     window.clearTimeout(teachingTimer);
     if (teaching) {
       teaching = { ...teaching, status: "reconnecting", message: "", hint: undefined };
@@ -125,6 +128,7 @@ const live = new LiveConnection("/ws/glasses", {
   },
 });
 const sender = new PictureSender(camera, (picture) => live.send(picture));
+mirror = new HeadsetMirror(camera, live);
 const voice = new Voice({
   cameraRecovering: () => camera.restarting,
   speaking: (active) => camera.setSpeaking(active),
@@ -165,6 +169,7 @@ function showReply(answer) {
 }
 
 function showAnswer(message) {
+  if (message.type === "rtc") return mirror.handleSignal(message);
   if (message.type === "enrolment") return showTeaching(message);
   if (message.type === "cloud") return view.showCloud(message.state);
   if (message.type === "voice") return voice.receiveVoiceState(message.state);
@@ -426,6 +431,7 @@ function stop() {
   cleanUp(() => setDiagnosticSender(null));
   cleanUp(() => live.stop());
   cleanUp(() => sender.stop());
+  cleanUp(() => mirror.stop());
   cleanUp(() => view.clear());
   cleanUp(() => view.showMessage(""));
   cleanUp(() => camera.stop());

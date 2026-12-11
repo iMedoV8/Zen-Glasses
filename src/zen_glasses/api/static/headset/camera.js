@@ -1,5 +1,5 @@
 import { diag, diagnosticError } from "/headset/diag.js";
-import { nextDelay } from "/headset/maths.js";
+import { DEFAULT_FRAME_INTERVAL_MS, nextDelay } from "/headset/maths.js";
 
 const FRAME_LIMIT = 4000;
 const CAMERA_OPEN_LIMIT = 10000;
@@ -24,11 +24,12 @@ function hasPicture(video) {
 export class CameraError extends Error {}
 
 export class Camera {
-  constructor(videos, showCamera, showRecovery, fail) {
+  constructor(videos, showCamera, showRecovery, fail, onStream = null) {
     this.videos = videos;
     this.showCamera = showCamera;
     this.showRecovery = showRecovery;
     this.fail = fail;
+    this.onStream = onStream;
     this.stream = null;
     this.capture = null;
     this.startNumber = 0;
@@ -132,6 +133,7 @@ export class Camera {
   attach(stream) {
     this.stream = stream;
     for (const video of this.videos) video.srcObject = stream;
+    this.onStream?.(stream);
     diag("camera_start", "live");
   }
 
@@ -386,6 +388,7 @@ export class Camera {
     for (const clean of capture?.cleanup ?? []) clean();
     if (stream) stopTracks(stream);
     for (const video of this.videos) video.srcObject = null;
+    this.onStream?.(null);
     this.showCamera(false);
   }
 
@@ -412,12 +415,14 @@ export class PictureSender {
     this.lastSend = -Infinity;
     this.frameId = 0;
     this.captureToken = 0;
+    this.intervalMs = DEFAULT_FRAME_INTERVAL_MS;
     this.answers = [];
   }
 
   start() {
     this.stop();
     this.active = true;
+    this.intervalMs = DEFAULT_FRAME_INTERVAL_MS;
     this.schedule();
   }
 
@@ -432,7 +437,7 @@ export class PictureSender {
     this.canvas.height = 0;
   }
 
-  schedule(delay = nextDelay(this.lastSend, performance.now())) {
+  schedule(delay = nextDelay(this.lastSend, performance.now(), this.intervalMs)) {
     this.timer = window.setTimeout(() => {
       this.timer = null;
       this.sendPicture();
@@ -516,8 +521,12 @@ export class PictureSender {
     this.waiting = null;
     const now = performance.now();
     this.answers.push(now);
+    if (message.code === "VALIDATION_ERROR" && typeof message.message === "string" &&
+        message.message.toLowerCase().includes("too fast")) {
+      this.intervalMs = Math.min(250, this.intervalMs * 2);
+    }
     const retry = message.code === "BUSY" && Number.isFinite(message.retry_ms) ? message.retry_ms : 0;
-    this.schedule(Math.max(nextDelay(this.lastSend, now), retry));
+    this.schedule(Math.max(nextDelay(this.lastSend, now, this.intervalMs), retry));
     return frame;
   }
 

@@ -57,7 +57,7 @@ class BrainSettings(BaseModel):
     ssl_certfile: str = Field(min_length=1)
     ssl_keyfile: str = Field(min_length=1)
     max_frame_bytes: int = Field(ge=1, le=2 * 1024 * 1024)
-    max_frames_per_second: int = Field(ge=1, le=4)
+    max_frames_per_second: int = Field(ge=1, le=15)
     max_headsets: int = Field(ge=1, le=1)
     max_audience: int = Field(ge=1, le=3)
     detections: Literal["real", "fake"] = "real"

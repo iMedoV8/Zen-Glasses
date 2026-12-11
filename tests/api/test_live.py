@@ -1,4 +1,5 @@
 import asyncio
+import json
 from base64 import b64encode
 from contextlib import ExitStack
 from time import monotonic
@@ -274,31 +275,31 @@ def test_security_upload_checks_fast_frames_are_dropped_and_never_broadcast(pair
     now = [0.0]
     monkeypatch.setattr(live, "monotonic", lambda: now[0])
     with _connect(paired_client, "audience") as audience, _connect(paired_client) as headset:
-        for frame_id, seconds in enumerate((0.0, 0.25, 0.50, 0.75)):
-            now[0] = seconds
+        for frame_id in range(8):
+            now[0] = frame_id * 0.125
             headset.send_json(_frame(frame_id))
             detections = headset.receive_json()
             assert detections["frame_id"] == frame_id
             assert audience.receive_json() == detections
             assert audience.receive_json()["frame_id"] == frame_id
 
-        now[0] = 0.90
-        headset.send_json(_frame(4))
+        now[0] = 0.92
+        headset.send_json(_frame(8))
         assert headset.receive_json()["code"] == "VALIDATION_ERROR"
 
         now[0] = 1.0
-        headset.send_json(_frame(5))
-        assert headset.receive_json()["frame_id"] == 5
-        assert audience.receive_json()["frame_id"] == 5
-        assert audience.receive_json()["frame_id"] == 5
+        headset.send_json(_frame(9))
+        assert headset.receive_json()["frame_id"] == 9
+        assert audience.receive_json()["frame_id"] == 9
+        assert audience.receive_json()["frame_id"] == 9
 
 
-def test_security_upload_checks_four_frames_a_second_survive_network_jitter(paired_client, monkeypatch):
+def test_security_upload_checks_eight_frames_a_second_survive_network_jitter(paired_client, monkeypatch):
     now = [0.0]
     monkeypatch.setattr(live, "monotonic", lambda: now[0])
     with _connect(paired_client) as headset:
-        for frame_id in range(12):
-            now[0] = 10 + frame_id * 0.25 + (0.02 if frame_id % 3 == 0 else -0.02)
+        for frame_id in range(24):
+            now[0] = 10 + frame_id * 0.125 + (0.02 if frame_id % 3 == 0 else -0.02)
             headset.send_json(_frame(frame_id))
             assert headset.receive_json().get("frame_id") == frame_id
 
@@ -406,3 +407,151 @@ def test_reliable_demo_twice_live_models_match_documented_messages(message):
 
     model = BRAIN_MESSAGE.validate_python(message)
     assert model.model_dump(mode="json", exclude_unset=True) == message
+
+
+def test_reliable_demo_twice_audience_receives_heartbeat_when_idle(paired_client, monkeypatch):
+    monkeypatch.setattr(live, "AUDIENCE_HEARTBEAT_SECONDS", 0.02)
+    client, token = paired_client
+
+    async def run():
+        async with Socket(client.app, token, "audience") as audience:
+            beat = await asyncio.wait_for(audience.receive(), 1.0)
+            assert beat["type"] == "heartbeat"
+            assert isinstance(beat["t"], int) and beat["t"] > 0
+
+    asyncio.run(run())
+
+
+def test_screen_audience_mirror_rtc_signaling_routes_stamps_viewer_id_and_skips_json_preview(paired_client):
+    client, token = paired_client
+
+    async def run():
+        async with Socket(client.app, token, "glasses") as headset:
+            headset.incoming.put_nowait(
+                {"type": "websocket.receive", "text": '{"type":"hello","device":"phone","mode":"headset"}'}
+            )
+            async with Socket(client.app, token, "audience") as audience:
+                # Audience tries to spoof viewer_id; server must replace it with its own ID.
+                audience.incoming.put_nowait(
+                    {
+                        "type": "websocket.receive",
+                        "text": '{"type":"rtc","action":"request","viewer_id":"evil"}',
+                    }
+                )
+                req = await headset.receive()
+                assert req["type"] == "rtc" and req["action"] == "request"
+                viewer_id = req["viewer_id"]
+                assert viewer_id and viewer_id != "evil"
+
+                # Headset sends offer -> routed to this audience viewer.
+                offer_json = json.dumps(
+                    {"type": "rtc", "action": "offer", "viewer_id": viewer_id, "sdp": "v=0\r\n"}
+                )
+                headset.incoming.put_nowait({"type": "websocket.receive", "text": offer_json})
+                offer = await audience.receive()
+                assert offer == {"type": "rtc", "action": "offer", "sdp": "v=0\r\n"}
+
+                # Audience sends answer and marks WebRTC connected.
+                audience.incoming.put_nowait(
+                    {
+                        "type": "websocket.receive",
+                        "text": '{"type":"rtc","action":"answer","sdp":"v=0\\r\\n"}',
+                    }
+                )
+                answer = await headset.receive()
+                assert answer == {"type": "rtc", "action": "answer", "viewer_id": viewer_id, "sdp": "v=0\r\n"}
+
+                audience.incoming.put_nowait(
+                    {"type": "websocket.receive", "text": '{"type":"rtc","action":"connected"}'}
+                )
+                await asyncio.sleep(0.02)
+
+                # Once RTC is connected, audience receives detections without redundant JSON frame_preview.
+                headset.frame(1, JPEG)
+                det = await headset.receive()
+                assert det["type"] == "detections"
+                assert await audience.receive() == det
+                with pytest.raises(asyncio.TimeoutError):
+                    await asyncio.wait_for(audience.outgoing.get(), 0.05)
+
+            # Audience closed -> headset receives close for that viewer_id.
+            closed = await headset.receive()
+            assert closed == {"type": "rtc", "action": "close", "viewer_id": viewer_id}
+
+    asyncio.run(run())
+
+
+def test_security_upload_checks_rtc_rejects_oversized_sdp_and_disallowed_actions(paired_client):
+    client, token = paired_client
+
+    async def run():
+        async with (
+            Socket(client.app, token, "glasses") as headset,
+            Socket(client.app, token, "audience") as audience,
+        ):
+            # Oversized SDP (>32768 chars) and disallowed audience action ("offer") are ignored safely.
+            audience.incoming.put_nowait(
+                {"type": "websocket.receive", "text": '{"type":"rtc","action":"offer","sdp":"v=0"}'}
+            )
+            audience.incoming.put_nowait(
+                {
+                    "type": "websocket.receive",
+                    "text": '{"type":"rtc","action":"answer","sdp":"' + ("x" * 33000) + '"}',
+                }
+            )
+            audience.incoming.put_nowait(
+                {"type": "websocket.receive", "text": '{"type":"rtc","action":"request"}'}
+            )
+            req = await headset.receive()
+            assert req["action"] == "request"
+
+    asyncio.run(run())
+
+
+def test_screen_audience_mirror_binary_preview_relays_only_to_fallback_viewers(paired_client):
+    client, token = paired_client
+    raw_jpeg = b"\xff\xd8\xff\xe0binary preview frame\xff\xd9"
+
+    async def run():
+        async with (
+            Socket(client.app, token, "glasses") as headset,
+            Socket(client.app, token, "audience") as legacy_audience,
+            Socket(client.app, token, "audience") as fallback_audience,
+        ):
+            fallback_audience.incoming.put_nowait(
+                {"type": "websocket.receive", "text": '{"type":"rtc","action":"fallback"}'}
+            )
+            fb = await headset.receive()
+            assert fb["type"] == "rtc" and fb["action"] == "fallback"
+
+            # Invalid (non-JPEG) binary payload is ignored.
+            headset.incoming.put_nowait({"type": "websocket.receive", "bytes": b"not-a-jpeg"})
+            # Valid JPEG binary preview goes immediately to fallback viewer only.
+            headset.incoming.put_nowait({"type": "websocket.receive", "bytes": raw_jpeg})
+            packet = await asyncio.wait_for(fallback_audience.outgoing.get(), 1.0)
+            assert packet["type"] == "websocket.send" and packet.get("bytes") == raw_jpeg
+
+            # Legacy audience gets no binary bytes; normal frame sends JSON preview to legacy only.
+            headset.frame(7, JPEG)
+            det = await headset.receive()
+            assert det["frame_id"] == 7
+            assert await legacy_audience.receive() == det
+            assert await legacy_audience.receive() == {
+                "type": "frame_preview",
+                "frame_id": 7,
+                "jpeg_b64": JPEG,
+            }
+            assert await fallback_audience.receive() == det
+            with pytest.raises(asyncio.TimeoutError):
+                await asyncio.wait_for(fallback_audience.outgoing.get(), 0.05)
+
+    asyncio.run(run())
+
+
+def test_reliable_demo_twice_uvicorn_disables_ws_per_message_deflate():
+    from pathlib import Path
+
+    source = (Path(__file__).resolve().parents[2] / "src/zen_glasses/api/__main__.py").read_text(
+        encoding="utf-8"
+    )
+    assert "ws_per_message_deflate=False" in source

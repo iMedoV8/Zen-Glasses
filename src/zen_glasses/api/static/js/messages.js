@@ -163,4 +163,15 @@
  * @property {ObjectModel} object_model
  */
 
+/**
+ * @typedef {object} RtcSignal
+ * @property {"rtc"} type
+ * @property {"request" | "offer" | "answer" | "candidate" | "connected" | "fallback" | "close" | "reset"} action
+ * @property {string | null} [viewer_id] - Server-assigned audience viewer identifier.
+ * @property {string | null} [sdp] - Local-LAN WebRTC session description.
+ * @property {string | null} [candidate] - Local-LAN ICE candidate string.
+ * @property {string | null} [sdp_mid]
+ * @property {number | null} [sdp_mline_index]
+ */
+
 export {};

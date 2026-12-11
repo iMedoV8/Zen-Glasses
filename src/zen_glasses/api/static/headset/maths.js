@@ -2,7 +2,7 @@
  * eyeLayout(852, 60) gives spacing 348, width 323.76, centres 252 and 600.
  * eyeLayout(852, 54) gives spacing 313, centres 269.5 and 582.5.
  * eyeLayout(852, 70) gives spacing 406, centres 223 and 629.
- * nextDelay(1000, 1100) is 150, and nextDelay(1000, 1300) is 0.
+ * nextDelay(1000, 1050) is 75, and nextDelay(1000, 1200) is 0.
  * Give pickCards a named confirmed item, an unnamed confirmed item, an unknown
  * item, an unknown person, two unsure items and eight everyday items. Back come
  * the named item, the unsure item nearer the dot, the unknown person and the six
@@ -18,8 +18,10 @@ export function eyeLayout(screenWidth, mm) {
   return { spacing, width, centres: [(screenWidth - spacing) / 2, (screenWidth + spacing) / 2] };
 }
 
-export function nextDelay(lastSend, now) {
-  return Math.max(0, 250 - (now - lastSend));
+export const DEFAULT_FRAME_INTERVAL_MS = 125;
+
+export function nextDelay(lastSend, now, intervalMs = DEFAULT_FRAME_INTERVAL_MS) {
+  return Math.max(0, intervalMs - (now - lastSend));
 }
 
 export const MAX_EVERYDAY = 6;

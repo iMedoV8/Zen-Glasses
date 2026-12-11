@@ -65,7 +65,7 @@ def test_reliable_demo_twice_app_yaml_loads():
     assert settings.ssl_certfile == "certs/brain.pem"
     assert settings.ssl_keyfile == "certs/brain-key.pem"
     assert settings.max_frame_bytes == 2 * 1024 * 1024
-    assert settings.max_frames_per_second == 4
+    assert settings.max_frames_per_second == 8
     assert settings.max_headsets == 1
     assert settings.max_audience == 3
 
@@ -339,3 +339,14 @@ def test_voice_push_to_talk_voice_output_setting_defaults_and_overrides(tmp_path
     config.write_text("\n".join([*lines, "voice_output: bluetooth"]), encoding="utf-8")
     with pytest.raises(ValueError, match=r"voice_output: (?!Extra inputs)"):
         load_settings(config)
+
+
+def test_speed_4_fps_max_frames_per_second_accepts_up_to_15_and_rejects_out_of_range(monkeypatch):
+    monkeypatch.setenv("ZEN_MAX_FRAMES_PER_SECOND", "4")
+    assert load_settings().max_frames_per_second == 4
+    monkeypatch.setenv("ZEN_MAX_FRAMES_PER_SECOND", "15")
+    assert load_settings().max_frames_per_second == 15
+    for bad in ("0", "16"):
+        monkeypatch.setenv("ZEN_MAX_FRAMES_PER_SECOND", bad)
+        with pytest.raises(ValueError, match=r"ZEN_MAX_FRAMES_PER_SECOND:"):
+            load_settings()

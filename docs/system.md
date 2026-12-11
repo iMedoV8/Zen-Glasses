@@ -27,7 +27,7 @@ flowchart LR
         cllm[Language model]
         cvlm[Vision model]
     end
-    hv -- "pictures, about 4 a second" --> api
+    hv -- "pictures, up to 8 a second" --> api
     api -- "labels, reminders, replies" --> hv
     api --> perc --> mem
     api --> asst
@@ -382,6 +382,7 @@ With it, the brain answers 200 with what it really deleted:
 { "type": "frame", "frame_id": 1042, "ts": 1794048000123, "jpeg_b64": "/9j/4AAQ…" }
 { "type": "tap", "track_id": 7 }
 { "type": "diag", "page": "ab12cd34", "t": 42, "event": "camera_start", "detail": "" }
+{ "type": "rtc", "action": "offer", "viewer_id": "a1b2c3d4", "sdp": "v=0…" }
 ```
 
 `diag` carries event names and technical status codes only, never pictures, audio, spoken or typed words, or names.
@@ -491,9 +492,13 @@ travel on `/ws/glasses`.
 { "type": "frame_preview", "frame_id": 1042, "jpeg_b64": "…" }
 { "type": "cloud", "state": "sending", "jpeg_b64": "…" }
 { "type": "log", "ts": "2026-11-23T10:05:10Z", "line": "Sighting: Sara's bottle (0.93) near laptop" }
-{ "type": "metrics", "fps": 4.2, "latency_ms_p50": 230, "object_model": { "name": "zen-ft", "trained_by": "us" } }
+{ "type": "metrics", "fps": 8.0, "latency_ms_p50": 88, "object_model": { "name": "zen-ft", "trained_by": "us" } }
 { "type": "assistant", "reply": "You saw Omar and Sara.", "speak": true, "source": "cloud_language", "trained_by": "pretrained" }
+{ "type": "rtc", "action": "offer", "sdp": "v=0…" }
+{ "type": "heartbeat", "t": 1794048000123 }
 ```
+
+To keep Mission Control smooth without sending video off the local network, `/ws/audience` and `/ws/glasses` relay local-only (`iceServers: []`) WebRTC `rtc` signals with server-assigned viewer IDs so the iPhone streams live H.264 video directly to the laptop browser (~30 fps). If peer-to-peer UDP is unavailable, the audience requests `fallback`, the headset sends raw binary JPEG frames on `/ws/glasses` (≤ 25/s), and the brain forwards the latest binary frame immediately to fallback viewers without base64 or AI delay. Once WebRTC or binary preview is active for a viewer, redundant base64 `frame_preview` JSON messages are skipped for that viewer while `detections` and `metrics` continue normally. Idle audience sockets receive a `heartbeat` every 2 seconds so silent pauses do not trigger reconnects. WebSocket `permessage-deflate` is disabled so JPEGs are not re-compressed.
 
 An ask's `cloud` message carries the exact JPEG in `jpeg_b64` only on `/ws/audience`.
 The audience shows it alongside the answer and clears the preview after a short time.
@@ -577,7 +582,7 @@ command in `heard` on the headset socket. Logs contain no transcript text.
 
 | What | Limit |
 |---|---|
-| Pictures from the headset | ≤ 4 per second, one in flight, ≤ 2 MB and ≤ 12 megapixels each |
+| Pictures from the headset | ≤ 8 per second by default (configurable 1–15), one in flight, ≤ 2 MB and ≤ 12 megapixels each; binary preview fallback ≤ 25 per second |
 | Clip audio | ≤ 15 s, ≤ 2 MB |
 | Streamed audio | One paired socket, 640 bytes per frame, about 1 s waiting in the brain, 12 s of speech per segment |
 | Local command model | Timeout 2 s, then the simple rules |

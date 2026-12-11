@@ -215,6 +215,11 @@ svg {
   height: auto;
 }
 
+.mc-video,
+.mc-canvas {
+  transform: translateZ(0);
+}
+
 .mc-picture:not([src]) {
   aspect-ratio: 16 / 9;
 }

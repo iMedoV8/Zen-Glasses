@@ -8,6 +8,7 @@ from collections.abc import Callable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime
+from secrets import token_hex
 from statistics import median
 from threading import Event
 from time import monotonic, time_ns
@@ -34,6 +35,7 @@ from zen_glasses.api.messages import (
     Metrics,
     ObjectModel,
     Reminder,
+    RtcSignal,
     Trigger,
 )
 from zen_glasses.api.pictures import PictureError, decode_frame, frame_bytes
@@ -49,14 +51,20 @@ from zen_glasses.video.jobs import VideoJobs
 
 logger = logging.getLogger(__name__)
 
-# Pictures sent exactly 4 times a second arrive a little early or late. Do not drop them for that.
+# Pictures sent at the configured rate arrive a little early or late. Do not drop them for that.
 JITTER_SECONDS = 0.05
 HEARTBEAT_SECONDS = 1
+AUDIENCE_HEARTBEAT_SECONDS = 2.0
 WRITE_TIMEOUT = 5
-BUSY_RETRY_MS = 250
+BUSY_RETRY_MS = 125
 WRITER_QUEUE_SIZE = 8
 DIAG_PER_SECOND = 20
 DIAG_REPORT_SECONDS = 5
+RTC_PER_SECOND = 60
+PREVIEW_MAX_PER_SECOND = 25
+MAX_RTC_QUEUE = 64
+AUDIENCE_RTC_ACTIONS = frozenset({"request", "answer", "candidate", "connected", "fallback", "close"})
+HEADSET_RTC_ACTIONS = frozenset({"offer", "candidate", "close"})
 
 
 class _FrameWorker:
@@ -286,13 +294,53 @@ def create_live_router(
     async def audience_socket(websocket: WebSocket) -> None:
         if len(audience) >= settings.max_audience:
             raise HTTPException(429, "The audience connections are full.")
-        page = audience[websocket] = _Audience(forget)  # Reserve a place before accepting.
+        viewer_id = token_hex(4)
+        page = audience[websocket] = _Audience(
+            forget, viewer_id=viewer_id
+        )  # Reserve a place before accepting.
         try:
             await websocket.accept()
 
             async def receive() -> None:
-                while (await websocket.receive())["type"] != "websocket.disconnect":
-                    pass
+                rtc_accepted_at: deque[float] = deque(maxlen=RTC_PER_SECOND)
+                while True:
+                    packet = await websocket.receive()
+                    if packet["type"] == "websocket.disconnect":
+                        return
+                    text = packet.get("text")
+                    if not text:
+                        continue
+                    try:
+                        signal = RtcSignal.model_validate_json(text)
+                    except ValidationError:
+                        continue
+                    if signal.action not in AUDIENCE_RTC_ACTIONS:
+                        continue
+                    now = monotonic()
+                    if len(rtc_accepted_at) == RTC_PER_SECOND and now - rtc_accepted_at[0] < 1:
+                        continue
+                    rtc_accepted_at.append(now)
+                    if signal.action == "request":
+                        page.wants_rtc = True
+                        page.rtc_connected = False
+                        page.wants_binary_preview = False
+                    elif signal.action == "connected":
+                        page.rtc_connected = True
+                        page.wants_binary_preview = False
+                        continue
+                    elif signal.action == "fallback":
+                        page.wants_rtc = False
+                        page.rtc_connected = False
+                        page.wants_binary_preview = True
+                    elif signal.action == "close":
+                        page.wants_rtc = False
+                        page.rtc_connected = False
+                        page.wants_binary_preview = False
+                    if headset_writer is not None:
+                        forwarded = signal.model_copy(update={"viewer_id": viewer_id}).model_dump(
+                            exclude_none=True
+                        )
+                        headset_writer.rtc(forwarded)
 
             sender = asyncio.create_task(_write_until_closed(websocket, page.send))
             receiver = asyncio.create_task(receive())
@@ -309,6 +357,12 @@ def create_live_router(
             pass
         finally:
             audience.pop(websocket, None)
+            if headset_writer is not None and (
+                page.wants_rtc or page.rtc_connected or page.wants_binary_preview
+            ):
+                headset_writer.rtc(
+                    RtcSignal(action="close", viewer_id=viewer_id).model_dump(exclude_none=True)
+                )
 
     @router.websocket("/ws/glasses")
     async def headset_socket(websocket: WebSocket) -> None:
@@ -365,6 +419,11 @@ def create_live_router(
             headset_writer = None
             headsets -= 1
             websocket.app.state.headset_count = headsets
+            close_signal = RtcSignal(action="close").model_dump(exclude_none=True)
+            for page in audience.values():
+                if page.wants_rtc or page.rtc_connected or page.wants_binary_preview:
+                    page.rtc_connected = False
+                    page.rtc(close_signal)
             if opened_at is not None:
                 lifetime = monotonic() - opened_at
                 print(f"headset socket: closed code={close_code} after={lifetime:.2f}s", flush=True)
@@ -392,6 +451,15 @@ async def _write(websocket: WebSocket, message: dict) -> bool:
     return True
 
 
+async def _write_bytes(websocket: WebSocket, data: bytes) -> bool:
+    try:
+        async with asyncio.timeout(WRITE_TIMEOUT):
+            await websocket.send_bytes(data)
+    except (WebSocketDisconnect, RuntimeError):
+        return False
+    return True
+
+
 @dataclass(frozen=True)
 class _PendingWrite:
     payload: Callable[[], dict | None]
@@ -408,6 +476,7 @@ class _HeadsetWriter:
         self._statuses: deque[dict] = deque(maxlen=WRITER_QUEUE_SIZE)
         self._cloud: deque[dict] = deque(maxlen=20)
         self._voice: deque[dict] = deque(maxlen=WRITER_QUEUE_SIZE)
+        self._rtc: deque[dict] = deque(maxlen=MAX_RTC_QUEUE)
         self._current: _PendingWrite | None = None
         self._stopped = False
 
@@ -429,6 +498,10 @@ class _HeadsetWriter:
 
     def voice(self, payload: dict) -> None:
         self._voice.append(payload)
+        self._changed.set()
+
+    def rtc(self, payload: dict) -> None:
+        self._rtc.append(payload)
         self._changed.set()
 
     async def send(
@@ -473,6 +546,8 @@ class _HeadsetWriter:
                             if pending.finished is not None:
                                 pending.finished(sent)
                     self._current = None
+                elif self._rtc:
+                    await _write(websocket, self._rtc.popleft())
                 elif self._voice:
                     await _write(websocket, self._voice.popleft())
                 elif self._cloud:
@@ -487,13 +562,19 @@ class _HeadsetWriter:
 
 
 class _Audience:
-    """Send the latest status and picture, then the oldest queued reminder per turn."""
+    """Send signals, status, binary or JSON previews, reminders, and keepalive heartbeats."""
 
-    def __init__(self, forget: LiveForget | None = None):
+    def __init__(self, forget: LiveForget | None = None, *, viewer_id: str = ""):
         self._forget = forget
+        self.viewer_id = viewer_id
+        self.wants_rtc = False
+        self.rtc_connected = False
+        self.wants_binary_preview = False
         self._changed = asyncio.Event()
         self._batch: tuple[dict, ...] = ()
+        self._binary_preview: bytes | None = None
         self._status: dict | None = None
+        self._signals: deque[dict] = deque(maxlen=MAX_RTC_QUEUE)
         self._reminders: deque[dict] = deque(maxlen=20)
         self._assistant_messages: deque[dict] = deque(maxlen=20)
 
@@ -501,11 +582,20 @@ class _Audience:
         self._batch = batch
         self._changed.set()
 
+    def binary_preview(self, data: bytes) -> None:
+        self._binary_preview = data
+        self._changed.set()
+
     def clear_pictures(self) -> None:
         self._batch = ()
+        self._binary_preview = None
 
     def status(self, status: dict) -> None:
         self._status = status
+        self._changed.set()
+
+    def rtc(self, payload: dict) -> None:
+        self._signals.append(payload)
         self._changed.set()
 
     def reminder(self, payload: dict) -> None:
@@ -522,36 +612,84 @@ class _Audience:
             maxlen=self._reminders.maxlen,
         )
 
+    def _has_pending(self) -> bool:
+        return bool(
+            self._signals
+            or self._status is not None
+            or self._binary_preview is not None
+            or self._batch
+            or self._reminders
+            or self._assistant_messages
+        )
+
     async def send(self, websocket: WebSocket) -> None:
+        loop = asyncio.get_running_loop()
+        next_heartbeat = loop.time() + AUDIENCE_HEARTBEAT_SECONDS
         try:
             while True:
-                await self._changed.wait()
-                self._changed.clear()
+                if not self._has_pending():
+                    if loop.time() >= next_heartbeat:
+                        if not await _write(websocket, Heartbeat(t=time_ns() // 1_000_000).model_dump()):
+                            return
+                        next_heartbeat = loop.time() + AUDIENCE_HEARTBEAT_SECONDS
+                        continue
+                    self._changed.clear()
+                    with suppress(TimeoutError):
+                        async with asyncio.timeout_at(next_heartbeat):
+                            await self._changed.wait()
+                    continue
+
+                wrote = False
+                if self._signals:
+                    if not await _write(websocket, self._signals.popleft()):
+                        return
+                    wrote = True
                 status, self._status = self._status, None
                 batch, self._batch = self._batch, ()
+                binary, self._binary_preview = self._binary_preview, None
                 version = self._forget.version if self._forget is not None else 0
                 if status is not None:
-                    await _write(websocket, status)
+                    if not await _write(websocket, status):
+                        return
+                    wrote = True
+                if binary is not None and (self._forget is None or not self._forget.is_old(version)):
+                    if not await _write_bytes(websocket, binary):
+                        return
+                    wrote = True
                 for message in batch:
                     if self._forget is not None and self._forget.is_old(version):
                         break
-                    await _write(websocket, message)
+                    if not await _write(websocket, message):
+                        return
+                    wrote = True
                 if self._reminders:
-                    await _write(websocket, self._reminders.popleft())
+                    if not await _write(websocket, self._reminders.popleft()):
+                        return
+                    wrote = True
                 if self._assistant_messages:
-                    await _write(websocket, self._assistant_messages.popleft())
-                if self._reminders or self._assistant_messages:
-                    self._changed.set()
+                    if not await _write(websocket, self._assistant_messages.popleft()):
+                        return
+                    wrote = True
+                if wrote:
+                    next_heartbeat = loop.time() + AUDIENCE_HEARTBEAT_SECONDS
         except WebSocketDisconnect:
             pass
 
 
 def _publish(audience, message: Frame, detections: dict, metrics: Metrics | None = None) -> None:
-    preview = FramePreview(frame_id=message.frame_id, jpeg_b64=message.jpeg_b64).model_dump()
-    batch = (detections, preview)
-    if metrics is not None:
-        batch += (metrics.model_dump(),)
+    preview: dict | None = None
+    metrics_payload = metrics.model_dump() if metrics is not None else None
     for page in audience.values():
+        if page.rtc_connected or page.wants_binary_preview:
+            batch = (detections, metrics_payload) if metrics_payload is not None else (detections,)
+        else:
+            if preview is None:
+                preview = FramePreview(frame_id=message.frame_id, jpeg_b64=message.jpeg_b64).model_dump()
+            batch = (
+                (detections, preview, metrics_payload)
+                if metrics_payload is not None
+                else (detections, preview)
+            )
         page.picture(batch)
 
 
@@ -566,7 +704,7 @@ def _invalid_message(text: str | None) -> dict | None:
         incoming = json.loads(text or "")
     except (ValueError, RecursionError):
         incoming = None
-    if isinstance(incoming, dict) and incoming.get("type") == "diag":
+    if isinstance(incoming, dict) and incoming.get("type") in {"diag", "rtc"}:
         return None
     error = LiveError(code="VALIDATION_ERROR", message="Send a valid hello, frame or tap.").model_dump(
         exclude_none=True
@@ -592,6 +730,8 @@ async def _receive_frames(
 ) -> int:
     accepted_at: deque[float] = deque(maxlen=settings.max_frames_per_second)
     diag_accepted_at: deque[float] = deque(maxlen=DIAG_PER_SECOND)
+    rtc_accepted_at: deque[float] = deque(maxlen=RTC_PER_SECOND)
+    preview_accepted_at: deque[float] = deque(maxlen=PREVIEW_MAX_PER_SECOND)
     diag_dropped = 0
     diag_reported_at = float("-inf")
     token = websocket.query_params.get("token")
@@ -741,12 +881,41 @@ async def _receive_frames(
             if incoming["type"] == "websocket.disconnect":
                 return incoming["code"]
             arrived_at = monotonic()
+            binary = incoming.get("bytes")
+            if binary is not None:
+                if (
+                    0 < len(binary) <= settings.max_frame_bytes
+                    and binary.startswith(b"\xff\xd8\xff")
+                    and not (
+                        len(preview_accepted_at) == PREVIEW_MAX_PER_SECOND
+                        and arrived_at - preview_accepted_at[0] < 1
+                    )
+                ):
+                    preview_accepted_at.append(arrived_at)
+                    for page in audience.values():
+                        if page.wants_binary_preview:
+                            page.binary_preview(binary)
+                continue
             try:
                 message = HEADSET_MESSAGE.validate_json(incoming.get("text") or "")
             except ValidationError:
                 error = _invalid_message(incoming.get("text"))
                 if error is not None:
                     await send(error)
+                continue
+
+            if isinstance(message, RtcSignal):
+                if (
+                    message.action in HEADSET_RTC_ACTIONS
+                    and message.viewer_id
+                    and not (len(rtc_accepted_at) == RTC_PER_SECOND and arrived_at - rtc_accepted_at[0] < 1)
+                ):
+                    rtc_accepted_at.append(arrived_at)
+                    forwarded = message.model_copy(update={"viewer_id": None}).model_dump(exclude_none=True)
+                    for page in audience.values():
+                        if page.viewer_id == message.viewer_id:
+                            page.rtc(forwarded)
+                            break
                 continue
 
             if isinstance(message, Diag):
@@ -765,8 +934,22 @@ async def _receive_frames(
                 )
                 continue
 
-            if isinstance(message, Hello) and session is not None:
-                session.device = message.device[:100]
+            if isinstance(message, Hello):
+                if session is not None:
+                    session.device = message.device[:100]
+                for page in audience.values():
+                    if page.wants_rtc:
+                        writer.rtc(
+                            RtcSignal(action="request", viewer_id=page.viewer_id).model_dump(
+                                exclude_none=True
+                            )
+                        )
+                    elif page.wants_binary_preview:
+                        writer.rtc(
+                            RtcSignal(action="fallback", viewer_id=page.viewer_id).model_dump(
+                                exclude_none=True
+                            )
+                        )
             if not isinstance(message, Frame):
                 continue
             version = forget.version if forget is not None else 0

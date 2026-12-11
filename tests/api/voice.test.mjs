@@ -326,6 +326,7 @@ async function headset({
       "/headset/voice.js": voiceModule,
       "/js/live.js": script("/js/live.js"),
       "/headset/camera.js": script("camera"),
+      "/headset/mirror.js": script("mirror"),
       "/headset/maths.js": script("maths"),
       "/headset/cards.js": fake({
         HeadsetView: class {
@@ -644,7 +645,7 @@ test("BUSY respects retry_ms and the normal frame spacing", async () => {
   h.advance(1);
   assert.equal(frames(socket).length, 2);
   socket.receive(busy(frames(socket)[1], 50));
-  h.advance(249);
+  h.advance(124);
   assert.equal(frames(socket).length, 2);
   h.advance(1);
   assert.equal(frames(socket).length, 3);
@@ -676,7 +677,7 @@ test("a thrown frame send recovers on the next picture tick and arms the watchdo
   h.advance(0);
   assert.equal(h.sendError()?.message, "Send failed");
   const [socket] = h.sockets;
-  h.advance(249);
+  h.advance(124);
   assert.equal(frames(socket).length, 0);
   h.advance(1);
   assert.equal(frames(socket).length, 1);
@@ -1878,7 +1879,7 @@ test("a throwing video frame callback falls back to watching playback during sta
 
 test("headset startup modules avoid newer Safari APIs", () => {
   const newerApis = /\.\s*(?:at|hasOwn|replaceAll|replaceChildren)\s*\(|\bstructuredClone\s*\(|\b(?:crypto\s*\.\s*randomUUID|Promise\s*\.\s*withResolvers|AbortSignal\s*\.\s*(?:timeout|any))\b|\(\?<[=!]/;
-  for (const name of ["headset", "camera", "voice", "diag", "cards", "/js/live.js", "/js/api.js"]) {
+  for (const name of ["headset", "camera", "mirror", "voice", "diag", "cards", "/js/live.js", "/js/api.js"]) {
     assert.doesNotMatch(source(name), newerApis, name);
   }
 });
@@ -2131,4 +2132,151 @@ test("HeadsetView.showDetections batches DOM box writes before layout reads", as
   for (let i = firstRead; i <= lastRead; i += 1) {
     assert.equal(ops[i], "read", `interleaved ${ops[i]} between layout reads at index ${i}`);
   }
+});
+
+test("PictureSender backs off spacing when the brain reports frames arriving too fast", async () => {
+  let now = 1000;
+  let timerId = 0;
+  const timers = new Map();
+  const canvas = {
+    width: 0,
+    height: 0,
+    getContext: () => ({ drawImage() {} }),
+    toDataURL: () => "data:image/jpeg;base64,TEST",
+  };
+  const sandbox = vm.createContext({
+    performance: { now: () => now },
+    document: { createElement: () => canvas, hidden: false },
+    window: {
+      setTimeout(cb, delay) { timers.set(++timerId, { cb, at: now + delay }); return timerId; },
+      clearTimeout(id) { timers.delete(id); },
+    },
+    HTMLMediaElement: { HAVE_CURRENT_DATA: 2 },
+  });
+  const cameraMod = new vm.SourceTextModule(source("camera"), { context: sandbox });
+  const diagMod = new vm.SourceTextModule(source("diag"), { context: sandbox });
+  const mathsMod = new vm.SourceTextModule(source("maths"), { context: sandbox });
+  await cameraMod.link((p) => (p === "/headset/diag.js" ? diagMod : mathsMod));
+  await cameraMod.evaluate();
+
+  const sent = [];
+  const fakeCamera = { videos: [{ videoWidth: 640, videoHeight: 480 }], canSend: () => true, requestRestart() {} };
+  const sender = new cameraMod.namespace.PictureSender(fakeCamera, (msg) => { sent.push(msg); return true; });
+  sender.start();
+  for (const [id, t] of [...timers]) { timers.delete(id); now = t.at; t.cb(); }
+  assert.equal(sent.length, 1);
+
+  now += 20;
+  sender.answer({ type: "error", frame_id: 1, code: "VALIDATION_ERROR", message: "Frames are arriving too fast." });
+  const scheduled = [...timers.values()][0];
+  assert.ok(scheduled.at - 1000 >= 250, `expected backoff to >=250ms, got ${scheduled.at - 1000}`);
+});
+
+test("HeadsetMirror negotiates sendonly WebRTC video, swaps track on restart, and runs binary fallback only when needed", async () => {
+  const peers = [];
+  const sentJson = [];
+  const sentBinary = [];
+  let timerId = 0;
+  const timers = new Map();
+  let blobCalls = 0;
+
+  class FakePeerConnection {
+    constructor(config) {
+      this.config = config;
+      this.transceivers = [];
+      this.replaced = [];
+      this.closed = false;
+      this.remote = null;
+      this.addedCandidates = [];
+      peers.push(this);
+    }
+    addTransceiver(track, init) {
+      const sender = {
+        track,
+        getParameters: () => ({ encodings: [{}] }),
+        setParameters: async (params) => { this.params = params; },
+        replaceTrack: async (next) => { this.replaced.push(next); sender.track = next; },
+      };
+      this.transceivers.push({ track, init, sender });
+      return { sender };
+    }
+    async createOffer() { return { type: "offer", sdp: "v=0\r\noffer" }; }
+    async setLocalDescription(desc) { this.local = desc; }
+    async setRemoteDescription(desc) { this.remote = desc; }
+    async addIceCandidate(cand) { this.addedCandidates.push(cand); }
+    close() { this.closed = true; }
+  }
+
+  const canvas = {
+    width: 0,
+    height: 0,
+    getContext: () => ({ drawImage() {} }),
+    toBlob(cb) {
+      blobCalls += 1;
+      cb({ size: 1200, type: "image/jpeg" });
+    },
+  };
+  const sandbox = vm.createContext({
+    RTCPeerConnection: FakePeerConnection,
+    performance: { now: () => 1000 },
+    document: { createElement: () => canvas, hidden: false },
+    window: {
+      RTCPeerConnection: FakePeerConnection,
+      setTimeout(cb, delay) { timers.set(++timerId, { cb, delay }); return timerId; },
+      clearTimeout(id) { timers.delete(id); },
+    },
+  });
+  const mirrorMod = new vm.SourceTextModule(source("mirror"), { context: sandbox });
+  const diagMod = new vm.SourceTextModule(source("diag"), { context: sandbox });
+  await mirrorMod.link(() => diagMod);
+  await mirrorMod.evaluate();
+
+  const track1 = { kind: "video", readyState: "live", id: "t1" };
+  const track2 = { kind: "video", readyState: "live", id: "t2" };
+  const fakeCamera = {
+    stream: { getVideoTracks: () => [track1] },
+    videos: [{ videoWidth: 640, videoHeight: 480 }],
+    speaking: false,
+    canSend: () => true,
+  };
+  const fakeLive = {
+    bufferedAmount: 0,
+    send(msg) { sentJson.push(msg); return true; },
+    sendBinary(blob) { sentBinary.push(blob); return true; },
+  };
+  const mirror = new mirrorMod.namespace.HeadsetMirror(fakeCamera, fakeLive);
+
+  // Request starts a sendonly local-only WebRTC peer (iceServers: []).
+  await mirror.handleSignal({ type: "rtc", action: "request", viewer_id: "a1b2" });
+  assert.equal(peers.length, 1);
+  assert.equal(JSON.stringify(peers[0].config), JSON.stringify({ iceServers: [] }));
+  assert.equal(peers[0].transceivers[0].init.direction, "sendonly");
+  assert.equal(sentJson[0].action, "offer");
+  assert.equal(sentJson[0].viewer_id, "a1b2");
+
+  // Early ICE candidate queues until answer arrives, then flushes.
+  await mirror.handleSignal({ type: "rtc", action: "candidate", viewer_id: "a1b2", candidate: "c1", sdp_mid: "0", sdp_mline_index: 0 });
+  assert.equal(peers[0].addedCandidates.length, 0);
+  await mirror.handleSignal({ type: "rtc", action: "answer", viewer_id: "a1b2", sdp: "v=0\r\nanswer" });
+  assert.equal(peers[0].addedCandidates.length, 1);
+
+  // Camera restart swaps the video track cleanly without tearing down WebRTC.
+  fakeCamera.stream = { getVideoTracks: () => [track2] };
+  mirror.setStream(fakeCamera.stream);
+  assert.deepEqual(peers[0].replaced, [track2]);
+
+  // Fallback closes WebRTC for that viewer and starts binary preview loop.
+  await mirror.handleSignal({ type: "rtc", action: "fallback", viewer_id: "a1b2" });
+  assert.equal(peers[0].closed, true);
+  assert.equal(sentBinary.length, 1);
+  assert.equal(blobCalls, 1);
+
+  // Backpressure pauses binary sends when bufferedAmount is high.
+  fakeLive.bufferedAmount = 256 * 1024;
+  for (const [id, t] of [...timers]) { timers.delete(id); t.cb(); }
+  assert.equal(sentBinary.length, 1);
+
+  // Close stops the fallback loop cleanly.
+  await mirror.handleSignal({ type: "rtc", action: "close", viewer_id: "a1b2" });
+  assert.equal(timers.size, 0);
 });

@@ -102,6 +102,7 @@ def main() -> None:
                 ws=BrainWebSocket,
                 ws_ping_interval=2.0,
                 ws_ping_timeout=2.0,
+                ws_per_message_deflate=False,
             )
         finally:
             server_log.removeFilter(log_filter)
