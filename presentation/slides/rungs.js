@@ -275,14 +275,18 @@ rungSlide('rungs68', {
   title: 'Make it work in a real room',
   get lead(){ return 'We gave up a little on catalogue photos to get much better at finding your item after it has moved.'; },
   get tags(){
-    const m6 = moved(6), m7 = moved(7), c5 = score(5, 'sop_v1/val'), c6 = score(6, 'sop_v1/val'), c7 = score(7, 'sop_v1/val');
+    const m6 = moved(6), m7 = moved(7), m8 = moved(8);
+    const c5 = score(5, 'sop_v1/val'), c6 = score(6, 'sop_v1/val'), c7 = score(7, 'sop_v1/val'), c8 = score(8, 'sop_v1/val');
+    const cLast = c8 || c7;
     return [
-      m6 && m7 ? [`Moved items: ${f3(m6.value)} → ${f3(m7.value)}`, true] : null,
-      c5 && c7 ? [`Catalogue: ${f3(c5.value)} → ${f3(c7.value)}, the price we paid`, false] : null,
-      m6 && m7 && c6 && c7 ? [`Gap between the two: ${f3(c6.value - m6.value)} → ${f3(c7.value - m7.value)}`, false] : null
+      m6 && m7 ? [`Moved items: ${f3(m6.value)} → ${f3(m7.value)}${m8 ? ` → ${f3(m8.value)}` : ''}`, true] : null,
+      c5 && cLast ? [`Catalogue: ${f3(c5.value)} → ${f3(cLast.value)}, the price we paid`, false] : null,
+      m6 && m7 && m8 && c6 && c7 && c8
+        ? [`Combined average: ${f3((c6.value + m6.value) / 2)} → ${f3((c7.value + m7.value) / 2)} → ${f3((c8.value + m8.value) / 2)}`, true]
+        : (m6 && m7 && c6 && c7 ? [`Gap between the two: ${f3(c6.value - m6.value)} → ${f3(c7.value - m7.value)}`, false] : null)
     ].filter(Boolean);
   },
-  note: 'Rungs 6 and 7 are chosen on the average of both scores, so a small catalogue dip is accepted on purpose. All scores are validation scores.',
+  note: 'Rungs 6 to 8 are chosen on the average of both scores, so a small catalogue dip is accepted on purpose. All scores are validation scores.',
   h3: 'Two questions, one model',
   sub: '<b>Catalogue</b>: SOP products it never saw. <span class="pinkt"><b>Moved</b>: a CORe50 item taught in one place, found in another</span>.',
   rungs: [6, 7, 8],

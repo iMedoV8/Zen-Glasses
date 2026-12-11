@@ -67,10 +67,11 @@ canvas.fx{width:1600px;height:900px;pointer-events:none}
 .tag+.tag{margin-top:12px}
 .tag i{width:9px;height:9px;margin-top:6px;border-radius:50%;background:#ffffffa6;flex:none}
 .tag.sure{color:var(--pink)}.tag.sure i{background:var(--pink)}
+.tag.live{color:var(--live)}.tag.live i{background:var(--live)}
 .badge{display:flex;align-items:center;gap:10px;margin-bottom:22px;font:600 13px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:#ffdc8f}
 .badge i{width:8px;height:8px;border-radius:50%;background:#ffcf5c;box-shadow:0 0 10px #ffcf5c99}
 .badge.live i{background:var(--live);box-shadow:0 0 10px var(--live)}
-.pinkt{color:var(--pink)}
+.pinkt{color:var(--pink)}.livet{color:var(--live)}
 
 /* the trained switch: a glass segmented control whose knob slides and turns pink */
 .seg2{position:relative;display:inline-flex;margin-top:30px;padding:4px;border-radius:99px;background:#0000004d;border:1px solid #ffffff26;box-shadow:inset 0 1px 3px #00000059}
@@ -349,6 +350,20 @@ body.print .sweep,body.print .notes,body.print .overview,body.print .toast{displ
 .up{background:#3ddc8426;color:#7ff0b0}.down{background:#ffb35c26;color:#ffc98a}
 .laxis{margin-top:6px}.laxis .ltrack{min-height:18px}
 .laxis b{position:absolute;top:0;transform:translateX(-50%);font:500 12.5px/1 var(--mono);color:var(--faint)}
+/* dual-bar rows on the ladder: SOP catalogue on top, CORe50 moved items underneath */
+.lrow.dual .ltrack::before{top:31%;height:9px;margin-top:-4.5px}
+.lrow.dual .ltrack::after{content:"";position:absolute;left:0;right:0;top:72%;height:9px;margin-top:-4.5px;border-radius:99px;background:#9fdcff12}
+.lrow.dual .lbar{top:31%;height:9px;margin-top:-4.5px}
+.lrow.dual .ldot{top:31%;width:16px;height:16px;margin:-8px 0 0 -8px}
+.lrow.dual .lci{top:31%;margin-top:-11px}
+.lrow.dual .lbar.mv{top:72%;height:9px;margin-top:-4.5px;background:linear-gradient(90deg,#9fdcff26,#9fdcff);box-shadow:0 0 18px -4px #9fdcffaa}
+.lrow.dual .ldot.mv{top:72%;width:15px;height:15px;margin:-7.5px 0 0 -7.5px;background:var(--live);box-shadow:0 0 0 4px #9fdcff36,0 0 14px #9fdcff}
+.lrow.dual .lval,.lrow.dual .ldelta{display:flex;flex-direction:column;justify-content:center;gap:5px}
+.lrow.dual .lval b{font:700 15.5px/1 var(--mono)}
+.lrow.dual .lval b.mv{color:var(--live)}
+.lrow.dual .ldelta em{padding:3px 6px;font:600 11.5px/1 var(--mono);text-align:center}
+.lrow.dual .ldelta em.mv{border:1px solid #9fdcff38}
+.lrow.dual .ldelta em.base{background:#9fdcff14;color:#9fdcffcc}
 /* moved-item pairs */
 .mpairs{display:flex;flex-direction:column;gap:34px;margin:auto 0 14px}
 .laxis.m{margin-bottom:auto}

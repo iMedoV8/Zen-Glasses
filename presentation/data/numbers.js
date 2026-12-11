@@ -474,7 +474,7 @@ window.ZEN_NUMBERS = {
             "ci_low": null,
             "note": "default settings (no search); one run with seed 0; best epoch chosen on this validation split; no confidence interval yet; RTX 3060 Laptop (Legion); full precision; per-epoch log in results/rung0_log.csv",
             "queries": 5896,
-            "row": 5,
+            "row": 6,
             "run": "runs/rung0",
             "source": "results/ladder_validation.csv",
             "value": 0.469
@@ -484,7 +484,7 @@ window.ZEN_NUMBERS = {
             "ci_low": null,
             "note": "default settings (no search); one run with seed 0; best epoch chosen on this validation split; no confidence interval yet; RTX 3060 Laptop (Legion); full precision; per-epoch log in results/rung0_log.csv",
             "queries": 5896,
-            "row": 5,
+            "row": 6,
             "run": "runs/rung0",
             "source": "results/ladder_validation.csv",
             "value": 0.6155
@@ -509,6 +509,28 @@ window.ZEN_NUMBERS = {
       },
       "measured": true,
       "scores": {
+        "core50_v1/moved": {
+          "recall_at_1": {
+            "ci_high": null,
+            "ci_low": null,
+            "note": "500 teaching pictures; no test session used; no confidence interval yet",
+            "queries": 2965,
+            "row": 3,
+            "run": "runs/rung1_core50",
+            "source": "results/ladder_validation.csv",
+            "value": 0.8175
+          },
+          "recall_at_5": {
+            "ci_high": null,
+            "ci_low": null,
+            "note": "500 teaching pictures; no test session used; no confidence interval yet",
+            "queries": 2965,
+            "row": 3,
+            "run": "runs/rung1_core50",
+            "source": "results/ladder_validation.csv",
+            "value": 0.9774
+          }
+        },
         "sop_v1/val": {
           "map_at_r": {
             "ci_high": 0.489496,
@@ -599,7 +621,7 @@ window.ZEN_NUMBERS = {
             "ci_low": null,
             "note": "default settings (no search); one run with seed 0; no confidence interval yet; per-epoch log in results/rung3_log.csv",
             "queries": 5896,
-            "row": 6,
+            "row": 7,
             "run": "runs/rung3",
             "source": "results/ladder_validation.csv",
             "value": 0.8151
@@ -609,7 +631,7 @@ window.ZEN_NUMBERS = {
             "ci_low": null,
             "note": "default settings (no search); one run with seed 0; no confidence interval yet; per-epoch log in results/rung3_log.csv",
             "queries": 5896,
-            "row": 6,
+            "row": 7,
             "run": "runs/rung3",
             "source": "results/ladder_validation.csv",
             "value": 0.9116
@@ -628,7 +650,7 @@ window.ZEN_NUMBERS = {
             "ci_low": null,
             "note": "mean of seeds 0, 1, 2 (Recall@1 0.9150, 0.9147, 0.9125); the main rung 4 set (decided 2026-12-01 before scores were opened); best epoch chosen on this validation split; no confidence interval yet",
             "queries": 5896,
-            "row": 7,
+            "row": 8,
             "run": "zen-rung4-check-seeds/runs/rung4_tuned-seeds",
             "source": "results/ladder_validation.csv",
             "value": 0.9141
@@ -638,7 +660,7 @@ window.ZEN_NUMBERS = {
             "ci_low": null,
             "note": "mean of seeds 0, 1, 2 (Recall@1 0.9150, 0.9147, 0.9125); the main rung 4 set (decided 2026-12-01 before scores were opened); best epoch chosen on this validation split; no confidence interval yet",
             "queries": 5896,
-            "row": 7,
+            "row": 8,
             "run": "zen-rung4-check-seeds/runs/rung4_tuned-seeds",
             "source": "results/ladder_validation.csv",
             "value": 0.9621
@@ -657,7 +679,7 @@ window.ZEN_NUMBERS = {
             "ci_low": null,
             "note": "winner chosen on validation; mean of seeds 0, 1, 2 (Recall@1 0.9118, 0.9154, 0.9201); best epoch chosen on this validation split; no confidence interval yet",
             "queries": 5896,
-            "row": 8,
+            "row": 9,
             "run": "zen-rung5-c2-triplet-seeds-seeds/runs/rung5_triplet_tuned-seeds",
             "source": "results/ladder_validation.csv",
             "value": 0.9158
@@ -667,7 +689,7 @@ window.ZEN_NUMBERS = {
             "ci_low": null,
             "note": "winner chosen on validation; mean of seeds 0, 1, 2 (Recall@1 0.9118, 0.9154, 0.9201); best epoch chosen on this validation split; no confidence interval yet",
             "queries": 5896,
-            "row": 8,
+            "row": 9,
             "run": "zen-rung5-c2-triplet-seeds-seeds/runs/rung5_triplet_tuned-seeds",
             "source": "results/ladder_validation.csv",
             "value": 0.9617
@@ -686,7 +708,7 @@ window.ZEN_NUMBERS = {
             "ci_low": null,
             "note": "mean of seeds 0, 1, 2 (Recall@1 0.6108, 0.5895, 0.5868); 500 teaching pictures; no test session used; no confidence interval for the mean yet (per seed 95% intervals over objects in moved_item.json)",
             "queries": 2965,
-            "row": 10,
+            "row": 11,
             "run": "eval-rung6/rung6_last2_tuned_wise050 (+ seed1, seed2)",
             "source": "results/ladder_validation.csv",
             "value": 0.5957
@@ -696,7 +718,7 @@ window.ZEN_NUMBERS = {
             "ci_low": null,
             "note": "mean of seeds 0, 1, 2 (Recall@1 0.6108, 0.5895, 0.5868); 500 teaching pictures; no test session used; no confidence interval for the mean yet (per seed 95% intervals over objects in moved_item.json)",
             "queries": 2965,
-            "row": 10,
+            "row": 11,
             "run": "eval-rung6/rung6_last2_tuned_wise050 (+ seed1, seed2)",
             "source": "results/ladder_validation.csv",
             "value": 0.9141
@@ -708,7 +730,7 @@ window.ZEN_NUMBERS = {
             "ci_low": null,
             "note": "winner chosen on the average with the moved-item check; mean of seeds 0, 1, 2 (Recall@1 0.8938, 0.8945, 0.8889; recomputed on the laptop); Recall@5 not recorded; no confidence interval yet",
             "queries": 5896,
-            "row": 9,
+            "row": 10,
             "run": "eval-rung6/rung6_last2_tuned_wise050 (+ seed1, seed2)",
             "source": "results/ladder_validation.csv",
             "value": 0.8924
@@ -727,7 +749,7 @@ window.ZEN_NUMBERS = {
             "ci_low": null,
             "note": "mean of seeds 0, 1, 2 (Recall@1 0.8047, 0.7238, 0.7551); 500 teaching pictures; no test session used; no confidence interval for the mean yet",
             "queries": 2965,
-            "row": 12,
+            "row": 13,
             "run": "eval-rung7/rung7-seed0 (+ seed1, seed2)",
             "source": "results/ladder_validation.csv",
             "value": 0.7612
@@ -737,7 +759,7 @@ window.ZEN_NUMBERS = {
             "ci_low": null,
             "note": "mean of seeds 0, 1, 2 (Recall@1 0.8047, 0.7238, 0.7551); 500 teaching pictures; no test session used; no confidence interval for the mean yet",
             "queries": 2965,
-            "row": 12,
+            "row": 13,
             "run": "eval-rung7/rung7-seed0 (+ seed1, seed2)",
             "source": "results/ladder_validation.csv",
             "value": 0.9628
@@ -749,7 +771,7 @@ window.ZEN_NUMBERS = {
             "ci_low": null,
             "note": "settings and best epoch chosen on the average with the moved-item check; mean of seeds 0, 1, 2 (Recall@1 0.8757, 0.8777, 0.8557; recomputed on the laptop); not blended: the 50% blend did not raise seed 0's average (0.839 vs 0.840); 8 epochs, not 20, to fit the budget; no folds (the folds job failed); no confidence interval yet",
             "queries": 5896,
-            "row": 11,
+            "row": 12,
             "run": "eval-rung7/rung7-seed0 (+ seed1, seed2)",
             "source": "results/ladder_validation.csv",
             "value": 0.8697
@@ -759,7 +781,7 @@ window.ZEN_NUMBERS = {
             "ci_low": null,
             "note": "settings and best epoch chosen on the average with the moved-item check; mean of seeds 0, 1, 2 (Recall@1 0.8757, 0.8777, 0.8557; recomputed on the laptop); not blended: the 50% blend did not raise seed 0's average (0.839 vs 0.840); 8 epochs, not 20, to fit the budget; no folds (the folds job failed); no confidence interval yet",
             "queries": 5896,
-            "row": 11,
+            "row": 12,
             "run": "eval-rung7/rung7-seed0 (+ seed1, seed2)",
             "source": "results/ladder_validation.csv",
             "value": 0.937
@@ -770,9 +792,44 @@ window.ZEN_NUMBERS = {
     },
     "8": {
       "differences": {},
-      "measured": false,
-      "scores": {},
-      "trained_by": null
+      "measured": true,
+      "scores": {
+        "core50_v1/moved": {
+          "recall_at_1": {
+            "ci_high": null,
+            "ci_low": null,
+            "note": "mean of seeds 0, 1, 2 (Recall@1 0.9632, 0.9683, 0.9450; Recall@5 0.9966, 0.9970, 0.9963); 500 teaching pictures; no test session used; no confidence interval for the mean yet (per seed 95% intervals over objects in moved_item.json)",
+            "queries": 2965,
+            "row": 15,
+            "run": "eval-rung8/rung8-seed0 (+ seed1, seed2)",
+            "source": "results/ladder_validation.csv",
+            "value": 0.9589
+          },
+          "recall_at_5": {
+            "ci_high": null,
+            "ci_low": null,
+            "note": "mean of seeds 0, 1, 2 (Recall@1 0.9632, 0.9683, 0.9450; Recall@5 0.9966, 0.9970, 0.9963); 500 teaching pictures; no test session used; no confidence interval for the mean yet (per seed 95% intervals over objects in moved_item.json)",
+            "queries": 2965,
+            "row": 15,
+            "run": "eval-rung8/rung8-seed0 (+ seed1, seed2)",
+            "source": "results/ladder_validation.csv",
+            "value": 0.9966
+          }
+        },
+        "sop_v1/val": {
+          "recall_at_1": {
+            "ci_high": null,
+            "ci_low": null,
+            "note": "settings and best epoch chosen on the average with the moved-item check; mean of seeds 0, 1, 2 (Recall@1 0.8119, 0.8073, 0.8304; recomputed on the laptop; before stage 2: 0.8757); Recall@5 not recorded; no confidence interval yet",
+            "queries": 5896,
+            "row": 14,
+            "run": "eval-rung8/rung8-seed0 (+ seed1, seed2)",
+            "source": "results/ladder_validation.csv",
+            "value": 0.8165
+          }
+        }
+      },
+      "trained_by": "pretrained backbone; last 2 blocks + head trained by us"
     }
   },
   "sources": [

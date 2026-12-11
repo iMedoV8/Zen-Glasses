@@ -412,62 +412,82 @@ def('learn', {
 const AX0 = .4, AX1 = 1, axp = v => ((Math.max(AX0, Math.min(AX1, v)) - AX0) / (AX1 - AX0) * 100).toFixed(2);
 const TICKS = [.4, .5, .6, .7, .8, .9, 1];
 const finite = x => Number.isFinite(x);
-function barRow(n, s, prev, us, training){
+function barRow(n, s, prev, m, prevM, us, training){
   const ok = s && finite(s.ci_low) && finite(s.ci_high);
   const d = s && prev ? s.value - prev.value : null;
-  return `<div class="lrow${us ? ' us' : ''}${s ? '' : ' empty'}" data-n="${n}">
+  const dm = m && prevM ? m.value - prevM.value : null;
+  const dual = Boolean(s && m);
+  return `<div class="lrow${us ? ' us' : ''}${dual ? ' dual' : ''}${s ? '' : ' empty'}" data-n="${n}">
     <span class="lrung">${n}</span>
     <span class="lname">${RUNG_TEXT[n][0]}<small>${trainedBy(n)}</small></span>
     <span class="ltrack">${TICKS.map(v => `<i class="lgrid" style="left:${axp(v)}%"></i>`).join('')}
       ${s ? `<i class="lbar" style="width:${axp(s.value)}%"></i><i class="ldot" style="left:${axp(s.value)}%"></i>
-        ${ok ? `<i class="lci" style="left:${axp(s.ci_low)}%;width:${(axp(s.ci_high) - axp(s.ci_low)).toFixed(2)}%"></i>` : ''}`
+        ${ok ? `<i class="lci" style="left:${axp(s.ci_low)}%;width:${(axp(s.ci_high) - axp(s.ci_low)).toFixed(2)}%"></i>` : ''}
+        ${m ? `<i class="lbar mv" style="width:${axp(m.value)}%"></i><i class="ldot mv" style="left:${axp(m.value)}%"></i>` : ''}`
       : `<span class="lnote">${training ? 'training now' : 'not run'}</span>`}</span>
-    <span class="lval">${s ? `<b class="num" data-v="${s.value}">${s.value.toFixed(3)}</b>` : ''}</span>
-    <span class="ldelta">${d == null ? '' : `<em class="${d >= 0 ? 'up' : 'down'}">${d >= 0 ? '+' : '−'}${Math.abs(d).toFixed(3)}</em>`}</span>
+    <span class="lval">${s ? `<b class="num" data-v="${s.value}">${s.value.toFixed(3)}</b>` : ''}${m ? `<b class="num mv" data-v="${m.value}">${m.value.toFixed(3)}</b>` : ''}</span>
+    <span class="ldelta">${d == null ? '' : `<em class="${d >= 0 ? 'up' : 'down'}">${d >= 0 ? '+' : '−'}${Math.abs(d).toFixed(3)}</em>`}${m ? (dm == null ? '<em class="mv base">base</em>' : `<em class="mv ${dm >= 0 ? 'up' : 'down'}">${dm >= 0 ? '+' : '−'}${Math.abs(dm).toFixed(3)}</em>`) : ''}</span>
   </div>`;
 }
 def('ladder', {
   dim: .85,
   html: () => {
     const sc = n => score(n, 'sop_v1/val');
-    let prev = null; const rows = [];
-    for (let n = 0; n <= 8; n++) { const s = sc(n); rows.push(barRow(n, s, prev, isUs(trainedBy(n)), n >= 7)); if (s) prev = s; }
+    const mv = n => score(n, 'core50_v1/moved');
+    let prev = null, prevM = null; const rows = [];
+    for (let n = 0; n <= 8; n++) {
+      const s = sc(n), m = mv(n);
+      rows.push(barRow(n, s, prev, m, prevM, isUs(trainedBy(n)), n >= 7));
+      if (s) prev = s;
+      if (m) prevM = m;
+    }
     const measured = [...Array(9).keys()].filter(n => sc(n)).length;
-    const dips = []; let p = null;
-    for (let n = 0; n <= 8; n++) { const s = sc(n); if (s && p && s.value < p.v) dips.push([n, p.n]); if (s) p = {v: s.value, n}; }
     const best = [...Array(9).keys()].map(n => [n, sc(n)]).filter(x => x[1]).sort((a, b) => b[1].value - a[1].value)[0];
+    const bestM = [...Array(9).keys()].map(n => [n, mv(n)]).filter(x => x[1]).sort((a, b) => b[1].value - a[1].value)[0];
+    const m6 = mv(6), m7 = mv(7), m8 = mv(8);
     return `<div class="tilt"><div class="cap glass">
       <h2>The training ladder</h2>
-      <p>All nine rungs together. Each adds one training technique and is scored on products the model never saw.</p>
-      ${best ? `<div class="tag sure"><i></i>Best so far: rung ${best[0]}, ${best[1].value.toFixed(3)}</div>` : ''}
-      ${dips.length ? `<div class="tag"><i></i>${dips.map(([n, m]) => `Rung ${n} is below rung ${m}`).join('; ')}: shown, not hidden</div>` : ''}
-      <div class="note">${measured} of 9 rungs measured. The number on the right is the change from the rung before. A thin line is the 95% interval, where it is computed.</div>
+      <p>All nine rungs together. Each adds one technique, scored on unseen SOP products and — for moved items — CORe50 rooms.</p>
+      ${best ? `<div class="tag sure"><i></i>Best on SOP catalogue: rung ${best[0]}, ${best[1].value.toFixed(3)}</div>` : ''}
+      ${bestM ? `<div class="tag live"><i></i>Best on moved items (CORe50): rung ${bestM[0]}, ${bestM[1].value.toFixed(3)}</div>` : ''}
+      ${m6 && m7 && m8 ? `<div class="tag"><i></i>Why SOP dips in rungs 6–8: we optimised for moved items too (${m6.value.toFixed(3)} → ${m7.value.toFixed(3)} → ${m8.value.toFixed(3)}), trading a small catalogue dip for a huge real-room gain.</div>` : ''}
+      <div class="note">${measured} of 9 rungs measured. Right badges show the change from the previous measured rung on that set.</div>
     </div></div>
     <div class="depth"><div class="chart glass lchart">
-      <h3>Recall@1 on SOP validation products</h3>
-      <p class="sub">How often the right product comes first, out of 5,896 searches. <span class="pinkt">Pink: trained by us</span>.</p>
+      <h3>Recall@1 · SOP validation &amp; CORe50 moved</h3>
+      <p class="sub"><span class="pinkt">Pink: SOP products (5,896)</span> · <span class="livet">Blue: CORe50 moved items (2,965)</span> · White: pretrained.</p>
       <div class="lrows">${rows.reverse().join('')}</div>
       <div class="laxis"><span></span><span></span><span class="ltrack">${TICKS.map(v => `<b style="left:${axp(v)}%">${v.toFixed(1)}</b>`).join('')}</span><span></span><span></span></div>
     </div></div>`;
   },
   build(t, h){
     const bars = [...h.qa('.lrow')].reverse();
-    t.call(() => h.ro([['metric', 'Recall@1'], ['searches', '5,896'], ['rungs measured', `${h.qa('.lbar').length} of 9`], ['source', 'results/*.csv']]), null, 0);
+    t.call(() => h.ro([['metric', 'Recall@1'], ['searches', '5,896 SOP · 2,965 moved'], ['rungs measured', `${h.qa('.lrow:not(.empty)').length} of 9`], ['source', 'results/*.csv']]), null, 0);
     h.capIn(t, h.q('.cap')); h.roShow(t, .6);
     t.fromTo(h.q('.chart'), {opacity: 0, y: 30, scale: .96, filter: 'blur(12px)'}, {opacity: 1, y: 0, scale: 1, filter: 'blur(0px)', duration: 1.1}, .35)
      .fromTo(bars, {opacity: 0, x: -14}, {opacity: 1, x: 0, duration: .5, stagger: .06}, .7)
      .set([...h.qa('.lbar'), ...h.qa('.ldot'), ...h.qa('.lci'), ...h.qa('.lval b'), ...h.qa('.ldelta em')], {opacity: 0}, 0);
     let at = 1.2;
     bars.forEach(row => {
-      const bar = row.querySelector('.lbar'); if (!bar) return;
-      const dot = row.querySelector('.ldot'), ci = row.querySelector('.lci'), num = row.querySelector('.lval b'), dl = row.querySelector('.ldelta em');
-      t.fromTo(bar, {opacity: 1, scaleX: 0}, {scaleX: 1, duration: .8, ease: 'power3.out'}, at)
-       .fromTo(dot, {opacity: 0, scale: 0}, {opacity: 1, scale: 1, duration: .4, ease: 'back.out(2.4)'}, at + .6)
-       .set(num, {opacity: 1}, at)
+      const sopBar = row.querySelector('.lbar:not(.mv)'); if (!sopBar) return;
+      const sopDot = row.querySelector('.ldot:not(.mv)'), ci = row.querySelector('.lci');
+      const sopNum = row.querySelector('.lval b:not(.mv)'), sopDl = row.querySelector('.ldelta em:not(.mv)');
+      const mvBar = row.querySelector('.lbar.mv'), mvDot = row.querySelector('.ldot.mv');
+      const mvNum = row.querySelector('.lval b.mv'), mvDl = row.querySelector('.ldelta em.mv');
+      t.fromTo(sopBar, {opacity: 1, scaleX: 0}, {scaleX: 1, duration: .8, ease: 'power3.out'}, at)
+       .fromTo(sopDot, {opacity: 0, scale: 0}, {opacity: 1, scale: 1, duration: .4, ease: 'back.out(2.4)'}, at + .6)
+       .set(sopNum, {opacity: 1}, at)
        .call(() => h.sound('tick'), null, at + .6);
-      h.countUp(t, num, +num.dataset.v, at, 3, .8);
+      h.countUp(t, sopNum, +sopNum.dataset.v, at, 3, .8);
       if (ci) t.fromTo(ci, {opacity: 0, scaleX: 0}, {opacity: 1, scaleX: 1, duration: .5}, at + .7);
-      if (dl) t.fromTo(dl, {opacity: 0, y: 6}, {opacity: 1, y: 0, duration: .4}, at + .8);
+      if (sopDl) t.fromTo(sopDl, {opacity: 0, y: 6}, {opacity: 1, y: 0, duration: .4}, at + .8);
+      if (mvBar) {
+        t.fromTo(mvBar, {opacity: 1, scaleX: 0}, {scaleX: 1, duration: .8, ease: 'power3.out'}, at + .1)
+         .fromTo(mvDot, {opacity: 0, scale: 0}, {opacity: 1, scale: 1, duration: .4, ease: 'back.out(2.4)'}, at + .7)
+         .set(mvNum, {opacity: 1}, at + .1);
+        h.countUp(t, mvNum, +mvNum.dataset.v, at + .1, 3, .8);
+        if (mvDl) t.fromTo(mvDl, {opacity: 0, y: 6}, {opacity: 1, y: 0, duration: .4}, at + .85);
+      }
       at += .3;
     });
   }
