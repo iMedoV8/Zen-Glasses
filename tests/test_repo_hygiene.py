@@ -15,7 +15,7 @@ FORBIDDEN_SUFFIXES = {
     # weights and arrays
     ".pt", ".pth", ".ckpt", ".safetensors", ".onnx", ".npz", ".npy",
     # video and audio
-    ".mp4", ".mov", ".avi", ".mkv", ".wav", ".mp3", ".m4a", ".flac",
+    ".mp4", ".mov", ".avi", ".mkv", ".webm", ".wav", ".mp3", ".m4a", ".flac",
     # memory databases
     ".db", ".sqlite", ".sqlite3",
 }  # fmt: skip
@@ -37,6 +37,10 @@ MUST_BE_IGNORED = [
     ".env",
     "certs/brain.pem",
     "certs/brain-key.pem",
+    "presentation/media/keys.mp4",
+    "presentation/media/keys.webm",
+    "presentation/clip.webm",
+    "presentation/out/deck.pdf",
 ]
 
 

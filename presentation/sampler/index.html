@@ -1,0 +1,595 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zen Glasses Deck Styles</title>
+<meta name="claude:search" content="A style sampler for an animated presentation deck about smart glasses that recognise your own item among identical lookalikes. Six visual styles each play the same two animated moments: four identical bottles where only yours gets a pink outline, and a cloud of dots separating into clusters as a model learns. Viewers switch styles with buttons or number keys and pick one.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&family=Chakra+Petch:wght@500;700&family=Instrument+Sans:wght@400;600;700&family=JetBrains+Mono:wght@400;600&family=Shippori+Mincho:wght@500;700&family=Sora:wght@300;600&family=Unbounded:wght@500;800&family=Zen+Kaku+Gothic+New:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a design studio's pitch board, calm around a loud stage.
+   IDEA: a director's monitor: one 16:9 stage, six looks of the same shot.
+   PICTURE: the stage itself, playing the opener and Watch it learn.
+   COLOUR and TYPE: neutral page; each style carries its own palette and faces.
+   LAYOUT: short header, the stage, scene controls, six style buttons. */
+:root{color-scheme:light dark;
+  --bg:light-dark(#f3f3f1,#0d0e10);--ink:light-dark(#141518,#ecedef);--muted:light-dark(#585b63,#a3a7b0);
+  --line:light-dark(#d9dadd,#26282d);--card:light-dark(#ffffff,#16181b);--pink:light-dark(#c8105f,#ff5ca8)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Instrument Sans",system-ui,sans-serif;overflow-x:clip}
+::selection{background:var(--pink);color:#fff}
+.wrap{max-width:1240px;margin:0 auto;padding:clamp(20px,3vw,40px) max(4vw,16px) 56px}
+h1{font:700 clamp(28px,3.4vw,44px)/1.05 "Instrument Sans",sans-serif;letter-spacing:-.02em;margin:0 0 10px;text-wrap:balance}
+.lede{margin:0 0 22px;color:var(--muted);max-width:68ch}
+kbd{font:600 13px "JetBrains Mono",monospace;border:1px solid var(--line);border-radius:5px;padding:1px 6px;background:var(--card)}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible{outline:2px solid var(--pink);outline-offset:3px}
+
+/* ---------- stage ---------- */
+.stage{position:relative;aspect-ratio:16/9;width:100%;overflow:hidden;border-radius:14px;container-type:inline-size;isolation:isolate;
+  background:var(--s-bg);color:var(--s-ink);box-shadow:0 24px 60px -30px rgba(0,0,0,.55)}
+.stage>*{position:absolute;inset:0}
+.stage svg{width:100%;height:100%}
+.sceneA,.sceneB{will-change:transform,opacity,filter;perspective:1400px}
+canvas.pts{width:100%;height:100%}
+.wipe{background:var(--s-wipe);opacity:0;pointer-events:none;z-index:6}
+.wipe::after{content:"";position:absolute;top:0;bottom:0;right:0;width:3px;background:var(--s-scan);box-shadow:0 0 18px 4px var(--s-scan)}
+.x{display:none}
+
+/* caption panel */
+.cap{position:absolute;inset:auto;left:5.5%;top:17%;width:33%;padding:2.2cqw;z-index:4}
+.cap h2{margin:0 0 1.2cqw;font:var(--s-h2);letter-spacing:var(--s-track);line-height:1.02;text-wrap:balance}
+.cap p{margin:0;font:var(--s-p);color:var(--s-muted);max-width:30ch}
+.tag{display:flex;align-items:center;gap:.7cqw;margin-top:1.8cqw;font:var(--s-data);color:var(--s-muted)}
+.tag i{width:.75cqw;height:.75cqw;border-radius:50%;background:var(--s-muted);flex:none}
+.tag.sure{color:var(--s-yours)}.tag.sure i{background:var(--s-yours)}
+.states{display:flex;gap:1.4cqw;margin-top:1.8cqw;font:var(--s-data)}
+.states span{color:var(--s-muted);opacity:.55;transition:opacity .4s,color .4s}
+.states span.on{opacity:1;color:var(--s-ink)}
+.states span.on.post{color:var(--s-yours)}
+.note{margin-top:1.4cqw;font:var(--s-small);color:var(--s-muted);opacity:.85;max-width:34ch}
+
+/* status strip, borrowed from the headset view */
+.hud{position:absolute;inset:auto;top:3.2%;left:50%;transform:translateX(-50%);display:flex;gap:1.6cqw;align-items:center;
+  font:var(--s-data);color:var(--s-ink);white-space:nowrap;z-index:5;padding:.7cqw 1.6cqw}
+.hud [data-l]::before{content:attr(data-l);color:var(--s-muted);margin-right:.5cqw;font-weight:400}
+.hud b{font-weight:600}
+.hud .dot{width:.6cqw;height:.6cqw;border-radius:50%;background:#3ddc84;display:inline-block;margin-right:.5cqw;box-shadow:0 0 .8cqw #3ddc84}
+
+/* bottles */
+.btl .body{fill:var(--s-bfill);stroke:var(--s-bstroke);stroke-width:var(--s-bw);stroke-dasharray:var(--s-bdash);stroke-linecap:round}
+.btl .band{fill:var(--s-band);stroke:var(--s-bstroke);stroke-width:calc(var(--s-bw) * .6);stroke-dasharray:var(--s-bdash);stroke-linecap:round}
+.table{stroke:var(--s-line);stroke-width:2}
+.brk{fill:none;stroke:var(--s-ink);stroke-width:2.5;opacity:.85}
+.brk-l{font:600 22px var(--s-fdata);fill:var(--s-muted)}
+.yours-o{fill:none;stroke:var(--s-yours);stroke-width:4}
+.yours-pill rect{fill:var(--s-yours)}
+.yours-pill text{font:700 24px var(--s-fd);fill:var(--s-onyours)}
+.guess rect{fill:none;stroke:var(--s-muted);stroke-width:2.5;stroke-dasharray:10 9}
+.guess text{font:600 24px var(--s-fdata);fill:var(--s-muted)}
+.scan{fill:var(--s-scan)}
+
+/* ---------- 1 Vision Clear: passthrough room, glass windows that float and tilt ---------- */
+[data-style=vision]{--s-bg:linear-gradient(165deg,#7f6c5e,#4b3e36 55%,#2a221d);
+  --s-ink:#fff;--s-muted:#f3ece4c7;--s-line:#ffffff40;--s-yours:#ff5ca8;--s-onyours:#fff;--s-scan:#ffffffcc;--s-wipe:transparent;
+  --s-bfill:url(#glass);--s-band:#ffffff24;--s-bstroke:#ffffffc2;--s-bw:2;--s-bdash:none;
+  --s-fd:"Instrument Sans",sans-serif;--s-fdata:"Instrument Sans",sans-serif;--s-track:-.025em;
+  --s-h2:700 3.5cqw/1.02 "Instrument Sans",sans-serif;--s-p:400 1.5cqw/1.42 "Instrument Sans",sans-serif;
+  --s-data:600 1.05cqw/1.2 "Instrument Sans",sans-serif;--s-small:400 .95cqw/1.4 "Instrument Sans",sans-serif}
+[data-style=vision] .x-vision{display:block}
+.room{inset:-3%}
+.room i{position:absolute;display:block}
+.room .win{left:56%;top:5%;width:34%;height:46%;border-radius:1cqw;opacity:.85;filter:blur(1.3cqw);
+  background:linear-gradient(90deg,transparent 49.2%,#3b312b 49.2% 50.8%,transparent 50.8%),linear-gradient(transparent 47.5%,#3b312b 47.5% 50.5%,transparent 50.5%),linear-gradient(172deg,#eef5f9,#bdd3df 60%,#a2bcc9)}
+.room .lamp{left:6%;top:2%;width:18%;height:26%;border-radius:50%;background:radial-gradient(#ffe6ba,#ffb86b00 70%);filter:blur(1cqw)}
+.room .plant{left:41%;top:26%;width:9%;height:52%;border-radius:46% 54% 38% 62%;background:radial-gradient(circle at 40% 30%,#557548,#22301f 72%);filter:blur(1.5cqw);opacity:.75}
+.room .bk{width:2.8cqw;height:2.8cqw;border-radius:50%;background:#ffd59a;filter:blur(.45cqw);opacity:.32}
+.room .b1{left:29%;top:11%}.room .b2{left:33.5%;top:19%;width:1.8cqw;height:1.8cqw}.room .b3{left:23%;top:7%;width:1.4cqw;height:1.4cqw}
+.room .desk{left:0;right:0;top:82.6%;bottom:0;filter:blur(.12cqw);
+  background:linear-gradient(#b08a6b,#7a5a44 18%,#4a3528 60%,#2e2119);box-shadow:inset 0 1px 0 #ffffff59}
+.dim{opacity:0;pointer-events:none;background:radial-gradient(70% 70% at 64% 50%,#00000040,#000000a6)}
+[data-style=vision] .room{translate:calc(var(--px,0) * -2.2cqw) calc(var(--py,0) * -1.3cqw)}
+[data-style=vision] .sceneA svg{translate:calc(var(--px,0) * .7cqw) calc(var(--py,0) * .45cqw)}
+[data-style=vision] .cap{background:linear-gradient(160deg,#ffffff33,#ffffff12 70%);backdrop-filter:blur(26px) saturate(1.5);-webkit-backdrop-filter:blur(26px) saturate(1.5);
+  border:1px solid #ffffff42;border-radius:2.4cqw;padding:2.4cqw 2.6cqw;
+  box-shadow:inset 0 1px 0 #ffffff8c,inset 0 -1px 0 #ffffff14,0 2.4cqw 4.4cqw -1.6cqw #000000a6}
+.tilt{position:absolute;inset:0;transform-origin:22% 38%}
+[data-style=vision] .tilt{rotate:var(--tilt,0 1 0 0deg);translate:calc(var(--px,0) * 1.3cqw) calc(var(--py,0) * .8cqw)}
+[data-style=vision] .cap::after{content:"";position:absolute;left:50%;bottom:-1.7cqw;width:8%;height:.42cqw;border-radius:99px;background:#ffffff59;transform:translateX(-50%)}
+[data-style=vision] .tag{color:#ffffffd9}
+[data-style=vision] .hud{background:#ffffff1f;backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid #ffffff38;border-radius:99px;box-shadow:inset 0 1px 0 #ffffff59}
+[data-style=vision] .table,[data-style=vision] #scan{display:none}
+[data-style=vision] .brk{stroke:#ffffffa6;stroke-width:2;stroke-linecap:round}
+[data-style=vision] .brk-l{fill:#ffffffd9;font-weight:600}
+[data-style=vision] .yours-o{stroke-width:3.5;filter:drop-shadow(0 0 10px #ff5ca8b3)}
+[data-style=vision] .yours-pill rect{filter:drop-shadow(0 6px 10px #0006)}
+.shadow{fill:#000;opacity:.55;filter:url(#soft)}
+.liq{fill:url(#water)}.liq-top{fill:#fff;opacity:.55}
+.spec{fill:#fff;opacity:.5}.spec2{fill:#fff;opacity:.22}
+.yours-fill{fill:#ff5ca8;opacity:0}
+.check{fill:none;stroke:#fff;stroke-width:3.5;stroke-linecap:round;stroke-linejoin:round}
+
+/* ---------- 2 Mission Control: an instrument panel that scans, guesses, locks ---------- */
+[data-style=mission]{--s-bg:radial-gradient(80% 70% at 60% 50%,transparent 40%,#000a 100%),linear-gradient(#7fd4ff0d 1px,transparent 1px) 0 0/5cqw 5cqw,linear-gradient(90deg,#7fd4ff0d 1px,transparent 1px) 0 0/5cqw 5cqw,#060a0e;
+  --s-ink:#e6f1f8;--s-muted:#8fa7b8;--s-line:#7fd4ff55;--s-yours:#ff3d9a;--s-onyours:#060a0e;--s-scan:#7fd4ff;--s-wipe:#060a0e;
+  --s-bfill:#0b141b;--s-band:#11202b;--s-bstroke:#cfe3f1;--s-bw:1.6;--s-bdash:none;
+  --s-fd:"Chakra Petch",sans-serif;--s-fdata:"JetBrains Mono",monospace;--s-track:-.01em;
+  --s-h2:700 3.2cqw/1.02 "Chakra Petch",sans-serif;--s-p:500 1.45cqw/1.4 "Chakra Petch",sans-serif;
+  --s-data:400 .95cqw/1.2 "JetBrains Mono",monospace;--s-small:400 .85cqw/1.45 "JetBrains Mono",monospace}
+[data-style=mission] .x-mission{display:block}
+.rulers{inset:1.6cqw;border:1px solid #7fd4ff22;
+  background:repeating-linear-gradient(90deg,#7fd4ff55 0 1px,transparent 1px 2.5cqw) top/100% .6cqw no-repeat,
+             repeating-linear-gradient(90deg,#7fd4ff55 0 1px,transparent 1px 2.5cqw) bottom/100% .6cqw no-repeat,
+             repeating-linear-gradient(#7fd4ff55 0 1px,transparent 1px 2.5cqw) left/.6cqw 100% no-repeat,
+             repeating-linear-gradient(#7fd4ff55 0 1px,transparent 1px 2.5cqw) right/.6cqw 100% no-repeat}
+.scanlines{pointer-events:none;z-index:7;background:repeating-linear-gradient(0deg,#ffffff07 0 1px,transparent 1px 3px)}
+[data-style=mission] .cap{border:1px solid #7fd4ff40;background:#060a0ecc}
+[data-style=mission] .cap::before,[data-style=mission] .cap::after{content:"";position:absolute;width:1.4cqw;height:1.4cqw;border:2px solid var(--s-scan)}
+[data-style=mission] .cap::before{left:-1px;top:-1px;border-right:0;border-bottom:0}
+[data-style=mission] .cap::after{right:-1px;bottom:-1px;border-left:0;border-top:0}
+[data-style=mission] .hud{left:1.6cqw;right:1.6cqw;transform:none;top:1.6cqw;justify-content:space-between;border-bottom:1px solid #7fd4ff30;padding:.9cqw 1.6cqw;background:#060a0e99}
+[data-style=mission] .brk{stroke:#cfe3f1;stroke-width:2}
+.wire path{fill:none;stroke:#7fd4ff;stroke-width:1.2}
+.lockbk{fill:none;stroke:var(--s-yours);stroke-width:3.5;stroke-linecap:square}
+.ret{fill:none;stroke:var(--s-yours);stroke-width:1.8}
+.ret-ring{stroke-dasharray:7 8}
+.ret-dot{fill:var(--s-yours)}
+.readout{inset:auto;left:5.5%;bottom:7%;width:33%;z-index:4;border:1px solid #7fd4ff33;background:#060a0ecc;padding:1cqw 1.4cqw;font:400 .95cqw/1 "JetBrains Mono",monospace;color:#8fa7b8}
+.readout div{display:flex;justify-content:space-between;gap:1cqw;padding:.55cqw 0;border-bottom:1px solid #7fd4ff1a}
+.readout div:last-child{border-bottom:0}
+.readout b{color:#e6f1f8;font-weight:600;transition:color .3s}
+.readout b.hot{color:#ff3d9a}
+.readout b.live::after{content:"";display:inline-block;width:.5cqw;height:.95cqw;margin-left:.4cqw;vertical-align:-.12cqw;background:#7fd4ff;animation:blink 1s steps(2) infinite}
+@keyframes blink{50%{opacity:0}}
+
+/* ---------- 3 Neon Dark ---------- */
+[data-style=neon]{--s-bg:radial-gradient(55% 30% at 68% 92%,#ff2d8a33,transparent 70%),radial-gradient(40% 30% at 85% 85%,#22e4ff22,transparent 70%),#050507;
+  --s-ink:#ffffff;--s-muted:#b7b3c4;--s-line:#22e4ff66;--s-yours:#ff2d8a;--s-onyours:#fff;--s-scan:#22e4ff;--s-wipe:#050507;
+  --s-bfill:#0a0a10;--s-band:#14141e;--s-bstroke:#22e4ff;--s-bw:2.4;--s-bdash:none;
+  --s-fd:"Unbounded",sans-serif;--s-fdata:"Sora",sans-serif;--s-track:-.03em;
+  --s-h2:800 3.1cqw/1.02 "Unbounded",sans-serif;--s-p:300 1.5cqw/1.4 "Sora",sans-serif;
+  --s-data:600 1.0cqw/1.2 "Sora",sans-serif;--s-small:300 .95cqw/1.4 "Sora",sans-serif}
+[data-style=neon] .x-neon{display:block}
+[data-style=neon] .btl,[data-style=neon] .table{filter:drop-shadow(0 0 6px #22e4ffaa)}
+[data-style=neon] .yours-o{filter:drop-shadow(0 0 10px #ff2d8a) drop-shadow(0 0 3px #ff2d8a)}
+[data-style=neon] .cap h2{text-shadow:0 .3cqw 2cqw #ff2d8a66}
+[data-style=neon] .hud .dot{background:#22e4ff;box-shadow:0 0 .8cqw #22e4ff}
+
+/* ---------- 4 Fingerprint Space ---------- */
+[data-style=space]{--s-bg:radial-gradient(70% 80% at 65% 45%,#101a3d,#04060f 70%);
+  --s-ink:#eef2ff;--s-muted:#a9b6d8;--s-line:#9ec9ff44;--s-yours:#ff5cad;--s-onyours:#fff;--s-scan:#9ec9ff;--s-wipe:transparent;
+  --s-bfill:transparent;--s-band:transparent;--s-bstroke:#dfe9ff;--s-bw:3.4;--s-bdash:.1 11;
+  --s-fd:"Sora",sans-serif;--s-fdata:"Sora",sans-serif;--s-track:-.02em;
+  --s-h2:600 3.3cqw/1.02 "Sora",sans-serif;--s-p:300 1.5cqw/1.45 "Sora",sans-serif;
+  --s-data:600 1.0cqw/1.2 "Sora",sans-serif;--s-small:300 .95cqw/1.4 "Sora",sans-serif}
+[data-style=space] .hud{opacity:.75}
+
+/* ---------- 5 Zen Paper ---------- */
+[data-style=paper]{--s-bg:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='260' height='260'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.75' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .32  0 0 0 0 .27  0 0 0 0 .2  0 0 0 .11 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"),radial-gradient(90% 80% at 50% 40%,#f6f1e6,#e8e0cf);
+  --s-ink:#1b1a17;--s-muted:#5d584e;--s-line:#1b1a17;--s-yours:#d23c5a;--s-onyours:#f6f1e6;--s-scan:#1b1a1755;--s-wipe:#1b1a17;
+  --s-bfill:#f6f1e6;--s-band:#ebe3d3;--s-bstroke:#1b1a17;--s-bw:3.4;--s-bdash:none;
+  --s-fd:"Shippori Mincho",serif;--s-fdata:"Zen Kaku Gothic New",sans-serif;--s-track:-.01em;
+  --s-h2:700 3.4cqw/1.05 "Shippori Mincho",serif;--s-p:400 1.5cqw/1.5 "Zen Kaku Gothic New",sans-serif;
+  --s-data:700 1.0cqw/1.2 "Zen Kaku Gothic New",sans-serif;--s-small:400 .95cqw/1.45 "Zen Kaku Gothic New",sans-serif}
+[data-style=paper] .x-paper{display:block}
+[data-style=paper] .btl,[data-style=paper] .table,[data-style=paper] .yours-o,[data-style=paper] .enso{filter:url(#brush)}
+[data-style=paper] .hud{left:auto;right:4%;transform:none;color:#5d584e}
+[data-style=paper] .hud .dot{background:#d23c5a;box-shadow:none}
+[data-style=paper] .seal{display:grid}
+.seal{position:absolute;inset:auto;right:5%;bottom:7%;width:5.6cqw;height:5.6cqw;border:.35cqw solid #d23c5a;border-radius:.6cqw;color:#d23c5a;
+  place-items:center;font:700 1.5cqw/1 "Shippori Mincho",serif;transform:rotate(-4deg);opacity:.85}
+
+/* ---------- 6 Lab Blueprint ---------- */
+[data-style=blueprint]{--s-bg:linear-gradient(#D2E0EE8c 1px,transparent 1px) 0 0/2.5cqw 2.5cqw,linear-gradient(90deg,#D2E0EE8c 1px,transparent 1px) 0 0/2.5cqw 2.5cqw,#F4F8FC;
+  --s-ink:#0B1A2C;--s-muted:#4D6480;--s-line:#0A7FB0;--s-yours:#e0368c;--s-onyours:#fff;--s-scan:#0A7FB0;--s-wipe:#F4F8FC;
+  --s-bfill:#E9F1F8;--s-band:#D2E0EE;--s-bstroke:#0B1A2C;--s-bw:2;--s-bdash:none;
+  --s-fd:"Archivo",sans-serif;--s-fdata:"Archivo",sans-serif;--s-track:-.02em;
+  --s-h2:800 3.3cqw/1.02 "Archivo",sans-serif;--s-p:400 1.5cqw/1.4 "Archivo",sans-serif;
+  --s-data:600 1.0cqw/1.2 "Archivo",sans-serif;--s-small:400 .95cqw/1.4 "Archivo",sans-serif}
+[data-style=blueprint] .x-blueprint{display:block}
+[data-style=blueprint] .cap{background:#F4F8FCe6;border:1px solid #9DB7CF}
+[data-style=blueprint] .hud{top:auto;bottom:4%;left:auto;right:4%;transform:none;border:1px solid #9DB7CF;background:#F4F8FCe6;gap:0;padding:0}
+[data-style=blueprint] .hud span{padding:.6cqw 1.2cqw;border-right:1px solid #9DB7CF}
+[data-style=blueprint] .hud span:last-child{border-right:0}
+.crop{inset:auto;width:1.6cqw;height:1.6cqw;border:1.5px solid #0A7FB0;opacity:.75}
+.crop.tl{left:1.6cqw;top:1.6cqw;border-right:0;border-bottom:0}.crop.tr{right:1.6cqw;top:1.6cqw;border-left:0;border-bottom:0}
+.crop.bl{left:1.6cqw;bottom:1.6cqw;border-right:0;border-top:0}.crop.br{right:1.6cqw;bottom:1.6cqw;border-left:0;border-top:0}
+.dim{stroke:#0A7FB0;stroke-width:1.5;fill:none}
+.dim-t{font:600 22px "Archivo",sans-serif;fill:#0A7FB0}
+
+/* ---------- controls ---------- */
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin:14px 0 26px}
+.seg{display:flex;flex-wrap:wrap;gap:8px}
+.btn{min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--card);font-weight:600}
+.btn:hover{border-color:var(--muted)}
+.btn[aria-pressed=true]{border-color:var(--ink);background:var(--ink);color:var(--bg)}
+.now{color:var(--muted)}.now b{color:var(--ink)}
+.styles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;list-style:none;margin:0;padding:0}
+.pick{width:100%;height:100%;text-align:left;border:1px solid var(--line);background:var(--card);border-radius:14px;padding:14px 16px 16px;display:grid;gap:6px;align-content:start}
+.pick:hover{border-color:var(--muted)}
+.pick[aria-pressed=true]{border-color:var(--pink);box-shadow:inset 0 0 0 1px var(--pink)}
+.pick .sw{display:flex;gap:5px}.pick .sw i{width:18px;height:18px;border-radius:5px;border:1px solid #0000001f}
+.pick b{font-size:18px;line-height:1.2}
+.pick .k{font:600 12px "JetBrains Mono",monospace;color:var(--muted)}
+.pick .fav{color:var(--pink);font-weight:600}
+.pick span{color:var(--muted);font-size:15px;line-height:1.45}
+.foot{margin-top:22px;color:var(--muted);font-size:14px;max-width:75ch}
+@media(max-width:900px){.styles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.styles{grid-template-columns:minmax(0,1fr)}.stage{border-radius:10px}}
+@media(prefers-reduced-motion:reduce){.states span,.readout b{transition:none}.readout b.live::after{animation:none}}
+</style>
+</head>
+<body>
+<main class="wrap">
+  <h1>Pick the deck's look</h1>
+  <p class="lede">Six styles for the Zen Glasses talk. Each plays the same two moments: the four-bottles opener, then Watch it learn. Press <kbd>1</kbd>–<kbd>6</kbd> to switch style and <kbd>R</kbd> to replay. Vision Clear and Mission Control, your two finalists, have had a polish pass.</p>
+
+  <div class="stage" id="stage" data-style="vision" role="img" aria-label="Animated sample of the chosen deck style">
+    <div class="room x x-vision" aria-hidden="true"><i class="lamp"></i><i class="win"></i><i class="plant"></i><i class="bk b1"></i><i class="bk b2"></i><i class="bk b3"></i><i class="desk"></i></div>
+    <div class="dim x x-vision" id="dim" aria-hidden="true"></div>
+    <div class="rulers x x-mission" aria-hidden="true"></div>
+    <i class="crop tl x x-blueprint"></i><i class="crop tr x x-blueprint"></i><i class="crop bl x x-blueprint"></i><i class="crop br x x-blueprint"></i>
+    <canvas class="pts" id="pts" aria-hidden="true"></canvas>
+
+    <div class="sceneA" id="sceneA">
+      <svg viewBox="0 0 1600 900" aria-hidden="true">
+        <defs>
+          <linearGradient id="glass" x1="0" x2="1"><stop offset="0" stop-color="#fff" stop-opacity=".34"/><stop offset=".45" stop-color="#fff" stop-opacity=".06"/><stop offset="1" stop-color="#fff" stop-opacity=".2"/></linearGradient>
+          <linearGradient id="water" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#dff2ff" stop-opacity=".45"/><stop offset="1" stop-color="#8cc4ee" stop-opacity=".28"/></linearGradient>
+          <linearGradient id="scanG" x1="0" x2="1"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".85" stop-color="#fff" stop-opacity=".35"/><stop offset="1" stop-color="#fff" stop-opacity="1"/></linearGradient>
+          <linearGradient id="softG" x1="0" x2="1"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".2"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+          <mask id="scanM"><rect x="-120" y="0" width="124" height="900" fill="url(#scanG)"/></mask>
+          <linearGradient id="refG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".35"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/></linearGradient>
+          <mask id="refM"><rect x="0" y="740" width="1600" height="300" fill="url(#refG)"/></mask>
+          <clipPath id="bclip"></clipPath>
+          <filter id="soft" x="-50%" y="-200%" width="200%" height="500%"><feGaussianBlur stdDeviation="7"/></filter>
+          <filter id="brush"><feTurbulence type="fractalNoise" baseFrequency=".04" numOctaves="2" seed="4"/><feDisplacementMap in="SourceGraphic" scale="7"/></filter>
+        </defs>
+        <path class="enso x x-paper" d="M1100 150 C 1330 150 1440 330 1420 480 C 1400 650 1250 760 1080 750 C 900 740 770 610 780 440 C 790 280 930 170 1060 160" fill="none" stroke="#1b1a17" stroke-opacity=".13" stroke-width="34" stroke-linecap="round"/>
+        <g class="dims x x-blueprint">
+          <path class="dim" d="M780 330 V 300 M1420 330 V 300 M780 312 H1420 M780 312 l14 -7 M780 312 l14 7 M1420 312 l-14 -7 M1420 312 l-14 7"/>
+          <text class="dim-t" x="1100" y="292" text-anchor="middle">4 × identical</text>
+        </g>
+        <rect class="yours-fill x x-vision" id="yoursFill" x="1098" y="380" width="164" height="374" rx="22"/>
+        <g id="bottles"></g>
+        <use href="#bottles" class="x x-neon" transform="translate(0,1480) scale(1,-1)" mask="url(#refM)" opacity=".5"/>
+        <line class="table" x1="760" y1="740" x2="1440" y2="740"/>
+        <g id="brackets"></g>
+        <g class="guess" id="guess"><rect x="-82" y="380" width="164" height="374" rx="22"/><text x="0" y="360" text-anchor="middle">yours?</text></g>
+        <rect class="yours-o" id="yoursO" x="1098" y="380" width="164" height="374" rx="22"/>
+        <path class="lockbk x x-mission" id="lockBk" d="M1082 404V364H1122M1238 364H1278V404M1278 730V770H1238M1122 770H1082V730"/>
+        <g class="x x-mission" transform="translate(1180 572)"><g id="reticle">
+          <circle class="ret ret-ring" r="54"/><circle class="ret-dot" r="4"/>
+          <path class="ret" d="M0 -74V-60M0 60V74M-74 0H-60M60 0H74"/>
+        </g></g>
+        <g class="yours-pill" id="yoursPill" transform="translate(1180 336)"><rect x="-70" y="-24" width="140" height="48" rx="24"/><path class="check x x-vision" d="M-50 1l7 7 13-15"/><text y="9" text-anchor="middle">yours</text></g>
+        <g id="scan" mask="url(#scanM)"><rect class="scan" x="-120" y="0" width="124" height="900"/></g>
+        <g id="scanSoft" class="x x-vision"><rect x="-280" y="0" width="560" height="900" fill="url(#softG)"/></g>
+      </svg>
+      <div class="tilt"><div class="cap" id="capA">
+        <h2>Four identical bottles.</h2>
+        <p>Which one is yours?</p>
+        <div class="tag" id="tagGuess"><i></i>Untrained model: guessing</div>
+        <div class="tag sure" id="tagSure"><i></i>Trained by us: only yours gets the outline</div>
+      </div></div>
+    </div>
+
+    <div class="sceneB" id="sceneB">
+      <div class="tilt"><div class="cap" id="capB">
+        <h2>Watch it learn</h2>
+        <p>Each dot is one photo. Before training, the four bottles' photos are mixed together. After training, each bottle has its own cluster.</p>
+        <div class="states" id="states"><span class="pre on">Pretrained</span><span class="post">Trained by us</span></div>
+        <div class="note">Stand-in dots for this sampler. The deck uses our model's real fingerprints.</div>
+      </div></div>
+    </div>
+
+    <div class="readout x x-mission" id="readout" aria-hidden="true"></div>
+    <div class="hud" id="hud" aria-hidden="true"><span><i class="dot"></i><b>Link</b></span><span data-l="mode">replay</span><span data-l="slide">01 / 17</span><span data-l="cloud">off</span><span data-l="time" id="clock">00:00</span></div>
+    <div class="seal x x-paper" aria-hidden="true">ZEN</div>
+    <div class="scanlines x x-mission" aria-hidden="true"></div>
+    <div class="wipe" id="wipe"></div>
+  </div>
+
+  <div class="bar">
+    <div class="seg" role="group" aria-label="Moment">
+      <button class="btn" id="goA" type="button">Opener</button>
+      <button class="btn" id="goB" type="button">Watch it learn</button>
+      <button class="btn" id="replay" type="button">Replay</button>
+      <button class="btn" id="pause" type="button" aria-pressed="false">Pause</button>
+    </div>
+    <div class="now" id="now" aria-live="polite"></div>
+  </div>
+
+  <ul class="styles" id="styles"></ul>
+  <p class="foot">Every style keeps the app's own marks: the pink outline for your item, white brackets for everything else, and the status strip from the headset view. The status strip and readout show no measured numbers. The dots are made up for this preview, and the real deck draws fingerprints from our trained model. In Vision Clear, move the pointer over the stage: the room and the glass panel shift at different depths, and with no pointer they sway gently on their own. To choose, tell Claude the style's name, or mix the two finalists.</p>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+<script>
+{
+const STYLES = [
+  {id:'vision-clear', key:'vision', name:'Vision Clear', fav:true, desc:'Floating glass windows over a softly blurred room, with depth that follows your gaze. Calm and Apple-like.', sw:['#7f6c5e','#ffffffcc','#ff5ca8'],
+   dots:['#ff5ca8','#ffffff','#f1dcc4','#b9d3e4'], dot:'disc', labels:['your bottle','lookalike','lookalike','lookalike']},
+  {id:'mission-control', key:'mission', name:'Mission Control', fav:true, desc:'An instrument panel that scans, guesses and locks on. The app\'s helmet look, turned up.', sw:['#060a0e','#7fd4ff','#ff3d9a'],
+   dots:['#ff3d9a','#e6f1f8','#7fd4ff','#9fb4c4'], dot:'cross', labels:['yours','lookalike A','lookalike B','lookalike C']},
+  {id:'neon-dark', key:'neon', name:'Neon Dark', desc:'Cinematic black with pink and cyan glow. The most dramatic.', sw:['#050507','#22e4ff','#ff2d8a'],
+   dots:['#ff2d8a','#22e4ff','#a66bff','#c6ff3d'], dot:'glow'},
+  {id:'fingerprint-space', key:'space', name:'Fingerprint Space', desc:'The talk flies through the model\'s fingerprint space, one constellation at a time.', sw:['#04060f','#9ec9ff','#ff5cad'],
+   dots:['#ff5cad','#ffffff','#9ec9ff','#ffd9a8'], dot:'star'},
+  {id:'zen-paper', key:'paper', name:'Zen Paper', desc:'Ink on washi paper: brush-drawn shapes, an ensō circle, ink-flood transitions. Light.', sw:['#f2ede3','#1b1a17','#d23c5a'],
+   dots:['#d23c5a','#1b1a17','#6c665a','#a39b8a'], dot:'ink'},
+  {id:'lab-blueprint', key:'blueprint', name:'Lab Blueprint', desc:'The robot car deck\'s blueprint world, re-drawn for the glasses. Light.', sw:['#F4F8FC','#0A7FB0','#e0368c'],
+   dots:['#e0368c','#0B1A2C','#0A7FB0','#C46A00'], dot:'ring'}
+];
+const $ = s => document.querySelector(s);
+const stage = $('#stage'), cv = $('#pts'), ctx = cv.getContext('2d');
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const XS = [860, 1020, 1180, 1340], YOURS = 2, BASE = 740;
+
+/* bottles and brackets, drawn once */
+const bottlePath = 'M-40 0Q-56 0-56-20V-205Q-56-242-26-262L-18-268V-298L-22-302V-320Q-22-330-12-330H12Q22-330 22-320V-302L18-298V-268L26-262Q56-242 56-205V-20Q56 0 40 0Z';
+$('#bclip').innerHTML = `<path d="${bottlePath}"/>`;
+let wires = '';
+for (let y = -22; y > -330; y -= 17) wires += `<path d="M-62 ${y}Q0 ${y + 7} 62 ${y}"/>`;
+wires += '<path d="M0 0V-330M-30 0V-330M30 0V-330"/>';
+$('#bottles').innerHTML = XS.map((x, i) => `<g transform="translate(${x} ${BASE})">
+  <ellipse class="shadow x x-vision" cx="0" cy="4" rx="66" ry="10"/>
+  <g class="btl"><path class="body" d="${bottlePath}"/>
+    <g class="x x-vision" clip-path="url(#bclip)"><rect class="liq" x="-62" y="-148" width="124" height="150"/><rect class="liq-top" x="-62" y="-150" width="124" height="3"/></g>
+    <rect class="band" x="-56" y="-175" width="112" height="62"/>
+    <rect class="spec x x-vision" x="-43" y="-236" width="9" height="206" rx="4.5"/><rect class="spec2 x x-vision" x="33" y="-218" width="4" height="160" rx="2"/>
+    <g class="wire x x-mission" data-i="${i}" clip-path="url(#bclip)">${wires}</g>
+  </g></g>`).join('');
+$('#brackets').innerHTML = XS.map((x, i) => {
+  if (i === YOURS) return '';
+  const x0 = x - 80, x1 = x + 80, y0 = 384, y1 = 752, a = 24;
+  return `<g class="bk"><path class="brk" d="M${x0} ${y0 + a}V${y0}H${x0 + a}M${x1 - a} ${y0}H${x1}V${y0 + a}M${x1} ${y1 - a}V${y1}H${x1 - a}M${x0 + a} ${y1}H${x0}V${y1 - a}"/><text class="brk-l" x="${x0}" y="${y0 - 14}">bottle</text></g>`;
+}).join('');
+const yoursO = $('#yoursO'), oLen = yoursO.getTotalLength();
+yoursO.style.strokeDasharray = `${oLen} ${oLen}`;
+const enso = document.querySelector('.enso'), eLen = enso.getTotalLength();
+enso.style.strokeDasharray = `${eLen} ${eLen}`;
+
+/* Mission Control readout: fixed labels, states from the scene, no measured numbers */
+const RO = {
+  detect: [['objects', '4'], ['kind', 'bottle'], ['model', 'untrained'], ['state', 'detecting', 'live']],
+  scan:   [['objects', '4'], ['kind', 'bottle'], ['model', 'untrained'], ['state', 'scanning', 'live']],
+  guess:  [['objects', '4'], ['kind', 'bottle'], ['model', 'untrained'], ['state', 'guessing', 'live']],
+  lock:   [['objects', '4'], ['kind', 'bottle'], ['model', 'trained by us', 'hot'], ['state', 'locked on yours', 'hot']],
+  mixed:  [['groups', '4 lookalikes'], ['map', '3-D, fitted once'], ['model', 'pretrained'], ['state', 'mixed', 'live']],
+  split:  [['groups', '4 lookalikes'], ['map', '3-D, fitted once'], ['model', 'trained by us', 'hot'], ['state', 'separated', 'hot']]
+};
+const ro = k => { $('#readout').innerHTML = RO[k].map(([l, v, c]) => `<div><span>${l}</span><b class="${c || ''}">${v}</b></div>`).join(''); };
+
+/* stand-in fingerprints: four lookalike groups, tangled then clustered (seeded, made up) */
+function rng(a){return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+const R = rng(7), gauss = () => { let u = 0, v = 0; while (!u) u = R(); while (!v) v = R(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+const CENTERS = [[-200, 40, 150], [210, -110, 60], [60, 170, -170], [-90, -150, -190]];
+const PTS = [];
+for (let g = 0; g < 4; g++) for (let i = 0; i < 72; i++)
+  PTS.push({g, a: [gauss() * 150, gauss() * 120, gauss() * 150], b: CENTERS[g].map(c => c + gauss() * 30), j: R()});
+PTS.sort((p, q) => (p.g === 0) - (q.g === 0));
+const STARS = Array.from({length: 420}, () => ({x: (R() - .5) * 2400, y: (R() - .5) * 1400, z: R() * 1400 + 100, s: R()}));
+const learn = {p: 0, show: 0, a: .6};
+const sway = {x: 0, y: 0, tx: 0, ty: 0, last: -1e9};
+stage.addEventListener('pointermove', e => { const r = stage.getBoundingClientRect(); sway.tx = (e.clientX - r.left) / r.width - .5; sway.ty = (e.clientY - r.top) / r.height - .5; sway.last = performance.now(); });
+stage.addEventListener('pointerleave', () => { sway.last = -1e9; });
+
+let cur = 0, tl = null, paused = false, t0 = performance.now();
+
+function size(){
+  const d = Math.min(devicePixelRatio || 1, 2), w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== Math.round(w * d)) { cv.width = Math.round(w * d); cv.height = Math.round(h * d); }
+  ctx.setTransform(d, 0, 0, d, 0, 0); return [w, h];
+}
+function chip(text, x, y, k, fill, stroke, ink, bold){
+  ctx.font = `${bold ? 700 : 600} ${Math.round(19 * k)}px "Instrument Sans", sans-serif`;
+  const tw = ctx.measureText(text).width, pw = tw + 26 * k, ph = 34 * k;
+  ctx.beginPath(); ctx.roundRect(x - pw / 2, y - ph / 2, pw, ph, ph / 2);
+  ctx.fillStyle = fill; ctx.fill(); if (stroke) { ctx.lineWidth = 1; ctx.strokeStyle = stroke; ctx.stroke(); }
+  ctx.fillStyle = ink; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(text, x, y + 1 * k); ctx.textBaseline = 'alphabetic';
+}
+function render(){
+  const [w, h] = size(), S = STYLES[cur], k = w / 1600, now = performance.now();
+  if (S.key === 'vision' && !reduce) {
+    let tx = sway.tx, ty = sway.ty;
+    if (now - sway.last > 2500) { tx = .16 * Math.sin(now / 3200); ty = .09 * Math.sin(now / 2300); }
+    if (!paused) { sway.x += (tx - sway.x) * .04; sway.y += (ty - sway.y) * .04; }
+    const m = Math.hypot(sway.x, sway.y);
+    stage.style.setProperty('--px', sway.x.toFixed(4)); stage.style.setProperty('--py', sway.y.toFixed(4));
+    stage.style.setProperty('--tilt', m < 1e-4 ? '0 1 0 0deg' : `${(-sway.y / m).toFixed(3)} ${(sway.x / m).toFixed(3)} 0 ${(m * 9).toFixed(2)}deg`);
+  }
+  ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1; ctx.shadowBlur = 0;
+  if (!paused && !reduce) learn.a += .0032;
+  ctx.clearRect(0, 0, w, h);
+  if (S.key === 'space') {
+    ctx.globalCompositeOperation = 'lighter';
+    for (const s of STARS) {
+      if (!paused && !reduce) { s.z -= 1.6 + learn.show * 2; if (s.z < 60) s.z += 1400; }
+      const f = 700 / s.z, x = w / 2 + s.x * f * k, y = h / 2 + s.y * f * k;
+      ctx.globalAlpha = Math.min(1, (1500 - s.z) / 900) * (.35 + .65 * s.s);
+      ctx.fillStyle = '#cfe0ff'; ctx.beginPath(); ctx.arc(x, y, Math.max(.4, 1.4 * f * k * 3), 0, 7); ctx.fill();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+  }
+  if (learn.show <= .001) return;
+  const ca = Math.cos(learn.a), sa = Math.sin(learn.a), ct = Math.cos(.34), st = Math.sin(.34), e = learn.p;
+  const cx = w * .67 + (S.key === 'vision' ? sway.x * w * .012 : 0), cy = h * (S.key === 'vision' || S.key === 'mission' ? .46 : .53) + (S.key === 'vision' ? sway.y * h * .01 : 0);
+  const proj = v => {
+    const x = v[0] * ca + v[2] * sa, z = -v[0] * sa + v[2] * ca, y = v[1] * ct - z * st, zz = v[1] * st + z * ct;
+    const f = 900 / (900 + zz); return [cx + x * f * k * 1.25, cy + y * f * k * 1.25, f];
+  };
+  if (S.key === 'mission') {
+    ctx.globalAlpha = learn.show * .9; ctx.lineWidth = 1; ctx.strokeStyle = '#7fd4ff26';
+    ctx.beginPath();
+    for (let i = -5; i <= 5; i++) {
+      let a = proj([i * 80, 280, -400]), b = proj([i * 80, 280, 400]); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]);
+      a = proj([-400, 280, i * 80]); b = proj([400, 280, i * 80]); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]);
+    }
+    ctx.stroke();
+    const o = proj([-400, 280, 400]);
+    [[[90, 0, 0], '#7fd4ff', 'x'], [[0, -90, 0], '#e6f1f8', 'y'], [[0, 0, -90], '#ff3d9a', 'z']].forEach(([d, c, n]) => {
+      const p = proj([-400 + d[0], 280 + d[1], 400 + d[2]]);
+      ctx.strokeStyle = c; ctx.lineWidth = 2 * k; ctx.beginPath(); ctx.moveTo(o[0], o[1]); ctx.lineTo(p[0], p[1]); ctx.stroke();
+      ctx.fillStyle = c; ctx.font = `600 ${Math.round(15 * k)}px "JetBrains Mono", monospace`; ctx.textAlign = 'center'; ctx.fillText(n, p[0] + (p[0] - o[0]) * .25, p[1] + (p[1] - o[1]) * .25 + 5 * k);
+    });
+  }
+  if (S.dot === 'glow' || S.dot === 'star') ctx.globalCompositeOperation = 'lighter';
+  if (S.dot === 'ink') ctx.globalCompositeOperation = 'multiply';
+  for (const p of PTS) {
+    const v = [p.a[0] + (p.b[0] - p.a[0]) * e, p.a[1] + (p.b[1] - p.a[1]) * e, p.a[2] + (p.b[2] - p.a[2]) * e];
+    const [x, y, f] = proj(v), col = S.dots[p.g], big = p.g === 0 ? 1.25 : 1;
+    ctx.globalAlpha = learn.show * (S.dot === 'ink' ? .78 : .92);
+    ctx.fillStyle = ctx.strokeStyle = col;
+    if (S.dot === 'disc') {
+      const near = Math.min(1, Math.max(0, (f - .78) / .45)), r = (3 + 3.4 * near) * k * big;
+      ctx.globalAlpha = learn.show * (.32 + .68 * near);
+      if (p.g === 0) { ctx.shadowColor = col; ctx.shadowBlur = 6 * k; }
+      ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill(); ctx.shadowBlur = 0;
+      if (near > .7) { ctx.globalAlpha *= .18; ctx.beginPath(); ctx.arc(x, y, r * 2.3, 0, 7); ctx.fill(); }
+    }
+    else if (S.dot === 'cross') { const r = 5 * f * k * big; ctx.lineWidth = (p.g === 0 ? 2 : 1.5) * k; ctx.beginPath(); ctx.moveTo(x - r, y); ctx.lineTo(x + r, y); ctx.moveTo(x, y - r); ctx.lineTo(x, y + r); ctx.stroke(); }
+    else if (S.dot === 'glow') { ctx.shadowColor = col; ctx.shadowBlur = 14 * k; ctx.beginPath(); ctx.arc(x, y, 3.4 * f * k * big, 0, 7); ctx.fill(); ctx.shadowBlur = 0; }
+    else if (S.dot === 'star') { ctx.beginPath(); ctx.arc(x, y, 2.3 * f * k * big, 0, 7); ctx.fill(); ctx.globalAlpha *= .25; ctx.beginPath(); ctx.arc(x, y, 7 * f * k * big, 0, 7); ctx.fill(); }
+    else if (S.dot === 'ink') { ctx.beginPath(); ctx.arc(x, y, (2.6 + p.j * 3.4) * f * k * big, 0, 7); ctx.fill(); }
+    else { ctx.lineWidth = 1.8 * k; ctx.beginPath(); ctx.arc(x, y, 4.8 * f * k * big, 0, 7); ctx.stroke(); }
+  }
+  ctx.globalCompositeOperation = 'source-over'; ctx.shadowBlur = 0;
+  const lab = Math.max(0, (e - .82) / .18) * learn.show;
+  if (lab > 0) {
+    const css = getComputedStyle(stage), fam = css.getPropertyValue('--s-fd'), muted = css.getPropertyValue('--s-muted');
+    CENTERS.forEach((c, g) => {
+      const [x, y] = proj(c), yours = g === 0, r = 62 * k, name = (S.labels || [])[g] || (yours ? 'your bottle' : 'lookalike');
+      ctx.globalAlpha = lab;
+      if (S.key === 'vision') {
+        chip(name, x, y - r - 12 * k, k, yours ? '#ff5ca8e6' : '#ffffff24', yours ? null : '#ffffff59', '#fff', yours);
+        return;
+      }
+      ctx.fillStyle = ctx.strokeStyle = yours ? S.dots[0] : muted;
+      if (S.key === 'mission') {
+        ctx.lineWidth = (yours ? 2.5 : 1.5) * k; const a = 14 * k, rr = yours ? r : r * .85; ctx.beginPath();
+        [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([sx, sy]) => { ctx.moveTo(x + sx * rr, y + sy * rr - sy * a); ctx.lineTo(x + sx * rr, y + sy * rr); ctx.lineTo(x + sx * rr - sx * a, y + sy * rr); });
+        ctx.stroke();
+        ctx.font = `600 ${Math.round(16 * k)}px "JetBrains Mono", monospace`; ctx.textAlign = 'left'; ctx.fillText(name, x - rr, y - rr - 9 * k);
+        return;
+      }
+      ctx.font = `${yours ? 700 : 600} ${Math.round((yours ? 24 : 20) * k)}px ${fam}`;
+      ctx.textAlign = 'center'; ctx.fillText(name, x, y - r - 10 * k);
+      if (yours) { ctx.lineWidth = 2.5 * k; const a = 16 * k; ctx.beginPath();
+        [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([sx, sy]) => { ctx.moveTo(x + sx * r, y + sy * r - sy * a); ctx.lineTo(x + sx * r, y + sy * r); ctx.lineTo(x + sx * r - sx * a, y + sy * r); });
+        ctx.stroke(); }
+    });
+  }
+  ctx.globalAlpha = 1;
+}
+gsap.ticker.add(render);
+
+const setStates = post => { const [a, b] = document.querySelectorAll('#states span'); a.classList.toggle('on', !post); b.classList.toggle('on', post); };
+function finalA(){
+  gsap.set('#sceneA', {opacity: 1, scale: 1, filter: 'blur(0px)'}); gsap.set('#sceneB', {opacity: 0});
+  gsap.set('.btl', {opacity: 1, y: 0}); gsap.set('.shadow', {opacity: .55}); gsap.set('.table', {opacity: 1}); gsap.set(yoursO, {strokeDashoffset: 0, opacity: 1});
+  gsap.set('#yoursPill', {opacity: 1, scale: 1}); gsap.set('.bk', {opacity: 1}); gsap.set('#guess', {opacity: 0}); gsap.set(['#scan', '#scanSoft'], {opacity: 0});
+  gsap.set('#yoursFill', {opacity: .12}); gsap.set('.wire', {opacity: .22}); gsap.set(['#lockBk', '#reticle'], {opacity: 1});
+  gsap.set(enso, {strokeDashoffset: 0}); gsap.set('#capA', {opacity: 1, y: 0, filter: 'blur(0px)'}); gsap.set('#tagGuess', {opacity: .45}); gsap.set('#tagSure', {opacity: 1});
+  gsap.set('#wipe', {opacity: 0}); gsap.set('#dim', {opacity: 0}); learn.show = 0; ro('lock');
+}
+function finalB(){
+  gsap.set('#sceneA', {opacity: 0}); gsap.set('#sceneB', {opacity: 1}); gsap.set('#capB', {opacity: 1, y: 0, filter: 'blur(0px)'});
+  gsap.set('#wipe', {opacity: 0}); gsap.set('#dim', {opacity: 1}); learn.show = 1; learn.p = 1; setStates(true); ro('split');
+}
+function outA(t, at){
+  const key = STYLES[cur].key, A = '#sceneA', W = '#wipe';
+  if (key === 'vision') t.to(A, {scale: 1.07, filter: 'blur(14px)', opacity: 0, duration: .9, ease: 'power2.in'}, at);
+  else if (key === 'mission' || key === 'blueprint')
+    t.fromTo(W, {clipPath: 'inset(0 100% 0 0)', opacity: 1}, {clipPath: 'inset(0 0% 0 0)', duration: .5, ease: 'power3.in'}, at)
+     .set(A, {opacity: 0}).to(W, {clipPath: 'inset(0 0 0 100%)', duration: .55, ease: 'power3.out'}).set(W, {opacity: 0});
+  else if (key === 'neon') t.to(A, {opacity: 0, duration: .5, ease: 'steps(5)'}, at).fromTo(W, {opacity: 0, clipPath: 'inset(0 0 0 0)', background: '#ff2d8a'}, {opacity: .5, duration: .08, yoyo: true, repeat: 1}, at + .35).set(W, {clearProps: 'background', opacity: 0});
+  else if (key === 'space') t.to(A, {scale: 2.6, opacity: 0, duration: 1.1, ease: 'power2.in', transformOrigin: '69% 60%'}, at);
+  else t.fromTo(W, {clipPath: 'circle(0% at 74% 58%)', opacity: .92}, {clipPath: 'circle(85% at 74% 58%)', duration: .9, ease: 'power2.in'}, at)
+     .set(A, {opacity: 0}).to(W, {opacity: 0, duration: .7, ease: 'power1.out'});
+}
+function play(from){
+  if (tl) tl.kill();
+  gsap.set('#wipe', {opacity: 0, clipPath: 'none'}); gsap.set(['#sceneA', '#sceneB'], {clearProps: 'transform,filter'});
+  if (reduce) { from === 'B' ? finalB() : finalA(); return; }
+  const t = tl = gsap.timeline({repeat: -1, repeatDelay: .5, defaults: {ease: 'expo.out'}, paused});
+  t.addLabel('A', 0)
+   .call(() => { setStates(false); ro('detect'); }, null, 0)
+   .set('#sceneA', {opacity: 1, scale: 1, filter: 'blur(0px)'}, 0).set('#sceneB', {opacity: 0}, 0)
+   .set(['#guess', '#yoursPill', '.bk', '#scan', '#scanSoft', '#yoursFill', '.wire', '#lockBk', '#reticle'], {opacity: 0}, 0).set(yoursO, {opacity: 1, strokeDashoffset: oLen}, 0)
+   .set(learn, {show: 0, p: 0}, 0).set('#dim', {opacity: 0}, 0)
+   .fromTo('.btl', {opacity: 0, y: 46}, {opacity: 1, y: 0, duration: 1.1, stagger: .12}, .05)
+   .fromTo('.shadow', {opacity: 0}, {opacity: .55, duration: 1.1, stagger: .12}, .25)
+   .fromTo('.table', {opacity: 0, scaleX: 0, transformOrigin: '50% 50%'}, {opacity: 1, scaleX: 1, duration: 1}, .1)
+   .fromTo(enso, {strokeDashoffset: eLen}, {strokeDashoffset: 0, duration: 1.8, ease: 'power2.inOut'}, 0)
+   .fromTo('#capA', {opacity: 0, y: 24, filter: 'blur(10px)'}, {opacity: 1, y: 0, filter: 'blur(0px)', duration: 1.1}, .25)
+   .fromTo('#tagGuess', {opacity: 0}, {opacity: 1, duration: .4}, 2.5).fromTo('#tagSure', {opacity: 0}, {opacity: 0, duration: .01}, 0)
+   .call(() => ro('scan'), null, 1.4)
+   .set(['#scan', '#scanSoft'], {opacity: 1}, 1.4).fromTo(['#scan', '#scanSoft'], {x: 760}, {x: 1560, duration: 1.3, ease: 'power2.inOut'}, 1.4).set(['#scan', '#scanSoft'], {opacity: 0}, 2.75);
+  XS.forEach((x, i) => {
+    const at = 1.4 + ((x - 760) / 800) * 1.3;
+    t.fromTo(`.wire[data-i="${i}"]`, {opacity: 0}, {opacity: .95, duration: .12, ease: 'none'}, at).to(`.wire[data-i="${i}"]`, {opacity: .22, duration: .9, ease: 'power2.out'}, at + .12);
+  });
+  t.call(() => ro('guess'), null, 2.6);
+  [0, 3, 1, 3, 0, 1].forEach((b, i) => t.set('#guess', {opacity: 1, x: XS[b]}, 2.6 + i * .27));
+  t.to('#guess', {opacity: 0, duration: .25}, 4.25)
+   .call(() => ro('lock'), null, 4.35)
+   .to('#tagGuess', {opacity: .45, duration: .4}, 4.3).to('#tagSure', {opacity: 1, duration: .5}, 4.35)
+   .fromTo('#lockBk', {opacity: 0, scale: 1.45, transformOrigin: '50% 50%'}, {opacity: 1, scale: 1, duration: .55}, 4.3)
+   .fromTo('#reticle', {opacity: 0, scale: 2.2, rotation: 90, transformOrigin: '50% 50%'}, {opacity: 1, scale: 1, rotation: 0, duration: .9}, 4.35)
+   .to('#reticle', {rotation: -40, duration: 2.5, ease: 'none'}, 5.25)
+   .to(yoursO, {strokeDashoffset: 0, duration: 1, ease: 'power3.out'}, 4.35)
+   .fromTo('#yoursFill', {opacity: 0}, {opacity: .12, duration: 1, ease: 'power2.out'}, 4.6)
+   .fromTo('#yoursPill', {opacity: 0, scale: .5, transformOrigin: '50% 50%'}, {opacity: 1, scale: 1, duration: .7, ease: 'back.out(2.2)'}, 4.75)
+   .fromTo('.bk', {opacity: 0}, {opacity: 1, duration: .5, stagger: .1}, 4.9);
+  outA(t, 6.9);
+  t.addLabel('B', 7.9)
+   .call(() => ro('mixed'), null, 7.9)
+   .set('#sceneB', {opacity: 1}, 7.9)
+   .to('#dim', {opacity: 1, duration: 1.4, ease: 'power2.inOut'}, 7.2)
+   .to('#dim', {opacity: 0, duration: .9, ease: 'power2.inOut'}, 15.2)
+   .fromTo('#capB', {opacity: 0, y: 24, scale: .96, filter: 'blur(10px)'}, {opacity: 1, y: 0, scale: 1, filter: 'blur(0px)', duration: 1.1}, 7.9)
+   .set(learn, {p: 0}, 7.9).fromTo(learn, {show: 0}, {show: 1, duration: 1, ease: 'power2.out'}, 8.0)
+   .to(learn, {p: 1, duration: 3.8, ease: 'power2.inOut'}, 9.0)
+   .call(() => { setStates(true); ro('split'); }, null, 10.9)
+   .to(learn, {show: 0, duration: .8, ease: 'power2.in'}, 15.2)
+   .to('#capB', {opacity: 0, y: -12, filter: 'blur(8px)', duration: .7, ease: 'power2.in'}, 15.2)
+   .set({}, {}, 16.1);
+  if (from === 'B') { setStates(false); ro('mixed'); t.seek('B'); }
+}
+
+function pick(i, keepHash){
+  cur = (i + STYLES.length) % STYLES.length;
+  stage.dataset.style = STYLES[cur].key;
+  document.querySelectorAll('.pick').forEach((b, j) => b.setAttribute('aria-pressed', j === cur));
+  $('#now').innerHTML = `Showing <b>${STYLES[cur].name}</b>`;
+  if (!keepHash) try { history.replaceState(null, '', '#' + STYLES[cur].id); } catch (e) {}
+  play('A');
+}
+$('#styles').innerHTML = STYLES.map((s, i) => `<li><button class="pick" type="button" data-i="${i}" aria-pressed="false"><span class="k">${i + 1}${s.fav ? ' · <span class="fav">finalist, polished</span>' : ''}</span><span class="sw">${s.sw.map(c => `<i style="background:${c}"></i>`).join('')}</span><b>${s.name}</b><span>${s.desc}</span></button></li>`).join('');
+$('#styles').addEventListener('click', e => { const b = e.target.closest('.pick'); if (b) pick(+b.dataset.i); });
+$('#goA').addEventListener('click', () => play('A'));
+$('#goB').addEventListener('click', () => play('B'));
+$('#replay').addEventListener('click', () => play('A'));
+function togglePause(){ paused = !paused; $('#pause').setAttribute('aria-pressed', paused); $('#pause').textContent = paused ? 'Play' : 'Pause'; if (tl) tl.paused(paused); }
+$('#pause').addEventListener('click', togglePause);
+addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key >= '1' && e.key <= '6') pick(+e.key - 1);
+  else if (e.key === 'r' || e.key === 'R') play('A');
+  else if (e.key === 'ArrowRight') pick(cur + 1);
+  else if (e.key === 'ArrowLeft') pick(cur - 1);
+  else if (e.key === ' ' && e.target === document.body) { e.preventDefault(); togglePause(); }
+});
+const fromHash = () => { const i = STYLES.findIndex(s => '#' + s.id === location.hash); return i < 0 ? 0 : i; };
+addEventListener('hashchange', () => { const i = fromHash(); if (i !== cur) pick(i, true); });
+setInterval(() => { const s = Math.floor((performance.now() - t0) / 1000); $('#clock').textContent = `${String(s / 60 | 0).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; }, 1000);
+ro('detect');
+pick(fromHash(), true);
+}
+</script>
+</body>
+</html>

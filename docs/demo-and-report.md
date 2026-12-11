@@ -1,10 +1,12 @@
 # Demo and report: the presentation script, the "ready" checks and the report outline
 
-> **In short.** The 8.5-minute live demo, step by step; the 15 **demo checks** that must all pass in two rehearsals in a row before we call the demo ready; what to do when something breaks on the day; the rehearsal checklist; and the chapters of the final report.
+> **In short.** The talk is about 15 minutes and runs from the presentation deck in `presentation/` (task 410): the deck opens (about 4 minutes), the demo sits in the middle (about 7 minutes) and the deck closes (about 3 minutes). Each demo step has a replay inside the deck, so the talk never depends on the live demo; **L** switches any demo step to the live app. Below: the live demo script, step by step; the 15 **demo checks** that must all pass in two rehearsals in a row before we call the demo ready; what to do when something breaks on the day; the rehearsal checklist; and the chapters of the final report.
 >
 > **Who reads it:** everyone before rehearsals. The team lead runs the demo; the screens worker owns the headset, slides, backup video and report editing; the team lead says when it is ready.
 
 ## 1. The demo
+
+**How it fits in the talk ([Decision 4 of the deck spec](../specs/410-presentation/spec.md)).** The deck in `presentation/` carries the whole talk: 16 slides in three acts (why and how we trained; the demo; evaluation and honesty). Its six demo slides (which one is mine, meet the TA and the person reminder, teach a new item, where are my keys, ask anything, forget) each play a replay labelled "Replay" by default. Pressing **L** dives into the live audience page; if the brain does not answer, the deck plays the recording in `presentation/media/` or the replay. How to use the deck: [presentation/README.md](../presentation/README.md). The live script below is what the team lead does when going live.
 
 **What it must show**
 1. **What training adds** (what the instructor cares about most), live and in numbers.
@@ -66,6 +68,7 @@ The demo is **ready** when all 15 checks pass in two rehearsals in a row.
 | Bad lighting breaks recognition | Move the items under the prepared lamp; otherwise play the backup video for that part |
 | The brain crashes | Restart it (under 60 seconds) while showing the results slides |
 | Everything fails | Play the backup video (it records every part) and walk through the results |
+| A live step is not ready or fails | Press **L** again (or let it time out): the deck plays that step's recording or replay |
 
 ## 4. Rehearsal checklist
 
@@ -76,8 +79,11 @@ The demo is **ready** when all 15 checks pass in two rehearsals in a row.
 - [ ] Eye spacing set for the wearer in the box (the two crosses merge)
 - [ ] Memory reset to the demo state (taught items, a keys sighting, a medicine event)
 - [ ] Backup video on the laptop and on a USB stick
-- [ ] Slides ready: ladder results, honesty slide, privacy slide
-- [ ] Timed: script under 9 minutes
+- [ ] Deck numbers refreshed from `results/` (`uv run python presentation/tools/export_numbers.py`); PDF backup made (`presentation/tools/make_pdf.sh`)
+- [ ] The whole talk run twice from the deck alone, Wi-Fi off: 13 to 16 minutes, no stalls
+- [ ] **L** tried with the brain running and with it stopped; **B** (bright room) checked in the room
+- [ ] Deck and PDF opened on a second laptop
+- [ ] Timed: the live demo part under 7 minutes
 - [ ] All 15 demo checks passed twice in a row
 
 **Backup video:** record each part of the script separately as soon as the feature works (a screen recording of the audience page plus the phone view), then make a final cut once everything works. Keep people who did not agree out of all footage.
