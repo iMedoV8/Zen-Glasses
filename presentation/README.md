@@ -1,0 +1,73 @@
+# The Zen Glasses talk: the presentation deck
+
+> **In short.** An animated deck for the 15-minute talk on Saturday 12 December 2026. It opens offline from this folder (no internet, no server), plays its own demo replays, and shows only numbers that exist in `results/`. Press **L** on a demo slide to dive into the live app instead.
+
+## Open it
+
+Double-click `index.html` (Chrome is the tested browser), then press **F** for fullscreen. Or serve the folder with `python3 -m http.server 8767 --directory presentation` and open `http://localhost:8767`.
+
+| Key | What it does |
+|---|---|
+| → · Space · Enter · click right | Next beat; at the end of a slide, the next slide |
+| ← · click left | Previous slide (shown finished) |
+| **S** | Presenter window: notes, timer, whose turn, next slide (allow pop-ups) |
+| **N** | Notes drawer for this slide |
+| **O** | Overview of all 18 slides; click one to jump |
+| **F** | Fullscreen |
+| **R** | Replay this slide |
+| **L** | Live: dive into the lens and show `/audience` (demo slides 7–12 only) |
+| **B** | Bright room: more contrast for a washed-out projector |
+| **M** | Sound on or off (off at start) |
+| Esc | Close the notes, the overview or live mode |
+
+## Live mode and its fallback
+
+`config.js` holds the live address (`https://localhost:8000/audience`; it must be on this laptop). Start the brain first (`make brain`). If it does not answer within 4 seconds, the deck plays `media/<slide id>.mp4` if that recording exists, otherwise the slide's replay, and says so quietly. In live mode a **Back to deck** button stays in the corner: a click inside the live page takes the keyboard away from the deck, so use the button (or click the deck) to get **L** back. The deck cannot see an error page inside the live view; if one shows, press **L** or the button.
+
+**Recordings instead of replays:** put a screen recording of the real app in `presentation/media/<slide id>.mp4` and add the id to `recordings` in `config.js`; that slide then plays the recording, labelled "Recording of the real app (not live)". The slide ids are `mine`, `people`, `teach`, `keys`, `ask` and `forget`. `media/` is not in git: recordings may show faces or voices.
+
+## Where things are
+
+| Path | What |
+|---|---|
+| `index.html`, `deck.css`, `deck.js` | The page, the look ("Through the Glass": plain titles over the Glass light background, glass only on photos, charts and answer cards), the engine |
+| `three/` | The 3-D layer (Three.js): `stage.js` (soft light and dust behind every slide, the dive between acts, the quality step-down), `headset.js` (the title slide), `learn.js` (Watch it learn). Without WebGL, or with `index.html?nogl`, every slide keeps its 2-D drawing |
+| `content/slides.js` | The 18 slides in order: titles, speakers, minutes, notes |
+| `slides/act1.js`, `rungs.js`, `act2.js`, `act3.js` | Each slide's picture and animation (`rungs.js`: the three ladder slides) |
+| `tools/make_rung_tables.py` | Writes `results/rung5_losses.csv` and `results/rung6_styles.csv` from the saved score files in `~/.zen-glasses` |
+| `data/numbers.js` | Made by `tools/export_numbers.py` from `results/*.csv` |
+| `data/fingerprints.js` | Made by `tools/export_fingerprints.py` (CORe50 validation sessions only) |
+| `vendor/` | GSAP 3.12.5, Three.js r159 (`three-r159.min.js`, MIT, from the npm package `three@0.159.0`, sha512 checked; the last classic build, which loads from `file://`) and the two fonts (Instrument Sans and JetBrains Mono, SIL Open Font License) |
+| `bg/glass.jpg` | The background, designed in pen.dev |
+| `photos/` | Real stock photos for the headset views (sources and licence in `photos/SOURCES.md`) |
+| `media/photos/people.jpg` | The photo with people (slides 10 and 14). **Not in git**: copy `media/` to the second laptop; without it those slides show drawn avatars |
+| `media/photos/rung7/` | Four real rung 7 training pictures (slide 8). **Not in git** (SOP pictures are never shared publicly); without them the slide shows a drawn stand-in |
+| `sampler/` | The style sampler the team lead chose from (kept as a record) |
+
+## Refresh the numbers
+
+When new rows land in `results/` (rungs 7 and 8, the moved-item check, final test scores):
+
+```bash
+uv run python presentation/tools/export_numbers.py
+```
+
+Only measured numbers are shown: a set with no number is left out, rungs 7 and 8 read "training now" until their rows land, and the Evaluation slide shows validation scores (labelled so) until the test sets are opened. Nothing in the deck is typed in by hand. When a rung 7 or 8 winner exists, add it to Watch it learn:
+
+```bash
+uv run python presentation/tools/export_fingerprints.py --rung7 <path to its best.pt>
+```
+
+## PDF backup
+
+```bash
+presentation/tools/make_pdf.sh
+```
+
+This writes `presentation/out/deck.pdf` (18 pages, each slide's final frame, with the 3-D layer drawn as stills; not in git). The print view is `index.html?print`.
+
+## Before the talk
+
+- Run through twice from the deck alone, Wi-Fi off, on the demo laptop.
+- Try **L** once with the brain running and once with it stopped.
+- Check **B** in the room, and the PDF on the second laptop.
