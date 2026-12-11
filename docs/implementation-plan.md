@@ -2844,7 +2844,7 @@ class RateLimit:
 
 **New ideas:**
 - **Up-close rule:** an item counts as "held up close" when its box covers at least 15% of the picture for 2 seconds or more ([requirements §8](requirements.md#8-did-i-do-it-today)). A quick glance does not count.
-- **Benchmark:** replaying the same recorded clip every time, so speed numbers can be compared fairly before and after a change.
+- **Benchmark:** replaying the same fixed pictures every time, so speed numbers can be compared fairly before and after a change.
 
 **Ask Claude Code** (task 310, short name `did-i`):
 
@@ -2852,7 +2852,7 @@ class RateLimit:
 
 **Ask Claude Code** (task 312, short name `speed-benchmark`):
 
-> A speed benchmark (`speed-4-fps`, `speed-reminder`, `speed-command`): `make bench` replays a recorded 2-minute clip with no people in it, 3 times, and writes median FPS, reminder delay, command delay and memory use to `results/speed.csv` with the commit.
+> A speed benchmark (`speed-4-fps`, `speed-reminder`, `speed-command`): `make bench` warms up on fixed CORe50 pictures and then times a fixed list from the check split. It measures median FPS, item reminder delay and typed command delay (word rules, cloud off), plus peak process memory. It writes `results/speed.csv` and saves the raw timings, config and commit in `results/speed.json`.
 
 **Steps:**
 1. Copy your `artifacts/zen-ft/` to the demo laptop and check its checksum. Switch the brain to it.
@@ -2884,18 +2884,18 @@ assert not timer.update(7, 0.2, now=0.0)
 assert timer.update(7, 0.2, now=2.1)  # held for 2.1 s: logged
 ```
 
-The speed benchmark over a recorded clip:
+The speed benchmark's picture loop, after warm-up:
 
 ```python
 import statistics
 import time
 
 seconds = []
-for frame in frames_of("benchmarks/clip_no_people.mp4"):
+for frame in timed_pictures:
     start = time.perf_counter()
     pipeline.process(frame)
     seconds.append(time.perf_counter() - start)
-print(f"{1 / statistics.median(seconds):.1f} frames per second (median)")
+print(f"{statistics.median(1 / elapsed for elapsed in seconds):.1f} frames per second (median)")
 ```
 
 **If you know Spring Boot:** `setdefault` is `Map.putIfAbsent` that also returns the value; passing `now` in (instead of reading the clock inside) makes the timer easy to test, like injecting a `Clock` in Java.

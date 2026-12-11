@@ -1,5 +1,5 @@
 # The local gate (RULES.md §6). `make check` is what the pipeline runs.
-.PHONY: setup check lint format-check test format security smoke brain
+.PHONY: setup check lint format-check test format security smoke brain bench
 
 setup:
 	uv sync --locked --extra voice
@@ -24,6 +24,9 @@ security:
 
 brain:
 	uv run --locked python -m zen_glasses.api
+
+bench:
+	uv run --locked python -m zen_glasses.bench
 
 smoke:
 	ZEN_DEVICE=cpu uv run --locked python scripts/make_fake_data.py
