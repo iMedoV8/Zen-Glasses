@@ -580,11 +580,17 @@ def test_privacy_no_video_stored_video_search_off(tmp_path, monkeypatch):
         loader_calls.append(pipeline)
         pytest.fail("Video model loader ran while video_search is off")
 
+    # An upload left by an earlier run with video search on is still removed at start.
+    leftover = tmp_path / "videos" / ("a" * 32 + ".mp4")
+    leftover.parent.mkdir()
+    leftover.write_bytes(b"synthetic video")
+
     async def run(store):
         settings = load_settings().model_copy(update={"detections": "real", "data_dir": str(tmp_path)})
         assert settings.video_search is False
         brain = Brain(store, tmp_path, loader=must_not_load, video_search=settings.video_search)
         async with brain.lifespan(), brain.client() as client:
+            assert not leftover.exists()
             assert brain.app.state.video_jobs is None
             assert loader_calls == []
             uploaded = await client.post(VIDEOS, content=MP4_START, headers={"content-type": CONTENT_TYPE})
