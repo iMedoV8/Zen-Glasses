@@ -2,7 +2,7 @@
 .PHONY: setup check lint format-check test format security smoke brain
 
 setup:
-	uv sync --locked
+	uv sync --locked --extra voice
 
 check: lint format-check test
 

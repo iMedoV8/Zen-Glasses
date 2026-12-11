@@ -5,10 +5,63 @@ import pytest
 from zen_glasses.config import load_settings
 
 
+def test_mine_find_objects_loads_everyday_settings_from_app_yaml():
+    settings = load_settings()
+    assert settings.everyday_kinds == tuple(
+        "bottle, cup, phone, laptop, keyboard, computer mouse, keys, wallet, book, backpack, "
+        "glasses, headphones, remote control, pen, watch, scissors, chair, plant".split(", ")
+    )
+    assert settings.everyday_min_confidence == 0.3
+
+
+def test_mine_find_objects_normalizes_everyday_kinds(tmp_path):
+    import yaml
+
+    from zen_glasses.config import APP_CONFIG
+
+    values = yaml.safe_load(APP_CONFIG.read_text(encoding="utf-8"))
+    values["everyday_kinds"] = ["  CUP ", "Remote-Control"]
+    config = tmp_path / "app.yaml"
+    config.write_text(yaml.safe_dump(values), encoding="utf-8")
+    assert load_settings(config).everyday_kinds == ("cup", "remote-control")
+
+
+@pytest.mark.parametrize(
+    "kinds",
+    [["cup;rm"], [""], ["a" * 41], ["cup", " CUP "], ["a" * n for n in range(1, 32)], [3]],
+    ids=["punctuation", "empty", "too-long", "duplicate", "too-many", "non-string"],
+)
+def test_mine_find_objects_rejects_invalid_everyday_kinds(tmp_path, kinds):
+    import yaml
+
+    from zen_glasses.config import APP_CONFIG
+
+    values = yaml.safe_load(APP_CONFIG.read_text(encoding="utf-8"))
+    values["everyday_kinds"] = kinds
+    config = tmp_path / "app.yaml"
+    config.write_text(yaml.safe_dump(values), encoding="utf-8")
+    with pytest.raises(ValueError, match=r"everyday_kinds: (?!Extra inputs)"):
+        load_settings(config)
+
+
+@pytest.mark.parametrize("value", [0, 1.01, "0.3", True], ids=["zero", "above-one", "string", "bool"])
+def test_mine_find_objects_rejects_invalid_everyday_confidence(tmp_path, value):
+    import yaml
+
+    from zen_glasses.config import APP_CONFIG
+
+    values = yaml.safe_load(APP_CONFIG.read_text(encoding="utf-8"))
+    values["everyday_min_confidence"] = value
+    config = tmp_path / "app.yaml"
+    config.write_text(yaml.safe_dump(values), encoding="utf-8")
+    with pytest.raises(ValueError, match=r"everyday_min_confidence: (?!Extra inputs)"):
+        load_settings(config)
+
+
 def test_reliable_demo_twice_app_yaml_loads():
     settings = load_settings()
     assert IPv4Address(settings.host).is_unspecified
-    assert settings.port == 8000
+    assert settings.port == 8443
     assert settings.ssl_certfile == "certs/brain.pem"
     assert settings.ssl_keyfile == "certs/brain-key.pem"
     assert settings.max_frame_bytes == 2 * 1024 * 1024
@@ -57,4 +110,121 @@ def test_reliable_demo_twice_detections_default_real_with_explicit_fake_override
     assert load_settings().detections == "fake"
     monkeypatch.setenv("ZEN_DETECTIONS", "typo")
     with pytest.raises(ValueError, match="ZEN_DETECTIONS"):
+        load_settings()
+
+
+def test_faces_name_if_sure_default_cutoff(monkeypatch):
+    from zen_glasses.config import APP_CONFIG, BrainSettings
+
+    monkeypatch.delenv("ZEN_FACE_THRESHOLD", raising=False)
+    assert BrainSettings.model_fields["face_threshold"].default == 0.363
+    assert "face_threshold: 0.363" in APP_CONFIG.read_text(encoding="utf-8")
+    assert load_settings().face_threshold == 0.363
+
+
+@pytest.mark.parametrize("value", ["true", '"0.363"', ".nan", ".inf", "-.inf", "0", "-0.1", "1.01"])
+def test_faces_name_if_sure_validates_yaml_cutoff(tmp_path, monkeypatch, value):
+    from zen_glasses.config import APP_CONFIG
+
+    monkeypatch.delenv("ZEN_FACE_THRESHOLD", raising=False)
+    config = tmp_path / "app.yaml"
+    contents = APP_CONFIG.read_text(encoding="utf-8").splitlines()
+    contents = [line for line in contents if not line.startswith("face_threshold:")]
+    config.write_text("\n".join([*contents, f"face_threshold: {value}"]), encoding="utf-8")
+    with pytest.raises(ValueError, match="face_threshold"):
+        load_settings(config)
+
+
+@pytest.mark.parametrize(("value", "expected"), [("0.45", 0.45), ("1", 1.0)])
+def test_faces_name_if_sure_overrides_cutoff_from_environment(monkeypatch, value, expected):
+    monkeypatch.setenv("ZEN_FACE_THRESHOLD", value)
+    assert load_settings().face_threshold == expected
+
+
+@pytest.mark.parametrize("value", ["true", "nan", "inf", "0", "1.1"])
+def test_faces_name_if_sure_rejects_invalid_environment_cutoff(monkeypatch, value):
+    monkeypatch.setenv("ZEN_FACE_THRESHOLD", value)
+    with pytest.raises(ValueError, match="ZEN_FACE_THRESHOLD"):
+        load_settings()
+
+
+def test_ask_cloud_switch_on_by_default(monkeypatch):
+    monkeypatch.delenv("ZEN_CLOUD_ENABLED", raising=False)
+    assert load_settings().cloud_enabled is True
+
+
+@pytest.mark.parametrize(("value", "expected"), [("true", True), ("FALSE", False), ("1", True), ("0", False)])
+def test_ask_cloud_switch_reads_environment(monkeypatch, value, expected):
+    monkeypatch.setenv("ZEN_CLOUD_ENABLED", value)
+    assert load_settings().cloud_enabled is expected
+
+
+def test_ask_cloud_switch_rejects_bad_environment_value(monkeypatch):
+    monkeypatch.setenv("ZEN_CLOUD_ENABLED", "sometimes")
+    with pytest.raises(ValueError, match="ZEN_CLOUD_ENABLED: expected true or false"):
+        load_settings()
+
+
+def test_screen_connect_page_address_is_optional(monkeypatch):
+    monkeypatch.delenv("ZEN_CONNECT_ADDRESS", raising=False)
+    assert load_settings().connect_address is None
+
+
+@pytest.mark.parametrize("address", ["192.168.1.20", "fd00::1"])
+def test_screen_connect_page_accepts_local_address(monkeypatch, address):
+    monkeypatch.setenv("ZEN_CONNECT_ADDRESS", address)
+    assert load_settings().connect_address == address
+
+
+@pytest.mark.parametrize("address", ["8.8.8.8", "laptop.local", "192.168.1.20:8000", "127.0.0.1"])
+def test_screen_connect_page_rejects_non_lan_address(monkeypatch, address):
+    monkeypatch.setenv("ZEN_CONNECT_ADDRESS", address)
+    with pytest.raises(ValueError, match="ZEN_CONNECT_ADDRESS: .*local-network IP address"):
+        load_settings()
+
+
+def test_voice_speech_to_text_settings_validate_the_stack_and_model_paths(monkeypatch):
+    from zen_glasses.config import load_settings
+
+    monkeypatch.delenv("ZEN_VOICE_STACK", raising=False)
+    settings = load_settings()
+    assert settings.voice_stack == "local"
+    assert settings.voice_parakeet_dir == "artifacts/parakeet-tdt-0.6b-v2"
+    assert settings.voice_qwen_dir == "artifacts/qwen3-4b-instruct-2507-4bit"
+    assert settings.voice_vad_path == "artifacts/silero-vad/silero_vad.onnx"
+    assert settings.voice_whisper_dir == "artifacts/whisper-small"
+    monkeypatch.setenv("ZEN_VOICE_STACK", "clips")
+    assert load_settings().voice_stack == "clips"
+    monkeypatch.setenv("ZEN_VOICE_STACK", "cloud")
+    with pytest.raises(ValueError, match="ZEN_VOICE_STACK"):
+        load_settings()
+    monkeypatch.setenv("ZEN_VOICE_STACK", "local")
+    monkeypatch.setenv("ZEN_VOICE_VAD_PATH", "   ")
+    with pytest.raises(ValueError, match="ZEN_VOICE_VAD_PATH"):
+        load_settings()
+
+
+def test_screen_connect_page_accepts_local_hostname(monkeypatch):
+    monkeypatch.setenv("ZEN_CONNECT_HOSTNAME", "demo-mac.local")
+    assert load_settings().connect_hostname == "demo-mac.local"
+
+
+@pytest.mark.parametrize("hostname", ["example.com", "demo.local:8443", "my.mac.local", "demo.local/pair"])
+def test_screen_connect_page_rejects_nonlocal_hostname(monkeypatch, hostname):
+    monkeypatch.setenv("ZEN_CONNECT_HOSTNAME", hostname)
+    with pytest.raises(ValueError, match="ZEN_CONNECT_HOSTNAME: .*local hostname"):
+        load_settings()
+
+
+def test_privacy_no_video_stored_video_search_setting_defaults_off(monkeypatch):
+    from zen_glasses.config import APP_CONFIG, BrainSettings
+
+    monkeypatch.delenv("ZEN_VIDEO_SEARCH", raising=False)
+    assert BrainSettings.model_fields["video_search"].default is False
+    assert "video_search: false" in APP_CONFIG.read_text(encoding="utf-8")
+    assert load_settings().video_search is False
+    monkeypatch.setenv("ZEN_VIDEO_SEARCH", "true")
+    assert load_settings().video_search is True
+    monkeypatch.setenv("ZEN_VIDEO_SEARCH", "maybe")
+    with pytest.raises(ValueError, match="ZEN_VIDEO_SEARCH: expected true or false"):
         load_settings()

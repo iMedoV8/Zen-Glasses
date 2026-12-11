@@ -2,7 +2,8 @@
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
+from typing import Any, TypeVar
 
 from zen_glasses.api.live_memory import LiveMemory
 from zen_glasses.memory.store import utc_text
@@ -11,6 +12,7 @@ from zen_glasses.reminders.records import Delivery, ReminderRecord, RequestStatu
 
 logger = logging.getLogger(__name__)
 ChangeResult = ReminderRecord | bool | None
+Result = TypeVar("Result")
 
 
 class LiveReminders:
@@ -28,8 +30,22 @@ class LiveReminders:
         reminders = await asyncio.to_thread(self.memory.store.list_reminders, "pending")
         self.engine.load(reminders)
 
+    @property
+    def is_open(self) -> bool:
+        return not self._closing and self.memory.store.is_open
+
+    def forget(self, entity_id: int | None, reminder_ids: tuple[int, ...]) -> None:
+        removed = self.engine.forget(entity_id, reminder_ids)
+        if entity_id is None:
+            removed.update(self._unsaved)
+        for reminder_id in removed:
+            self._unsaved.pop(reminder_id, None)
+            if self.notify_change is not None:
+                self.notify_change(reminder_id)
+
     def finish(self, reminder: ReminderRecord, sent: bool) -> None:
-        if not sent:
+        # Edits preserve an in-flight send for its original revision. Forget drops the claim.
+        if not sent or not self.engine.is_sending(reminder):
             self.engine.finish(reminder, None)
             return
         delivered_at = utc_text(self.memory.store.clock())
@@ -97,9 +113,6 @@ class LiveReminders:
     async def _change(
         self, write: Callable[[Delivery | None], ChangeResult], reminder_id: int | None = None
     ) -> ChangeResult:
-        if self._closing:
-            raise RuntimeError("Memory is closing.")
-
         async def commit():
             async with self._change_lock:
                 # The same worker puts this behind any delivery already submitted. Keep the known
@@ -116,7 +129,12 @@ class LiveReminders:
                         self.notify_change(reminder_id)
                 return result
 
-        task = asyncio.create_task(commit())
+        return await self.run_change(commit)
+
+    async def run_change(self, change: Callable[[], Coroutine[Any, Any, Result]]) -> Result:
+        if not self.is_open:
+            raise RuntimeError("Memory is closing.")
+        task = asyncio.create_task(change())
         self._changes.add(task)
         task.add_done_callback(self._change_done)
         return await asyncio.shield(task)

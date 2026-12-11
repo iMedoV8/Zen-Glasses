@@ -66,7 +66,7 @@ def test_remind_on_item_routes_work_without_recognition(reminder_brain):
     asyncio.run(run())
 
 
-def test_remind_on_item_routes_bound_ids_and_require_items(reminder_brain):
+def test_reminder_routes_bound_ids_and_accept_people(reminder_brain):
     brain = reminder_brain
     person = brain.store.add_entity("Example person", "person")
     large = 2**63 - 1
@@ -83,7 +83,7 @@ def test_remind_on_item_routes_bound_ids_and_require_items(reminder_brain):
                 )
                 check(response, 422, "VALIDATION_ERROR")
             for value, code, error in (
-                (person.id, 422, "VALIDATION_ERROR"),
+                (person.id, 201, None),
                 (999, 404, "ENTITY_NOT_FOUND"),
                 (large, 201, None),
             ):
@@ -91,6 +91,17 @@ def test_remind_on_item_routes_bound_ids_and_require_items(reminder_brain):
                     PATH, json={"entity_id": value, "text": "Hi"}, headers=brain.auth
                 )
                 check(response, code, error)
+                if value == person.id:
+                    row = response.json()
+                    assert row == {
+                        "id": row["id"],
+                        "entity_id": person.id,
+                        "text": "Hi",
+                        "repeat": False,
+                        "status": "pending",
+                        "created_at": utc_text(brain.wall),
+                        "delivered_at": None,
+                    }
             assert response.json()["entity_id"] == large
 
             for part in ("true", "1.0", "1e0", '"1"', "0", "-1", str(2**63), "1" * 100):
@@ -102,6 +113,39 @@ def test_remind_on_item_routes_bound_ids_and_require_items(reminder_brain):
             check(await client.delete(f"{PATH}/{large}", headers=brain.auth), 404, "ENTITY_NOT_FOUND")
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ("missing", "status", "message"),
+    [
+        (True, 404, "No item or person has that ID."),
+        (False, 422, "Check the reminder fields."),
+    ],
+)
+def test_remind_on_person_create_errors_are_generic(
+    reminder_brain, monkeypatch, caplog, missing, status, message
+):
+    brain = reminder_brain
+    person = brain.store.add_entity("Private person", "person")
+    brain.build(recognition=False)
+
+    def fail(*args):
+        raise ValueError("Private reminder details")
+
+    if not missing:
+        monkeypatch.setattr(brain.store, "create_reminder", fail)
+
+    async def run():
+        async with brain.app.router.lifespan_context(brain.app), brain.client() as client:
+            response = await client.post(
+                PATH, json={"entity_id": 999 if missing else person.id, "text": "Hi"}, headers=brain.auth
+            )
+            check(response, status, "ENTITY_NOT_FOUND" if missing else "VALIDATION_ERROR")
+            assert response.json()["error"]["message"] == message
+            assert "Private" not in response.text
+
+    asyncio.run(run())
+    assert "Private" not in caplog.text
 
 
 @pytest.mark.parametrize("method", ["POST", "PATCH"])

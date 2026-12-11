@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="theme-color" content="#07090c">
+  <title>Zen Glasses</title>
+  <link rel="manifest" href="/headset/manifest.webmanifest">
+  <link rel="stylesheet" href="/css/fonts.css">
+  <link rel="stylesheet" href="/css/glass.css">
+  <link rel="stylesheet" href="/headset/headset.css">
+  <script type="module" src="/headset/headset.js"></script>
+</head>
+<body class="headset-page">
+  <main>
+    <section id="headset-setup" class="helmet-glass headset-setup" aria-labelledby="setup-title">
+      <h1 id="setup-title">Allow the motion sensor</h1>
+      <p>Cards hide during fast head turns so they can return in the right place.</p>
+      <button id="headset-start" class="helmet-button" type="button" disabled>Start</button>
+    </section>
+    <p id="camera-sign" class="helmet-glass headset-chip camera-sign" hidden>camera on</p>
+    <p id="headset-message" class="helmet-glass headset-message" role="status" aria-atomic="true">Checking pairing…</p>
+    <div id="headset-view" hidden></div>
+    <template id="headset-eye">
+      <div class="headset-eye">
+        <video muted playsinline autoplay></video>
+        <div class="helmet-frame" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+        <div class="helmet-strip">
+          <span class="helmet-strip-group">
+            <span class="helmet-tally" data-tally data-state="off">
+              <span class="helmet-tally-dot" aria-hidden="true"></span><span data-tally-text>OFFLINE</span>
+            </span>
+            <span class="helmet-figure" data-fps>0 fps</span>
+            <span class="helmet-figure" data-latency>– ms</span>
+          </span>
+          <span class="helmet-mic" data-mic hidden>
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5a2.5 2.5 0 0 0-2.5 2.5v5a2.5 2.5 0 0 0 5 0V5A2.5 2.5 0 0 0 10 2.5ZM5 9.5a5 5 0 0 0 10 0M10 14.5v3"/></svg>
+            <span data-mic-text></span>
+          </span>
+          <span class="helmet-strip-group">
+            <span class="helmet-model" data-model><span class="helmet-model-prefix">MODEL · </span><span data-model-word>–</span></span>
+            <span class="helmet-cloud" data-cloud hidden></span>
+          </span>
+        </div>
+        <div class="headset-cards"></div>
+        <span class="headset-dot" aria-hidden="true"></span>
+        <div class="helmet-teach helmet-glass" data-teaching hidden>
+          <p class="helmet-teach-title">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 6V3.5C2 2.7 2.7 2 3.5 2H6M14 2h2.5c.8 0 1.5.7 1.5 1.5V6M18 14v2.5c0 .8-.7 1.5-1.5 1.5H14M6 18H3.5C2.7 18 2 17.3 2 16.5V14M5 10h10"/></svg>
+            <span data-teaching-title>TEACHING</span>
+          </p>
+          <p class="helmet-teach-count" data-teaching-count hidden><span class="helmet-ticks" data-teaching-ticks></span><span data-teaching-number></span></p>
+          <p class="helmet-teach-note" data-teaching-note></p>
+        </div>
+        <div class="helmet-alert helmet-glass" data-alert hidden>
+          <p class="helmet-alert-title">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 7.5a12 12 0 0 1 16 0M5 11a7 7 0 0 1 10 0M8.2 14.4a2.5 2.5 0 0 1 3.6 0M3 3l14 14"/></svg>
+            <span data-alert-title></span>
+          </p>
+          <p class="helmet-alert-note" data-alert-note></p>
+        </div>
+        <p class="helmet-pill helmet-glass" data-turning hidden>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 10h16M5.5 6.5 2 10l3.5 3.5M14.5 6.5 18 10l-3.5 3.5"/></svg>
+          <span>Cards paused while you turn</span>
+        </p>
+        <div class="helmet-fit helmet-glass" data-fit hidden>
+          <p class="helmet-fit-title">FIT TO YOUR VR BOX</p>
+          <div class="helmet-fit-row">
+            <span>Eye spacing</span>
+            <button type="button" data-action="spacing-down" aria-label="Eyes closer">&minus;</button>
+            <span class="helmet-fit-value" data-fit-spacing>60 mm</span>
+            <button type="button" data-action="spacing-up" aria-label="Eyes further apart">+</button>
+          </div>
+          <div class="helmet-fit-row">
+            <span>Picture size</span>
+            <button type="button" data-action="size-down" aria-label="Smaller picture">&minus;</button>
+            <span class="helmet-fit-value" data-fit-size>100%</span>
+            <button type="button" data-action="size-up" aria-label="Bigger picture">+</button>
+          </div>
+          <p class="helmet-fit-hint">Move the eyes until you see one sharp picture. 100% is true size, the most comfortable; bigger can make you feel sick.</p>
+          <p class="helmet-fit-voice" data-fit-voice>Voice: nothing heard yet</p>
+          <button type="button" class="helmet-fit-done" data-action="fit-done">Done</button>
+        </div>
+        <div class="helmet-bar helmet-glass" data-bar hidden>
+          <p class="helmet-bar-lead" data-bar-lead hidden>
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path data-bar-icon d=""/></svg>
+            <span data-bar-lead-text></span>
+          </p>
+          <p class="helmet-bar-text" data-message></p>
+        </div>
+      </div>
+    </template>
+  </main>
+</body>
+</html>

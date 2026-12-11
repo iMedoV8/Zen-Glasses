@@ -36,6 +36,7 @@ Store = Annotated[MemoryStore, Depends(_require_store)]
 
 
 def _sighting_json(sighting: Sighting) -> dict:
+    path = sighting.snapshot_path
     return {
         "id": sighting.id,
         "entity_id": sighting.entity_id,
@@ -43,7 +44,7 @@ def _sighting_json(sighting: Sighting) -> dict:
         "seen_at": utc_text(sighting.seen_at),
         "confidence": sighting.confidence,
         "box": list(sighting.box),
-        "snapshot_url": f"/api/{sighting.snapshot_path}",
+        "snapshot_url": None if path.startswith("removed/") else f"/api/{path}",
         "other_entity_ids": list(sighting.other_entity_ids),
         "model": sighting.model,
         "video_offset": sighting.video_offset,

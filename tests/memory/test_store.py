@@ -1,6 +1,8 @@
 import sqlite3
+from io import BytesIO
 
 import pytest
+from PIL import Image
 
 
 @pytest.fixture
@@ -9,6 +11,55 @@ def store(tmp_path):
 
     with MemoryStore(tmp_path) as memory:
         yield memory
+
+
+def _teaching_examples(count, color):
+    picture = BytesIO()
+    Image.new("RGB", (256, 256), color).save(picture, format="JPEG")
+    models = {"trained": ("trained", b"vector"), "comparison": ("pretrained", b"other vector")}
+    return [(picture.getvalue(), models)] * count
+
+
+def test_teach_no_retraining_counts_distinct_views(store):
+    item = store.save_examples("Bottle", "bottle", None, _teaching_examples(2, "red"))
+
+    assert len(store.example_rows(item.id)) == 4
+    assert store.view_count(item.id) == 2
+    assert store.view_count(item.id + 1) == 0
+
+
+def test_teach_start_item_full_at_save(store, tmp_path):
+    from zen_glasses.memory import store as memory_store
+
+    item = store.save_examples("Bottle", "bottle", None, _teaching_examples(40, "red"))
+    store.save_examples("Bottle", "bottle", item.id, _teaching_examples(5, "green"))
+    old_rows = store.example_rows(item.id)
+    old_paths = set(tmp_path.glob("examples/*/*.jpg"))
+    assert len(old_paths) == 45
+
+    with pytest.raises(ValueError) as error:
+        store.save_examples("Bottle", "bottle", item.id, _teaching_examples(10, "blue"))
+
+    assert type(error.value) is memory_store.ItemFull
+    assert str(error.value) == (
+        "Bottle already has 50 views, the most it can keep. Forget it and teach it again to start fresh."
+    )
+    assert store.example_rows(item.id) == old_rows
+    assert set(tmp_path.glob("examples/*/*.jpg")) == old_paths
+
+
+def test_teach_no_retraining_adds_views_keeps_old(store, tmp_path):
+    item = store.save_examples("Bottle", "bottle", None, _teaching_examples(10, "red"))
+    old_rows = {tuple(row) for row in store.example_rows(item.id)}
+    old_files = {path: path.read_bytes() for path in tmp_path.glob("examples/*/*.jpg")}
+    assert len(old_rows) == 20
+    assert len(old_files) == 10
+
+    assert store.save_examples("Bottle", "bottle", item.id, _teaching_examples(10, "blue")) == item
+
+    assert store.view_count(item.id) == 20
+    assert old_rows <= {tuple(row) for row in store.example_rows(item.id)}
+    assert {path: path.read_bytes() for path in old_files} == old_files
 
 
 @pytest.mark.parametrize("name", ["", "  ", "x" * 61, "a\x00b", " a\n", "a\x85b"])

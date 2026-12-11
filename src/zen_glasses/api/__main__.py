@@ -4,9 +4,12 @@ import logging
 from pathlib import Path
 
 import uvicorn
+from uvicorn.protocols.websockets.websockets_sansio_impl import WebSocketsSansIOProtocol
 
 from zen_glasses.api.app import create_app
 from zen_glasses.api.pairing import Pairing
+from zen_glasses.assistant.cloud import load_api_key, make_cloud
+from zen_glasses.assistant.speech import WhisperSpeech
 from zen_glasses.config import load_settings
 from zen_glasses.memory.database import MemoryStartError
 from zen_glasses.memory.store import MemoryStore
@@ -19,6 +22,26 @@ class _WebSocketLogFilter(logging.Filter):
             client, path, *rest = record.args
             record.args = (client, path.partition("?")[0], *rest)
         return True
+
+
+def _load_laptop_speech(model_dir: Path, *, eager: bool) -> WhisperSpeech | None:
+    if not model_dir.is_dir():
+        print("laptop speech: not loaded (FileNotFoundError)", flush=True)
+        return None
+    try:
+        speech = WhisperSpeech(model_dir, eager=eager)
+    except Exception as exc:
+        print(f"laptop speech: not loaded ({type(exc).__name__})", flush=True)
+        return None
+    print("laptop speech: ready" if eager else "laptop speech: clip backup on request", flush=True)
+    return speech
+
+
+class BrainWebSocket(WebSocketsSansIOProtocol):
+    def keepalive_timeout(self) -> None:
+        super().keepalive_timeout()
+        # A lost phone cannot answer the TLS goodbye. Waiting for it would hold its place for 30 more seconds.
+        self.transport.abort()
 
 
 def main() -> None:
@@ -36,13 +59,28 @@ def main() -> None:
         raise SystemExit(str(exc)) from None
 
     try:
+        api_key = load_api_key()
+        print("cloud key: set" if api_key else "cloud key: not set", flush=True)
+        cloud = make_cloud(api_key)
+        local_speech = None
+        if settings.detections == "real":
+            local_speech = _load_laptop_speech(
+                Path(settings.voice_whisper_dir), eager=settings.voice_stack == "clips"
+            )
         pairing = Pairing(announce=lambda code: print(f"Pairing code: {code}", flush=True))
         pipeline = None
         if settings.detections == "real":
-            from zen_glasses.api.startup import load_recognition
+            from zen_glasses.api.startup import load_faces, load_recognition
 
-            pipeline = load_recognition()
-        app = create_app(settings, pairing, pipeline=pipeline, store=store)
+            pipeline = load_recognition(
+                everyday_kinds=settings.everyday_kinds,
+                everyday_min_confidence=settings.everyday_min_confidence,
+            )
+            if pipeline is not None:
+                load_faces(pipeline, settings.face_threshold)
+        app = create_app(
+            settings, pairing, pipeline=pipeline, store=store, cloud=cloud, local_speech=local_speech
+        )
         server_log = logging.getLogger("uvicorn.error")
         log_filter = _WebSocketLogFilter()
         server_log.addFilter(log_filter)
@@ -56,6 +94,10 @@ def main() -> None:
                 access_log=False,
                 log_level="info",
                 proxy_headers=False,
+                # Notice a lost headset soon, so its one place is free when it reconnects.
+                ws=BrainWebSocket,
+                ws_ping_interval=2.0,
+                ws_ping_timeout=2.0,
             )
         finally:
             server_log.removeFilter(log_filter)

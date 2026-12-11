@@ -241,3 +241,19 @@ def test_security_upload_checks_snapshot_quietly_refuses_oversize_image_header(r
     response = client.get(f"/api/{seen[0].snapshot_path}", headers=auth)
     assert response.status_code == 404
     assert not recwarn.list
+
+
+def test_forget_delete_all_removed_picture_has_null_snapshot_url_and_old_url_is_refused(records):
+    store, item, _, seen = records
+    original = seen[-1]
+    store._db.execute(
+        "UPDATE sighting SET snapshot_path = ? WHERE id = ?", (f"removed/{original.id}", original.id)
+    )
+    client, auth = make_client(store)
+    with client:
+        response = client.get(f"/api/entities/{item.id}/last-seen", headers=auth)
+        assert response.status_code == 200
+        assert response.json()["sighting"]["snapshot_url"] is None
+        rows = client.get("/api/sightings", headers=auth).json()["sightings"]
+        assert rows[0]["id"] == original.id and rows[0]["snapshot_url"] is None
+        assert client.get(f"/api/{original.snapshot_path}", headers=auth).status_code == 404

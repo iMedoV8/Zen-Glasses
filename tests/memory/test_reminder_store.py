@@ -60,9 +60,22 @@ def test_remind_fire_store_repeat_reset_and_status_precedence(tmp_path):
         assert (dismissed.status, dismissed.delivered_at) == ("dismissed", later)
 
 
-def test_remind_on_item_store_rejects_missing_or_wrong_entity(tmp_path):
+def test_remind_on_person_store_accepts_person_and_rejects_missing_entity(tmp_path):
     with MemoryStore(tmp_path) as store:
         assert store.create_reminder(1, "Pack it") is None
         person = store.add_entity("Example", "person")
-        with pytest.raises(ValueError, match="item"):
-            store.create_reminder(person.id, "Pack it")
+        reminder = store.create_reminder(person.id, "Pack it")
+        assert reminder.entity_id == person.id
+        assert store.list_reminders() == [reminder]
+
+
+def test_remind_on_person_store_persists_valid_text_and_still_checks_limits(tmp_path):
+    with MemoryStore(tmp_path, clock=lambda: START) as store:
+        person = store.add_entity("Example", "person")
+        reminder = store.create_reminder(person.id, "  " + "a" * 280 + "  ", repeat=True)
+        for text in (" ", "a" * 281, "Private\ntext"):
+            with pytest.raises(ValueError):
+                store.create_reminder(person.id, text)
+    with MemoryStore(tmp_path, clock=lambda: START) as reopened:
+        assert reopened.list_reminders("pending") == [reminder]
+        assert reminder.text == "a" * 280 and reminder.repeat

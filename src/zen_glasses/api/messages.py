@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 ErrorCode = Literal[
-    "VALIDATION_ERROR", "NOT_PAIRED", "FILE_TOO_LARGE", "UNSUPPORTED_MEDIA", "MODEL_NOT_READY"
+    "VALIDATION_ERROR", "NOT_PAIRED", "FILE_TOO_LARGE", "UNSUPPORTED_MEDIA", "MODEL_NOT_READY", "BUSY"
 ]
 UnitFloat = Annotated[float, Field(ge=0, le=1)]
 
@@ -32,7 +32,54 @@ class Tap(Message):
     track_id: int
 
 
-HEADSET_MESSAGE = TypeAdapter(Annotated[Hello | Frame | Tap, Field(discriminator="type")])
+class Diag(Message):
+    type: Literal["diag"]
+    page: str = Field(min_length=8, max_length=8, pattern=r"^[a-z0-9]{8}$")
+    t: int = Field(ge=0, le=86_400_000)
+    event: Literal[
+        "page_start",
+        "page_hidden",
+        "page_visible",
+        "socket_open",
+        "socket_close",
+        "camera_start",
+        "camera_ended",
+        "camera_muted",
+        "camera_unmuted",
+        "camera_restart",
+        "camera_failed",
+        "video_pause",
+        "video_stalled",
+        "video_frozen",
+        "video_play_failed",
+        "mic_start",
+        "mic_ended",
+        "mic_muted",
+        "mic_unmuted",
+        "audio_context",
+        "speech_start",
+        "speech_end",
+        "teaching_status",
+        "voice_state",
+        "js_error",
+        "promise_rejection",
+        "memory",
+    ]
+    detail: str = Field(max_length=60, pattern=r"^[A-Za-z0-9 ._:/-]*$")
+
+
+HEADSET_MESSAGE = TypeAdapter(Annotated[Hello | Frame | Tap | Diag, Field(discriminator="type")])
+
+
+class AudioHello(Message):
+    type: Literal["hello"]
+    rate: int = Field(ge=16000, le=16000)
+    format: Literal["pcm16le"]
+    frame_ms: int = Field(ge=20, le=20)
+
+
+class AudioControl(Message):
+    type: Literal["talk", "speaking", "quiet"]
 
 
 class DetectionItem(Message):
@@ -41,8 +88,9 @@ class DetectionItem(Message):
     label: str | None
     type: Literal["item", "person"]
     confidence: UnitFloat
-    state: Literal["confirmed", "unsure", "unknown"]
+    state: Literal["confirmed", "unsure", "unknown", "everyday"]
     box: list[UnitFloat] = Field(min_length=4, max_length=4)
+    kind: str | None = Field(default=None, max_length=60)
 
 
 class Detections(Message):
@@ -70,6 +118,11 @@ class Enrolment(Message):
     id: str
     status: str
     message: str
+    version: int = Field(ge=1)
+    collected: int = Field(ge=0)
+    wanted: int = Field(ge=1)
+    entity_id: int | None = None
+    hint: Literal["too_small", "blurry", "same_view", "lost", "two_items", "preparing"] | None = None
 
 
 class Evidence(Message):
@@ -80,9 +133,18 @@ class Assistant(Message):
     type: Literal["assistant"] = "assistant"
     reply: str
     speak: bool
+    heard: str | None = None
     evidence: list[Evidence] | None = None
-    source: Literal["cloud_vision"] | None = None
+    source: Literal["cloud_language", "cloud_vision"] | None = None
     trained_by: Literal["pretrained"] | None = None
+
+
+VoiceState = Literal["listening", "thinking", "idle", "restarting", "unavailable"]
+
+
+class Voice(Message):
+    type: Literal["voice"] = "voice"
+    state: VoiceState
 
 
 class Cloud(Message):
@@ -90,10 +152,17 @@ class Cloud(Message):
     state: Literal["sending", "idle", "unavailable"]
 
 
+class Heartbeat(Message):
+    type: Literal["heartbeat"] = "heartbeat"
+    t: int
+
+
 class LiveError(Message):
     type: Literal["error"] = "error"
     code: ErrorCode
     message: str
+    frame_id: int | None = None
+    retry_ms: int | None = Field(default=None, ge=1)
 
 
 class FramePreview(Message):
@@ -122,7 +191,16 @@ class Metrics(Message):
 
 BRAIN_MESSAGE = TypeAdapter(
     Annotated[
-        Detections | Reminder | Enrolment | Assistant | Cloud | LiveError | FramePreview | Log | Metrics,
+        Detections
+        | Reminder
+        | Enrolment
+        | Assistant
+        | Cloud
+        | Heartbeat
+        | LiveError
+        | FramePreview
+        | Log
+        | Metrics,
         Field(discriminator="type"),
     ]
 )

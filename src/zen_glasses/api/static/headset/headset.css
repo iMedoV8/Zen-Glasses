@@ -1,0 +1,972 @@
+/* The helmet look (Decision 22): a camera operator's monitor inside a helmet.
+ * Each colour has one meaning, and never works alone: line style and words too. */
+.headset-page {
+  --ink: #07090c;
+  --glass: rgb(10 13 18 / 72%);
+  --glass-edge: #ffffff2e;
+  --glass-blur: blur(18px) saturate(1.3);
+  --mine: #ff3b6b;
+  --unsure-line: #ffb020;
+  --tally: #ff453a;
+  --sure: #2ee6a8;
+  --text: #f4f6f8;
+  --text-dim: rgb(244 246 248 / 72%);
+  --shadow: 0 1px 2px rgb(0 0 0 / 70%), 0 0 10px rgb(0 0 0 / 45%);
+  --font: "Barlow Semi Condensed", "Avenir Next Condensed", "Arial Narrow", system-ui, sans-serif;
+  --eye-scale: 1;
+  --rim: 3%;
+  background: var(--ink);
+  color: var(--text);
+  font-family: var(--font);
+  -webkit-font-smoothing: antialiased;
+}
+
+.headset-page ::selection {
+  background: var(--mine);
+  color: var(--ink);
+}
+
+.helmet-glass {
+  background: var(--glass);
+  border: 1px solid var(--glass-edge);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+
+/* Before the view starts. */
+.headset-page main {
+  min-block-size: 100vh;
+  min-block-size: 100dvh;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+}
+
+.headset-setup {
+  inline-size: min(100%, 460px);
+  padding: clamp(20px, 5vw, 30px);
+  border-radius: 14px;
+  text-align: center;
+  font-size: 1.125rem;
+  line-height: 1.35;
+}
+
+.headset-setup h1 {
+  margin: 0;
+  font-size: 1.625rem;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: 0.01em;
+}
+
+.headset-setup p {
+  margin: 12px 0 20px;
+  color: var(--text-dim);
+}
+
+.helmet-button {
+  min-block-size: 50px;
+  min-inline-size: 160px;
+  padding: 0.55em 1.2em;
+  border: 1px solid var(--sure);
+  border-radius: 10px;
+  background: var(--sure);
+  color: var(--ink);
+  font: inherit;
+  font-size: 1.25rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.helmet-button:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 3px;
+}
+
+.helmet-button:disabled {
+  border-style: dashed;
+  border-color: var(--text-dim);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: default;
+}
+
+.headset-message {
+  margin: 0;
+  padding: 10px 16px;
+  border-radius: 10px;
+  text-align: center;
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+
+.headset-message:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  clip-path: inset(50%);
+  overflow: hidden;
+}
+
+.headset-chip {
+  margin: 0;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.camera-sign::before {
+  content: "";
+  display: inline-block;
+  inline-size: 0.6em;
+  block-size: 0.6em;
+  margin-inline-end: 0.45em;
+  border-radius: 50%;
+  background: var(--tally);
+}
+
+/* The view: two eyes on ink. */
+#headset-view {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: var(--ink);
+}
+
+.headset-eye {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  border-radius: 12px;
+  overflow: hidden;
+  container-type: inline-size;
+  font-size: calc(16px * var(--eye-scale));
+}
+
+.headset-mono .headset-eye {
+  border-radius: 0;
+}
+
+/* Stereo eyes are square and sit behind round lenses: keep text inside the part the lens shows. */
+#headset-view:not(.headset-mono) .headset-eye {
+  --rim: 8%;
+}
+
+#headset-view:not(.headset-mono) .helmet-strip {
+  padding-top: calc(var(--rim) + 2cqi);
+  padding-inline: calc(var(--rim) + 3cqi);
+  background: linear-gradient(rgb(7 9 12 / 82%) 0, rgb(7 9 12 / 82%) calc(var(--rim) + 2cqi + 2.9em), rgb(7 9 12 / 0%));
+}
+
+#headset-view:not(.headset-mono) .helmet-bar {
+  bottom: calc(var(--rim) + 1cqi);
+  inset-inline: calc(var(--rim) + 2cqi);
+  max-inline-size: calc(100% - 2 * var(--rim) - 4cqi);
+}
+
+#headset-view:not(.headset-mono) .helmet-teach {
+  top: calc(var(--rim) + 2cqi + 1.9em);
+  right: calc(var(--rim) + 3cqi);
+}
+
+/* Some parts use flex or grid; the hidden attribute must still win. */
+.headset-eye [hidden] {
+  display: none !important;
+}
+
+.headset-eye video {
+  position: absolute; /* cards.js sets its size and place: true size, centred, cut only above 100%. */
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  background: #0d1116;
+}
+
+/* Lost or turned-off camera: dim the picture so the text stays readable. */
+.headset-eye[data-camera-off] video {
+  opacity: 0.25;
+}
+
+.helmet-frame i {
+  position: absolute;
+  z-index: 1;
+  inline-size: 7%;
+  block-size: calc(7cqi);
+  border: 0 solid rgb(255 255 255 / 78%);
+  pointer-events: none;
+}
+
+/* Inset from the edges: the lens rim hides the outer part of each eye. */
+.helmet-frame i:nth-child(1) { top: var(--rim); left: var(--rim); border-width: 2px 0 0 2px; }
+.helmet-frame i:nth-child(2) { top: var(--rim); right: var(--rim); border-width: 2px 2px 0 0; }
+.helmet-frame i:nth-child(3) { bottom: var(--rim); left: var(--rim); border-width: 0 0 2px 2px; }
+.helmet-frame i:nth-child(4) { bottom: var(--rim); right: var(--rim); border-width: 0 2px 2px 0; }
+
+/* Status strip: link, speed, delay, model, cloud, over a soft top fade. No box, no pink. */
+.helmet-strip {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 3;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75em;
+  flex-wrap: wrap;
+  row-gap: 0.35em;
+  padding: calc(5.5cqi) calc(7cqi) 2.4em;
+  /* Solid ink behind the text line so it reads over a white scene; the fade starts below it. */
+  background: linear-gradient(rgb(7 9 12 / 82%) 0, rgb(7 9 12 / 82%) calc(5.5cqi + 1.6em), rgb(7 9 12 / 0%));
+  font-size: max(13px, 1em);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  text-shadow: var(--shadow);
+  pointer-events: none;
+}
+
+.helmet-strip-group {
+  display: flex;
+  align-items: center;
+  gap: 0.9em;
+  min-inline-size: 0;
+}
+
+.helmet-tally,
+.helmet-model,
+.helmet-cloud {
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.helmet-tally {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+}
+
+.helmet-tally-dot {
+  inline-size: 0.7em;
+  block-size: 0.7em;
+  border-radius: 50%;
+  background: var(--tally);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 50%);
+}
+
+.helmet-tally[data-state="off"],
+.helmet-tally[data-state="connecting"] {
+  color: var(--text-dim);
+}
+
+.helmet-tally[data-state="off"] .helmet-tally-dot {
+  background: #8b9098;
+}
+
+.helmet-tally[data-state="connecting"] .helmet-tally-dot {
+  background: transparent;
+  border: 2px solid var(--text-dim);
+}
+
+.helmet-figure {
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+
+.helmet-cloud {
+  padding-inline-start: 0.9em;
+  border-inline-start: 1px solid rgb(255 255 255 / 40%);
+  color: var(--text-dim);
+}
+
+.helmet-cloud[data-state="sending"] {
+  color: var(--text);
+}
+
+.helmet-cloud[data-state="sending"]::before {
+  content: "";
+  display: inline-block;
+  inline-size: 0.55em;
+  block-size: 0.55em;
+  margin-inline-end: 0.4em;
+  border-radius: 50%;
+  background: var(--tally);
+}
+
+/* Microphone: grey while it waits for "Hey Zen", green while it takes a command. */
+.helmet-mic {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--text-dim);
+}
+
+.helmet-mic svg {
+  inline-size: 1em;
+  block-size: 1em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+
+.helmet-mic[data-state="awake"] {
+  color: var(--sure);
+}
+
+.helmet-mic[data-state="sending"],
+.helmet-mic[data-state="speaking"] {
+  color: var(--text);
+}
+
+.helmet-bar[data-icon="mic"] .helmet-bar-lead svg {
+  color: var(--sure);
+}
+
+/* Centre dot: what "this is my …" points at. */
+.headset-dot {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 2;
+  width: 7px;
+  height: 7px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 0 0 2px rgb(0 0 0 / 70%);
+  pointer-events: none;
+}
+
+/* Cards attached to things. */
+.headset-cards {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.helmet-box {
+  position: absolute;
+  top: 0;
+  left: 0;
+  animation: helmet-in 150ms ease-out;
+  transition: transform 150ms ease-out, width 150ms ease-out, height 150ms ease-out;
+}
+
+@keyframes helmet-in {
+  from { opacity: 0.4; }
+}
+
+.helmet-box[data-look="mine"] {
+  border: 3px solid var(--mine);
+  border-radius: 8px;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 35%), 0 2px 10px rgb(0 0 0 / 35%);
+}
+
+.helmet-box[data-look="unsure"] {
+  border: 2px dashed var(--unsure-line);
+  border-radius: 4px;
+}
+
+.helmet-box[data-look="stranger"] {
+  border: 2px dashed rgb(255 255 255 / 75%);
+  border-radius: 4px;
+}
+
+/* Everyday objects: corner brackets only, drawn with four short gradients. */
+.helmet-box[data-look="everyday"] {
+  --arm: min(18px, 30%);
+  background:
+    linear-gradient(white, white) top left / var(--arm) 2px,
+    linear-gradient(white, white) top left / 2px var(--arm),
+    linear-gradient(white, white) top right / var(--arm) 2px,
+    linear-gradient(white, white) top right / 2px var(--arm),
+    linear-gradient(white, white) bottom left / var(--arm) 2px,
+    linear-gradient(white, white) bottom left / 2px var(--arm),
+    linear-gradient(white, white) bottom right / var(--arm) 2px,
+    linear-gradient(white, white) bottom right / 2px var(--arm);
+  background-repeat: no-repeat;
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 70%));
+  opacity: 0.92;
+}
+
+.helmet-label {
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 6px);
+  display: grid;
+  gap: 0.3em;
+  width: max-content;
+  max-width: min(17em, calc(var(--room-left) + var(--room-right)));
+  padding: 0.5em 0.75em 0.55em;
+  border-radius: 10px;
+  transform: translateX(clamp(calc(0px - var(--room-left)), -50%, calc(var(--room-right) - 100%)));
+  background: var(--glass);
+  border: 1px solid var(--glass-edge);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  font-size: max(13px, 1em);
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+}
+
+[data-label-side="above"] > .helmet-label {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+
+[data-label-side="right"] > .helmet-label,
+[data-label-side="left"] > .helmet-label {
+  top: 0;
+  transform: none;
+}
+
+[data-label-side="right"] > .helmet-label {
+  left: calc(100% + 6px);
+}
+
+[data-label-side="left"] > .helmet-label {
+  left: auto;
+  right: calc(100% + 6px);
+}
+
+[data-label-side="inside"] > .helmet-label {
+  top: auto;
+  bottom: 6px;
+}
+
+.helmet-label p {
+  margin: 0;
+}
+
+.helmet-label-name {
+  font-size: 1.1em;
+  font-weight: 600;
+}
+
+.helmet-label-name[data-sure] {
+  display: flex;
+  align-items: center;
+  gap: 0.35em;
+  font-size: 1.45em;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.helmet-label-name[data-sure]::before {
+  content: "";
+  flex: none;
+  inline-size: 0.42em;
+  block-size: 0.42em;
+  border-radius: 50%;
+  background: var(--mine);
+}
+
+.helmet-label-score {
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+  font-size: 1.05em;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.helmet-label-source {
+  color: var(--text-dim);
+}
+
+.helmet-label-note {
+  color: var(--text-dim);
+}
+
+.helmet-label-reminder {
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+  padding-top: 0.35em;
+  border-top: 1px solid rgb(255 59 107 / 45%);
+  font-size: 1.15em;
+  font-weight: 600;
+}
+
+.helmet-label svg,
+.helmet-teach svg,
+.helmet-alert svg,
+.helmet-pill svg,
+.helmet-bar svg {
+  flex: none;
+  inline-size: 1.15em;
+  block-size: 1.15em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.helmet-label-reminder svg {
+  color: var(--mine);
+}
+
+.helmet-box[data-look="mine"] > .helmet-label {
+  border-color: rgb(255 59 107 / 70%);
+}
+
+.helmet-box[data-look="everyday"] > .helmet-label {
+  padding: 0.3em 0.55em;
+  border-radius: 7px;
+}
+
+.helmet-box[data-look="everyday"] > .helmet-label {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4em;
+}
+
+.helmet-box[data-look="everyday"] .helmet-label-name {
+  font-size: 1.05em;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* Confidence: five ticks plus the number. */
+.helmet-ticks {
+  display: inline-flex;
+  gap: 0.18em;
+}
+
+.helmet-ticks i {
+  inline-size: 0.95em;
+  block-size: 0.28em;
+  border-radius: 1px;
+  background: rgb(255 255 255 / 22%);
+}
+
+.helmet-box[data-look="mine"] .helmet-ticks i[data-on] { background: var(--mine); }
+.helmet-box[data-look="unsure"] .helmet-ticks i[data-on] { background: var(--unsure-line); }
+
+/* Teaching: ten ticks, one per picture. */
+.helmet-teach {
+  position: absolute;
+  top: calc(5.5cqi + 2em);
+  right: calc(7cqi);
+  z-index: 4;
+  display: grid;
+  gap: 0.4em;
+  max-inline-size: 60%;
+  padding: 0.6em 0.85em;
+  border: 2px solid var(--sure);
+  border-radius: 10px;
+  font-size: max(13px, 1em);
+}
+
+.helmet-teach p {
+  margin: 0;
+}
+
+.helmet-teach-title {
+  display: flex;
+  align-items: center;
+  gap: 0.45em;
+  font-size: 1.25em;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.helmet-teach-title svg {
+  color: var(--sure);
+}
+
+.helmet-teach[data-status="failed"] {
+  border-color: var(--unsure-line);
+}
+
+.helmet-teach[data-status="failed"] svg {
+  color: var(--unsure-line);
+}
+
+.helmet-teach-count {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.helmet-teach-count[hidden] {
+  display: none;
+}
+
+.helmet-teach .helmet-ticks i {
+  inline-size: 0.9em;
+  block-size: 0.5em;
+}
+
+.helmet-teach .helmet-ticks i[data-on] {
+  background: var(--sure);
+}
+
+.helmet-teach-note {
+  color: var(--text-dim);
+  line-height: 1.2;
+}
+
+/* A skipped picture: say what to do, in the "unsure" amber, bright enough to read in the box. */
+.helmet-teach[data-hint] {
+  background: rgb(10 13 18 / 80%); /* Amber text keeps 4.5:1 even over a white wall. */
+}
+
+.helmet-teach[data-hint] .helmet-teach-note {
+  color: var(--unsure-line);
+  font-weight: 600;
+}
+
+/* Connection lost: one calm panel in the middle; labels are already gone. */
+.helmet-alert {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 5;
+  display: grid;
+  justify-items: center;
+  gap: 0.35em;
+  max-inline-size: 80%;
+  padding: 0.8em 1.3em;
+  transform: translate(-50%, -50%);
+  border-radius: 12px;
+  text-align: center;
+  font-size: max(13px, 1em);
+}
+
+.helmet-alert p {
+  margin: 0;
+}
+
+.helmet-alert-title {
+  display: flex;
+  align-items: center;
+  gap: 0.45em;
+  font-size: 1.4em;
+  font-weight: 700;
+}
+
+.helmet-alert-title svg {
+  color: var(--unsure-line);
+}
+
+.helmet-alert-note {
+  color: var(--text-dim);
+  font-size: 1.05em;
+}
+
+.helmet-alert:not([hidden]) ~ .helmet-bar,
+.headset-eye:has(.helmet-alert:not([hidden])) video {
+  filter: brightness(0.55);
+}
+
+/* Fit to the VR box: big buttons, readable inside the box. */
+.helmet-fit {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 6;
+  display: grid;
+  gap: 0.55em;
+  inline-size: min(88%, 22em);
+  padding: 0.8em 0.9em;
+  transform: translate(-50%, -50%);
+  border-radius: 12px;
+  font-size: max(13px, 1em);
+  pointer-events: auto;
+}
+
+.helmet-fit p {
+  margin: 0;
+}
+
+.helmet-fit-title {
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-align: center;
+}
+
+.helmet-fit-row {
+  display: grid;
+  grid-template-columns: 1fr auto 4.2em auto;
+  align-items: center;
+  gap: 0.45em;
+  font-weight: 600;
+}
+
+.helmet-fit-value {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.helmet-fit button {
+  min-inline-size: 2.6em;
+  min-block-size: 2.6em;
+  border: 1px solid var(--glass-edge);
+  border-radius: 8px;
+  background: rgb(255 255 255 / 12%);
+  color: var(--text);
+  font: inherit;
+  font-size: 1.2em;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.helmet-fit button:focus-visible {
+  outline: 2px solid var(--sure);
+  outline-offset: 2px;
+}
+
+.helmet-fit-hint {
+  color: var(--text-dim);
+  text-align: center;
+  line-height: 1.2;
+}
+
+/* Voice counts for this session only: helps check "Hey Zen" in the box. */
+.helmet-fit-voice {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 0.78em;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  text-align: center;
+}
+
+/* A very narrow eye (small eye spacing and picture): put each label above its buttons. */
+@container (max-width: 300px) {
+  .helmet-fit-row {
+    grid-template-columns: auto 1fr auto;
+  }
+
+  .helmet-fit-row > span:first-child {
+    grid-column: 1 / -1;
+  }
+}
+
+/* A phone on its side is short (about 390 px): keep the whole panel inside the eye. */
+@media (max-height: 500px) {
+  .helmet-fit {
+    gap: 0.35em;
+    padding: 0.6em 0.8em;
+    max-block-size: calc(100% - 16px);
+    overflow-y: auto;
+  }
+
+  .helmet-fit button {
+    min-block-size: 2.2em;
+  }
+
+  .helmet-fit-hint {
+    font-size: 0.8em;
+  }
+}
+
+.helmet-fit .helmet-fit-done {
+  border-color: var(--sure);
+  background: var(--sure);
+  color: var(--ink);
+  font-size: 1.05em;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* Turning fast. */
+.helmet-pill {
+  position: absolute;
+  bottom: calc(6cqi);
+  left: 50%;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  margin: 0;
+  padding: 0.45em 1em;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  font-size: max(13px, 1.05em);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.headset-eye:has(.helmet-bar:not([hidden])) .helmet-pill {
+  bottom: calc(5cqi + 5.6em);
+}
+
+.helmet-pill[hidden],
+.helmet-alert[hidden],
+.helmet-teach[hidden],
+.helmet-bar[hidden] {
+  display: none;
+}
+
+/* Bottom bar: hints, what was said, replies and reminders. */
+.helmet-bar {
+  position: absolute;
+  inset-inline: calc(6cqi);
+  bottom: calc(5cqi);
+  z-index: 4;
+  display: grid;
+  gap: 0.25em;
+  margin-inline: auto;
+  inline-size: fit-content;
+  max-inline-size: calc(100% - 12cqi);
+  padding: 0.55em 1.1em;
+  border-radius: 12px;
+  font-size: max(13px, 1.1em);
+  text-align: center;
+}
+
+.helmet-bar p {
+  margin: 0;
+}
+
+.helmet-bar-lead {
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+  color: var(--text-dim);
+  font-weight: 500;
+}
+
+.helmet-bar-lead[hidden] {
+  display: none;
+}
+
+.helmet-bar[data-icon="bell"] .helmet-bar-lead svg {
+  color: var(--mine);
+}
+
+.helmet-bar[data-icon] .helmet-bar-lead + .helmet-bar-text {
+  font-size: 1.15em;
+}
+
+.helmet-bar:has(.helmet-bar-lead:not([hidden])) {
+  text-align: start;
+}
+
+.helmet-bar-text {
+  font-weight: 600;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+/* Stereo eyes on a phone are about 320 px wide: keep the essentials, never below 13 px. */
+@container (max-width: 460px) {
+  .helmet-mic:not([data-state="awake"]) [data-mic-text] {
+    display: none;
+  }
+
+  .helmet-strip {
+    gap: 0.5em;
+    padding: 4.5cqi 6cqi 1.8em;
+  }
+
+  .helmet-strip-group {
+    gap: 0.6em;
+  }
+
+  .helmet-tally,
+  .helmet-model {
+    letter-spacing: 0.03em;
+  }
+
+  .helmet-cloud:not([data-state="sending"]) {
+    display: none;
+  }
+
+  .helmet-strip {
+    background: linear-gradient(rgb(7 9 12 / 82%) 0, rgb(7 9 12 / 82%) calc(4.5cqi + 1.6em), rgb(7 9 12 / 0%));
+  }
+
+  .helmet-model-prefix {
+    display: none;
+  }
+
+  /* No room for a second word in a 320 px eye: here the corner brackets alone mean "detector". */
+  .helmet-box[data-look="everyday"] .helmet-label-note {
+    display: none;
+  }
+
+  /* Two rows only while the cloud is sending: the ink band and the teaching panel make room. */
+  .helmet-strip:has(.helmet-cloud[data-state="sending"]) {
+    background: linear-gradient(rgb(7 9 12 / 82%) 0, rgb(7 9 12 / 82%) calc(4.5cqi + 2.9em), rgb(7 9 12 / 0%));
+  }
+
+  .headset-eye:has(.helmet-cloud[data-state="sending"]) .helmet-teach {
+    top: calc(4.5cqi + 3.1em);
+  }
+
+  .helmet-cloud[data-state="sending"] {
+    flex-basis: 100%;
+    padding-inline-start: 0;
+    border-inline-start: 0;
+  }
+
+  .helmet-label {
+    gap: 0.2em;
+    max-width: min(13em, calc(var(--room-left) + var(--room-right)));
+    padding: 0.35em 0.55em 0.4em;
+    border-radius: 8px;
+  }
+
+  .helmet-label-name[data-sure] {
+    font-size: 1.25em;
+  }
+
+  .helmet-label-score,
+  .helmet-label-reminder {
+    font-size: 1em;
+  }
+
+  .helmet-ticks i {
+    inline-size: 0.7em;
+  }
+
+  .helmet-box[data-look="everyday"] .helmet-label-name {
+    font-size: 1em;
+    letter-spacing: 0.05em;
+  }
+
+  .helmet-teach {
+    top: calc(4.5cqi + 1.6em);
+    padding: 0.4em 0.6em;
+  }
+
+  .helmet-teach-title {
+    font-size: 1.05em;
+  }
+
+  .helmet-teach:not([data-status="failed"]):not([data-hint]) .helmet-teach-note {
+    display: none;
+  }
+
+  .helmet-bar {
+    padding: 0.4em 0.75em;
+    font-size: 13px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .helmet-box {
+    animation: none;
+    transition: none;
+  }
+}

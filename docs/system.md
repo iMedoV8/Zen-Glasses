@@ -100,12 +100,14 @@ class MemoryStore:  # memory/store.py
     def people_seen_since(self, t: datetime) -> list[PersonSeen]: ...
 
 
-def forget(store: MemoryStore, entity_id: int) -> DeletionReport: ...  # memory/forget.py
+class LiveForget:  # api/live_forget.py: no ID means everything; no report means it was not found
+    async def forget(self, entity_id: int | None) -> ForgetReport | None: ...
 
 
 class Assistant:  # assistant/service.py
-    def handle_text(self, text: str, ctx: ConversationCtx) -> Reply: ...
-    def handle_audio(self, audio: bytes, ctx: ConversationCtx) -> Reply: ...  # deletes audio
+    async def handle_text(self, text: str) -> Reply: ...
+    async def handle_audio(self, audio: Path) -> Reply: ...  # the upload handler deletes audio
+    async def set_cloud_enabled(self, enabled: bool) -> None: ...
 
 
 class AskService:  # assistant/ask.py
@@ -116,34 +118,57 @@ class AskService:  # assistant/ask.py
 
 **Basics**
 - Address: `https://<laptop-ip>:8000`, local network only. Data is JSON. Times are UTC. Boxes are `[x1, y1, x2, y2]` scaled 0–1.
-- **Pairing:** at start-up the brain prints a 6-digit code. After 5 wrong codes in a row it prints a new one and refuses every code for 60 seconds, so nobody can guess it. Pages that are already paired keep working. A page sends it to `POST /api/pair` and gets a token, sent afterwards as `Authorization: Bearer <token>` (requests) or `?token=` (WebSocket address).
-- Only the brain's own pages are accepted (origin check). FastAPI shows interactive docs at `/docs` while developing.
+- **Pairing.** On the laptop, open `https://localhost:<port>` to see the code and QR code. Scan the QR code with the phone to open `/pair`. The page clears the code from the part of the address after `#`, sends it once in the body of `POST /api/pair`, saves the token and opens `/headset/`. If the scan fails, type the code on `/pair`. The brain also prints the code in its terminal as a backup. After 5 wrong six-digit codes in a row it prints a new one and refuses every code for 60 seconds. A code that is not six digits gets 422 and does not count. During the wait, the answer (401) has `Retry-After: 60`, even late in the wait. Pages that are already paired keep working. The token goes in `Authorization: Bearer <token>` for later requests or in `?token=` for the WebSocket address.
+- **Before pairing,** the brain serves `GET /api/health`, `POST /api/pair`, the connect status and QR routes, and `GET` requests for the files in `PAGE_FILES` (`api/pages.py`). These files include `/css/fonts.css` and the four Barlow Semi Condensed `.ttf` files in `/fonts/`. The start page and its status and QR routes require a loopback address from the laptop and a `Host` header of `localhost:<port>`, `127.0.0.1:<port>` or `[::1]:<port>`. Other devices on the local network that open `/` are sent to `/pair`. The status and QR responses use `Cache-Control: no-store`. All other routes require a token. The headset page has no data without a token and opens `/pair` if its token is refused. Every connection must come from this laptop or a local-network address (private or link-local). An HTTP request may leave out `Origin`, but a WebSocket must send it. If it is sent, it must match the brain's own HTTPS address.
+- FastAPI's `/docs` and `/openapi.json` need `Authorization: Bearer <token>`, so a browser cannot open them directly.
 - Errors look like `{"error": {"code": "ENTITY_NOT_FOUND", "message": "No person or item called 'Omer'."}}`. Codes: `VALIDATION_ERROR`, `NOT_PAIRED`, `ENTITY_NOT_FOUND`, `NAME_TAKEN`, `CONFIRMATION_REQUIRED`, `FILE_TOO_LARGE`, `UNSUPPORTED_MEDIA`, `MODEL_NOT_READY`.
 
 ### 3.1 Requests (REST)
 
 | Method and path | What it does | Requirement |
 |---|---|---|
+| `GET /` | Shows the start page on the laptop. Redirects other devices on the local network to `/pair` | `screen-connect-page` |
+| `GET /home/home.css` · `GET /home/home.js` | Serves the start page's styles and script | `screen-connect-page` |
+| `GET /api/connect/status` | On the laptop only, returns the code, code number, lockout, headset connection, laptop address, port and readiness checks | `screen-connect-page`, `security-pairing-code` |
+| `GET /api/connect/qr.png` | On the laptop only, returns the pairing QR code as a PNG. Returns 404 if there is no local network address | `screen-connect-page`, `security-pairing-code` |
 | `POST /api/pair` | Pairing code → token | `security-pairing-code` |
 | `GET /api/health` | Which models are ready; database state | `reliable-demo-twice` |
 | `GET /api/entities?type=person\|item` · `GET /api/entities/{id}` | List items and people; one in detail | `screen-memory-page` |
 | `PATCH /api/entities/{id}` | Rename, change kind or lookalike group | `screen-memory-page` |
-| `DELETE /api/entities/{id}?confirm=true` | Forget; returns the deletion report | `forget-by-name`, `forget-delete-all` |
+| `DELETE /api/entities/{id}?confirm=true` | Forget an item or person; returns the deletion report ([format](#forget)) | `forget-by-name`, `forget-delete-all` |
 | `POST /api/enrolments` · `GET /api/enrolments/{id}` | Start teaching an item or person; check progress | `teach-start`, `teach-no-retraining`, `faces-learn-on-naming` |
 | `GET /api/entities/{id}/last-seen` | Last sighting with snapshot | `where-last-seen` |
 | `GET /api/sightings?entity_id&type&since&until&limit` | Sightings list | `screen-memory-page` |
-| `GET /api/people/seen?since` | Who did I see (default: since midnight) | `faces-who-today` |
+| `GET /api/people/seen?since` | People seen live since a time, by default since local midnight | `faces-who-today` |
 | `GET /api/did-i?entity_id&since` | Up-close events | `did-i-answer` |
-| `GET /api/reminders` · `POST /api/reminders` · `PATCH /api/reminders/{id}` · `DELETE /api/reminders/{id}` | List, create, edit and delete reminders (items now; people with task 307) | `remind-on-item`, `remind-on-person` |
+| `GET /api/reminders` · `POST /api/reminders` · `PATCH /api/reminders/{id}` · `DELETE /api/reminders/{id}` | List, create, edit and delete reminders for items and people | `remind-on-item`, `remind-on-person` |
 | `POST /api/assistant/chat` | A typed command → reply | `voice-push-to-talk`, `voice-fixed-commands` |
 | `POST /api/assistant/voice` | Recorded audio (webm/ogg/wav/m4a, ≤ 15 s, ≤ 2 MB) → reply | `voice-speech-to-text` |
-| `POST /api/videos` · `GET /api/videos/{id}` · `GET /api/videos/{id}/last-seen?entity_id` | Upload a video, check progress, ask where an item was | `video-last-seen`, `security-upload-checks` |
+| `POST /api/assistant/listen` | Wake clip (WAV, ≤ 6 s, ≤ 2 MB) → wake status and a reply if there is a command. If local speech is missing or fails, returns `{"wake": false, "speech": "unavailable"}`. | `voice-wake-phrase`, `privacy-stays-on-laptop` |
+| `POST /api/videos` · `GET /api/videos/{id}` · `GET /api/videos/{id}/last-seen?entity_id` | Upload a video, check progress, ask where an item was (off by default unless `video_search: true`) | `video-last-seen`, `security-upload-checks` |
 | `GET /api/snapshots/{date}/{file}` | A snapshot picture | `where-last-seen` |
 | `GET /api/settings` · `PUT /api/settings/object-model` | Read settings; switch trained/untrained | `mine-model-switch` |
 | `PUT /api/settings/cloud` | Turn cloud use on or off | `ask-cloud-switch` |
 | `GET /api/models` | Each model's name, who trained it, where it runs, threshold | `screen-audience-mirror` |
 | `GET /api/training/summary` | Ladder results for the audience chart | `screen-audience-mirror` |
-| `POST /api/admin/forget-everything` | Delete all memory (two confirmations) | `forget-by-name` |
+| `POST /api/admin/forget-everything?confirm=true` | Delete all memory. The page asks twice first ([format](#forget)) | `forget-by-name` |
+
+**Task 308 requests.** All three assistant requests need pairing and return HTTP 200 on success.
+
+- Chat takes `{"text": "Where are my keys?"}`. Text must be 1–500 characters after trimming.
+- Voice takes one multipart file in `audio`. The brain checks `Content-Length` before reading
+  the body. The [reply](#33-the-fixed-command-list) includes `heard` only for voice.
+- The cloud switch takes `{"cloud_enabled": true}` or `{"cloud_enabled": false}`. The brain
+  saves the switch and returns the same field.
+- Voice returns HTTP 411 (`VALIDATION_ERROR`) for a missing length or chunked transfer,
+  HTTP 413 (`FILE_TOO_LARGE`) when a limit is exceeded, and HTTP 415 (`UNSUPPORTED_MEDIA`)
+  for unsupported or unreadable audio. See [audio limits](#34-limits).
+- Invalid request fields, a malformed length or a form other than one `audio` file return
+  HTTP 422 (`VALIDATION_ERROR`). A missing or invalid token returns HTTP 401 (`NOT_PAIRED`).
+  A blocked origin or network returns HTTP 403 with the same code. Unavailable memory or a
+  failure to store or remove the audio returns HTTP 503 (`MODEL_NOT_READY`).
+
+The brain transcribes wake clips only on the laptop and drops them unless they start with “Hey Zen”.
 
 **Object model settings**
 
@@ -171,18 +196,29 @@ model is loaded. For example, with only the frozen model available, it returns
 
 The example threshold is illustrative. The brain uses the value in each model's manifest.
 
-`GET /api/health` reports the detector and both model slots under `models`, with `ready` or `not_loaded`
-for each. If one is not loaded, the laptop's terminal says why. `detections` is `real` by default. For page work,
+**Face models at start-up**
+
+In real mode the brain sets up item recognition, then loads the face models in a separate step.
+YuNet `2026may` finds faces and SFace `2021dec` makes 128-number face fingerprints. Both are
+pretrained models. We did not train them. They live in the git-ignored `artifacts/` folder.
+The brain checks both files against pinned sizes and SHA-256 checksums before OpenCV opens
+either one. The app never downloads them. At start-up, with memory open, the brain restores
+valid saved fingerprints for the loaded SFace model.
+
+`GET /api/health` reports the object detector and model slots under `models`. The
+`face_detector` and `face_recognizer` fields both say `ready` only when both face models load.
+Otherwise both say `not_loaded`. Items still work with faces off. Load errors stay in the
+laptop's terminal. `detections` is `real` by default. For page work,
 set `detections: fake` in `configs/app.yaml` or run with `ZEN_DETECTIONS=fake`. Then `detections` is `fake` and
 the brain sends example detections without running models.
 
 **Memory requests**
 
-All three routes need a pairing token. If the memory database is unavailable, they return 503
+These routes need a pairing token. If the memory database is unavailable, they return 503
 (`MODEL_NOT_READY`). A missing entity or snapshot returns 404 (`ENTITY_NOT_FOUND`). All API
 responses carry `Cache-Control: no-store`, including errors.
 
-A sighting in either JSON response has this shape:
+A sighting returned by `last-seen` or `sightings` has this shape:
 
 ```json
 {
@@ -202,9 +238,27 @@ A sighting in either JSON response has this shape:
 - `GET /api/entities/{id}/last-seen` returns `entity_id`, `answer` (text in the laptop's local time)
   and `sighting` (the most recent sighting, or `null` if there is none). For example, the answer
   can be "Last seen at 08:12 near the laptop."
+- `snapshot_url` is `null` if forgetting a person removed that picture. The old address returns 404.
 - `GET /api/sightings` returns `{"sightings": [...]}`, newest first. All filters are optional.
   `type` accepts `item` or `person`. `since` and `until` are inclusive ISO dates and times with a
   time zone, for example `2026-11-29T08:00:00Z`. `limit` defaults to 100 and accepts 1 to 500.
+- `GET /api/people/seen` returns one entry per person seen live, most recently seen first.
+  The optional `since` is inclusive and needs an ISO date and time with a time zone.
+  Invalid values return 422 (`VALIDATION_ERROR`). If omitted, the brain uses midnight today
+  in the laptop's time zone. The response gives the time used and the first and last sightings
+  within that period, all in UTC.
+
+  ```json
+  {
+    "since": "2026-12-01T22:00:00.000000Z",
+    "people": [
+      {"entity_id": 4, "name": "Sara",
+       "first_seen": "2026-12-02T08:10:00.000000Z",
+       "last_seen": "2026-12-02T09:42:00.000000Z"}
+    ]
+  }
+  ```
+
 - `GET /api/snapshots/{date}/{file}` returns `image/jpeg` with `X-Content-Type-Options: nosniff`.
   The date is a real UTC date in `YYYY-MM-DD` form. The file name is 32 lowercase hex characters
   followed by `.jpg`. The path must match a sighting and point to a regular JPEG file inside the
@@ -219,7 +273,18 @@ Send `{"name":"My charger","type":"item"}` to `POST /api/enrolments`. The reques
 `kind`, `track_id` and `add_to_existing`. A track ID selects a box in the connected headset's
 latest processed picture. Without a track, the brain picks the box of that kind nearest the centre.
 Without a kind, it uses the selected box's kind or the last word of the name with end punctuation removed.
-`add_to_existing: true` adds examples to an existing item and keeps its name and kind.
+`add_to_existing: true` adds examples to an existing item and keeps its name and kind. Earlier
+examples are never replaced. An item keeps at most 50 close-ups (5 teachings); a request that would
+pass 50 gives `VALIDATION_ERROR` (422) with a message saying to forget the item and teach it again.
+By voice or typing, "this is <name>" for an existing item asks "Add views from here? Say yes or no.";
+"yes" within 30 seconds adds examples, and anything else leaves the item as it was.
+
+To teach a person, send `{"name":"Sara","type":"person"}`. Leave out `kind`. A `track_id`
+selects a face in the latest headset picture. Without one, the brain picks the largest face
+in the first picture with a face and follows it. It needs 10 clear pictures of that face
+within 10 seconds. Each fingerprint must match the first at the face cutoff.
+The brain saves all 10 together or saves none. Use `add_to_existing: true` to add
+fingerprints to a person with that name.
 
 The POST returns HTTP 202. It returns the same fields as `GET /api/enrolments/{id}`.
 
@@ -234,16 +299,19 @@ The POST returns HTTP 202. It returns the same fields as `GET /api/enrolments/{i
 }
 ```
 
-Both routes need the pairing token and return `Cache-Control: no-store`. Errors include
-`NAME_TAKEN` (409) for a used name, `ENTITY_NOT_FOUND` (404) for an unknown enrolment or item,
-and `VALIDATION_ERROR` (409) if teaching is already under way. A stale track, mismatched kind
-or a request to teach a person returns `VALIDATION_ERROR` (422). Fake mode and missing
-recognition or memory return `MODEL_NOT_READY` (503).
+Both routes need the pairing token and return `Cache-Control: no-store`. A name already in
+use gives `NAME_TAKEN` (409), unless adding to the existing item or person is allowed.
+An unknown enrolment or a missing item or person when adding examples gives
+`ENTITY_NOT_FOUND` (404). Teaching already under way gives `VALIDATION_ERROR` (409).
+A stale track, a mismatched kind or a `kind` field on a person request gives
+`VALIDATION_ERROR` (422). Fake mode and missing recognition or memory give
+`MODEL_NOT_READY` (503). Teaching a person without face models gives the same 503.
 
-**Item reminder requests**
+**Reminder requests**
 
-Send `{"entity_id":12,"text":"Pack the charger"}` to `POST /api/reminders`. The optional
-`repeat` field defaults to `false`. The brain trims the text and accepts 1–280 characters.
+Send `{"entity_id":12,"text":"Pack the charger"}` to `POST /api/reminders`. The ID can belong
+to an existing item or person. The optional `repeat` field defaults to `false`.
+The brain trims the text and accepts 1–280 characters.
 The response is HTTP 201, with this shape:
 
 ```json
@@ -267,10 +335,43 @@ The response is HTTP 201, with this shape:
   makes it delivered. Both repeat changes keep the delivery time.
 - `DELETE /api/reminders/{id}` returns HTTP 204 with an empty body.
 
-All routes need the pairing token and return `Cache-Control: no-store`. A missing item or
-reminder gives 404 (`ENTITY_NOT_FOUND`). Invalid fields, `null` values in requests and
-person triggers give 422 (`VALIDATION_ERROR`). IDs are positive integers up to 2⁶³ − 1.
+All routes need the pairing token and return `Cache-Control: no-store`. A missing item,
+person or reminder gives 404 (`ENTITY_NOT_FOUND`). Invalid fields and `null` values in
+requests give 422 (`VALIDATION_ERROR`). IDs are positive integers up to 2⁶³ − 1.
 A missing database gives 503 (`MODEL_NOT_READY`).
+
+#### Forget
+
+Both requests need pairing and exactly one `confirm=true` in the address. A model's `confirmed` value is ignored.
+Without it, nothing changes and the brain answers 409 with what it would delete:
+
+```json
+{"error": {"code": "CONFIRMATION_REQUIRED", "message": "Confirm before forgetting.",
+  "details": {"name": "Omar", "type": "person",
+    "counts": {"entities": 1, "fingerprints": 10, "sightings": 2, "reminders": 1, "files": 3,
+      "other_sightings_without_picture": 1},
+    "notice": "They may still be visible in pictures where the app did not recognise them. Snapshots are deleted at the first brain start after 7 days. Teaching close-ups are kept until their item is forgotten."}}}
+```
+
+With it, the brain answers 200 with what it really deleted:
+
+```json
+{"status": "finished",
+  "counts": {"entities": 1, "fingerprints": 10, "sightings": 2, "reminders": 1,
+    "other_sightings_without_picture": 1, "sessions": 0},
+  "files": {"deleted": 3, "missing": 0, "left": 0},
+  "notice": "They may still be visible in pictures where the app did not recognise them. Snapshots are deleted at the first brain start after 7 days. Teaching close-ups are kept until their item is forgotten."}
+```
+
+- `status` is `files_left` if files remain or the file clean-up failed. If the clean-up failed, every selected file counts as left.
+- For an item, `notice` is `null`. For "forget everything", the question's `name`, `type` and `notice` and the report's `notice` are `null`.
+- Other errors: 404 `ENTITY_NOT_FOUND`, 422 `VALIDATION_ERROR` (invalid ID), and 503 `MODEL_NOT_READY` (memory is not ready, or the database save failed).
+- Forgetting a person removes their face fingerprints, sightings, reminders and every saved
+  picture that lists them. It also removes them from live recognition. The question and report
+  count their face fingerprints. If a teaching save has already passed its last cancellation
+  check, forget waits for it and removes what it just saved.
+- A picture received before or during a successful forget gets one empty `detections` answer. It causes no reminder, audience picture or sighting.
+- If forget stops teaching that is collecting or saving pictures, the brain sends one `failed` update without a name. Asking for that enrolment then returns 404.
 
 ### 3.2 Live messages (WebSocket)
 
@@ -280,40 +381,109 @@ A missing database gives 503 (`MODEL_NOT_READY`).
 { "type": "hello", "device": "phone-headset", "mode": "headset" }
 { "type": "frame", "frame_id": 1042, "ts": 1794048000123, "jpeg_b64": "/9j/4AAQ…" }
 { "type": "tap", "track_id": 7 }
+{ "type": "diag", "page": "ab12cd34", "t": 42, "event": "camera_start", "detail": "" }
 ```
+
+`diag` carries event names and technical status codes only, never pictures, audio, spoken or typed words, or names.
+`page` is eight lowercase ASCII letters or digits. `t` is an integer from `0` to `86400000` in
+milliseconds since page load. `event` is one of the [diagnostic event names](../src/zen_glasses/api/messages.py).
+`detail` can be empty or use up to 60 characters from `[A-Za-z0-9 ._:/-]`.
+The brain silently drops invalid diagnostics and logs up to 20 valid events per second per connection.
 
 Brain → page:
 
 ```json
 { "type": "detections", "frame_id": 1042, "latency_ms": 212, "items": [
-  { "track_id": 7, "entity_id": 3, "label": "Omar", "type": "person", "confidence": 0.71, "state": "confirmed", "box": [0.41, 0.18, 0.58, 0.47] },
   { "track_id": 9, "entity_id": 12, "label": "Sara's bottle", "type": "item", "confidence": 0.93, "state": "confirmed", "box": [0.62, 0.55, 0.71, 0.88] },
-  { "track_id": 10, "entity_id": null, "label": null, "type": "item", "confidence": 0.41, "state": "unsure", "box": [0.20, 0.55, 0.29, 0.88] }
+  { "track_id": 10, "entity_id": null, "label": null, "type": "item", "confidence": 0.41, "state": "unsure", "box": [0.20, 0.55, 0.29, 0.88] },
+  { "track_id": 7, "entity_id": 3, "label": "Omar", "type": "person", "confidence": 0.71, "state": "confirmed", "box": [0.41, 0.18, 0.58, 0.47] },
+  { "track_id": 14, "entity_id": null, "label": null, "type": "person", "confidence": 0, "state": "unknown", "box": [0.20, 0.18, 0.29, 0.47] }
 ] }
 { "type": "reminder", "reminder_id": 21, "text": "Ask about the deadline", "trigger": { "id": 3, "name": "Omar" }, "speak": true }
-{ "type": "enrolment", "id": "en_8f2", "status": "collecting", "message": "Keep the item in view and turn it slowly." }
+{ "type": "heartbeat", "t": 1794048000123 }
+{ "type": "enrolment", "id": "en_8f2", "version": 1, "status": "collecting", "collected": 0, "wanted": 10, "message": "Getting ready…", "hint": "preparing" }
 { "type": "assistant", "reply": "Last seen at 08:12 near the laptop.", "speak": true, "evidence": [{ "snapshot_url": "/api/snapshots/2026-11-23/8c1e.jpg" }] }
+{ "type": "voice", "state": "listening" }
+{ "type": "assistant", "reply": "You have no reminders.", "heard": "show reminders", "speak": true }
 { "type": "cloud", "state": "sending" }
 { "type": "assistant", "reply": "It looks like a digital multimeter.", "speak": true, "source": "cloud_vision", "trained_by": "pretrained" }
 { "type": "cloud", "state": "idle" }
-{ "type": "error", "code": "MODEL_NOT_READY", "message": "Models are still loading" }
+{ "type": "cloud", "state": "unavailable" }
+{ "type": "error", "code": "MODEL_NOT_READY", "frame_id": 1042, "message": "Object recognition is not ready." }
+{ "type": "error", "code": "BUSY", "frame_id": 1043, "retry_ms": 250, "message": "The brain is busy. Send the next picture." }
 ```
 
+- The headset gets a heartbeat every second. `t` is the server time in Unix milliseconds.
+  Each frame reply gives its `frame_id`. A malformed frame with no valid integer ID gets
+  `frame_id: null`. A `BUSY` reply gives the retry delay in milliseconds.
+- Each socket has one writer with bounded queues. A write still waiting after five seconds
+  closes the socket. Waiting teaching updates can be replaced by a newer status.
 - `cloud` messages drive the "sending to cloud" sign; `state` is `sending`, `idle` or `unavailable`.
-- Unknown faces are never sent with a name: at most `{"type": "person", "label": null, "state": "unknown"}`.
-- Teaching goes from `collecting` to `saving` after 10 clear close-ups, then to `learned` when the item
-  is in every loaded model's gallery. A timeout, loss of the item or save error results in `failed`.
-  The headset and audience can receive these updates between pictures. A slow audience page keeps
-  its latest unsent teaching status separately from its latest picture.
+- Clip and typed commands return an HTTP reply to the wearer. Their live `assistant` copies go to
+  audience pages. A streamed command sends an `assistant` reply to the headset over this socket
+  and an audience copy with the usual reply and evidence fields. Only the headset copy includes
+  `heard`, the words the speech model recognised for the command.
+- Local voice states are `listening`, `thinking`, `idle`, `restarting` and `unavailable`.
+  The headset can stop reading its current reply when it receives `listening`.
+- The `items` list holds items first, then faces with `type: "person"`. When at least one person
+  is taught, recognition makes fingerprints for at most the 5 largest faces in a picture.
+  A name needs 3 matching pictures in a row at or above `face_threshold` (0.363 in
+  `configs/app.yaml`). The starting cutoff has only been checked live with one taught person.
+  A confirmed person has a `label`, an `entity_id` and a confidence score. An unknown face
+  has `label` and `entity_id` set to `null` and `confidence` set to 0.
+- The `kind` field gives the detector word for an item and is `null` for a person.
+  An item with state `everyday` comes from the pretrained detector and has its detector confidence,
+  no label or entity ID, and no fingerprint, sighting or reminder.
+- Item teaching stays `collecting` with the `preparing` hint while the detector readies a new
+  word. The view keeps using the old words. The item idle clock waits. Other hints are
+  `too_small`, `blurry`, `same_view`, `lost` and `two_items`.
+- Teaching goes from `collecting` to `saving` after ten clear item close-ups or ten face
+  fingerprints. It becomes `learned` when the save succeeds and recognition is updated.
+  The message includes `collected` and `wanted`, and includes `entity_id` once learned.
+  `hint` is omitted when there is no hint. Each status has a `version` starting at 1 and
+  increasing when it changes. A snapshot can repeat the latest version.
+- A clear same-track return within 0.6 seconds can continue when its box overlaps the last one.
+  After a longer gap, crossing, new track or reconnect, two pictures must match the item
+  before collection continues once there is a kept close-up to compare. Item teaching fails
+  after 30 seconds without a new close-up, after three minutes total, on cancel or on a save error.
+- A headset disconnect pauses item collection for up to ten seconds and within the
+  three-minute limit. Only the current connection can add pictures. A new connection
+  immediately gets the latest status for the current attempt, or for the attempt that
+  ended within the past 30 seconds. If the reconnect window ends, the status is `failed`
+  with "The headset disconnected. Try again." An item save already committing can finish.
+  Face teaching still fails on disconnect, after ten seconds or when the face is lost.
 
 - The headset gets reminders after its detections for the picture, oldest reminder first.
-  The trigger gives the confirmed item's ID and name. The brain checks that a reminder is
-  still waiting just before it sends it. It marks the reminder as sent and schedules a save
+  The trigger gives the confirmed item's or person's ID and name. A reminder can fire after at
+  least 3 matching pictures in a row, once one second has passed since the first. The brain
+  checks that the reminder is still waiting just before it sends it. It schedules a delivery save
   only after the headset send succeeds.
 - A repeating reminder stays pending. Once sent, it waits for a gap of at least five minutes
   between confirmed pictures. On restart the clock for that gap starts when the brain
   starts. Each delivery save checks the reminder's revision, which changes with each edit.
   A failed save is tried again with a later picture and on close.
+
+**`/ws/audio?token=…`** (the headset microphone). This socket uses the same pairing token and
+HTTPS origin check as `/ws/glasses`. The phone sends a text message first.
+
+```json
+{ "type": "hello", "rate": 16000, "format": "pcm16le", "frame_ms": 20 }
+```
+
+Each binary message carries 320 samples of mono, signed 16-bit little-endian PCM at 16 kHz.
+That is 640 bytes for 20 ms. The phone can also send these text messages.
+
+```json
+{ "type": "talk" }
+{ "type": "speaking" }
+{ "type": "quiet" }
+```
+
+`talk` opens the next command. `speaking` and `quiet` track when the phone reads a reply.
+The brain closes a second audio socket with code 4409. It closes an invalid hello, frame or
+control with code 1003. If local voice is unavailable, it announces `unavailable` and closes
+the audio socket with code 1013 so the page can use the clip routes. Voice states and replies
+travel on `/ws/glasses`.
 
 **`/ws/audience?token=…`** (the audience page) gets the same messages, plus:
 
@@ -321,7 +491,11 @@ Brain → page:
 { "type": "frame_preview", "frame_id": 1042, "jpeg_b64": "…" }
 { "type": "log", "ts": "2026-11-23T10:05:10Z", "line": "Sighting: Sara's bottle (0.93) near laptop" }
 { "type": "metrics", "fps": 4.2, "latency_ms_p50": 230, "object_model": { "name": "zen-ft", "trained_by": "us" } }
+{ "type": "assistant", "reply": "You saw Omar and Sara.", "speak": true, "source": "cloud_language", "trained_by": "pretrained" }
 ```
+
+The `Assistant` message accepts `cloud_language` and `cloud_vision` as sources. Task 309 will
+use `cloud_vision` for answers about the current view.
 
 Each audience page receives reminders after the headset sends them successfully. On each turn
 it sends its latest waiting teaching status, then its latest waiting picture batch, then its
@@ -338,6 +512,15 @@ The median latency and the model used travel with the same detection and preview
 
 The cloud language model may only pick one of these; its choice is checked on the laptop before anything runs. The simple rules produce the same commands.
 
+The brain tries the cloud language model first when `cloud_enabled` is on and a usable provider
+client exists. It sends the command text and the fixed command list. It checks the result on the
+laptop. The word rules take over after a 5 s timeout, an error or an invalid answer. The rules
+cover the demo phrases and skip everyday remarks such as "this is great" when looking for a person's name.
+
+The team lead chose Groq. The brain uses `openai/gpt-oss-120b` for commands and memory answers,
+and `whisper-large-v3-turbo` for speech-to-text. Without a usable client, the word rules handle
+typed commands. Adapter tests use mocked HTTP requests.
+
 | Command | Details | Asks for a "yes" first? |
 |---|---|---|
 | `name_this` | `name`, `type: person\|item`, `kind?` | No |
@@ -351,22 +534,115 @@ The cloud language model may only pick one of these; its choice is checked on th
 
 `ask_about_view` takes the latest picture from the headset stream, shrinks it and removes its metadata, and sends one picture plus the question to the cloud vision model, which gets **no tools**. Its answer is only shown and spoken.
 
+Task 309 is pending. Task 308 recognises `ask_about_view` and `did_i` and returns the
+"not yet" replies listed below. Task 310 will check up-close events.
+
+For voice or typing, `forget` asks before deleting. Within 30 seconds, the rules accept `yes`,
+`yes please`, `yes delete it`, `yes, delete it` or `confirm` as a clear yes. The rules check
+confirmation before trying the cloud language model. Any other text cancels the pending
+deletion. `no`, `no thanks`, `cancel` and `stop` get a cancellation reply. Other text is handled
+as a new command. The brain ignores the model's `confirmed` value. "Forget everything" points
+the wearer to the memory page.
+
+"Cancel this teaching", "stop this teaching", "cancel teaching", "stop teaching" and
+"stop learning" cancel the item attempt active when the command began. Bare "cancel"
+and "stop" work while collecting or preparing, with no delete confirmation pending.
+The cancel rule can run while another command is still being understood.
+
+For memory questions, a usable cloud language model gets the question and only the names and
+local dates or times from the matching sightings. `where_last_seen` sends the name, date and time
+of the last sighting. `who_did_i_see` sends each matching person's name and the times they were
+first and last seen in the requested period. The cloud gets no local answer sentence, nearby
+names, snapshots or URLs. The app uses the local sentence when the cloud is unavailable or
+its answer fails the checks. Sending snapshots waits for the team lead's answer to
+[Decision 19, question 1](design.md#decisions).
+
+Both command routes return `reply`, `speak`, `command`, `path`, `confirm` and `evidence`.
+`path` records whether a command came from the cloud, the local language model or the rules.
+`command` can be `null` when no command was found. `path` can be `null` if speech ends before
+command selection. `evidence` can hold a snapshot URL for the page. A cloud-written memory reply
+adds `source: "cloud_language"` and `trained_by: "pretrained"`. The voice HTTP reply includes
+`heard`, the recognised text or `null` if there was none. Streamed replies carry the recognised
+command in `heard` on the headset socket. Logs contain no transcript text.
+
 ### 3.4 Limits
 
 | What | Limit |
 |---|---|
 | Pictures from the headset | ≤ 4 per second, one in flight, ≤ 2 MB and ≤ 12 megapixels each |
-| Audio | ≤ 15 s, ≤ 2 MB |
+| Clip audio | ≤ 15 s, ≤ 2 MB |
+| Streamed audio | One paired socket, 640 bytes per frame, about 1 s waiting in the brain, 12 s of speech per segment |
+| Local command model | Timeout 2 s, then the simple rules |
 | Typed message | ≤ 500 characters |
 | Video upload | ≤ 200 MB, ≤ 2 minutes |
 | Ask about what I see | ≤ 1 every 3 s; question ≤ 300 characters; picture ≤ 1024 px; answer timeout 8 s |
 | Cloud language model | Timeout 5 s, then the simple rules |
 | Cloud speech-to-text | Timeout 5 s, then faster-whisper on the laptop |
 | Headset connections | 1 (a second one is refused); audience pages ≤ 3 |
+| Live connection check | The brain sends a ping (a small "are you there?" message) every 2 s and closes the connection if no answer comes within 2 s. It closes it at once, without waiting for a secure goodbye that a lost phone cannot send. In a test on one laptop, this freed a frozen headset's place in 4 s instead of 34 s. Not tested on a phone yet |
 
 Real pictures must be JPEGs. The brain checks their dimensions from the JPEG header before decoding the pixels.
 A broken JPEG gets `UNSUPPORTED_MEDIA` and an oversized picture gets `FILE_TOO_LARGE`. A picture received
 during processing is dropped with an error.
+
+Voice uploads require one non-negative whole number in `Content-Length`. The limit is 2 MB
+plus 16 KB for multipart framing, checked before reading the body. The first bytes of the
+file identify WebM, Ogg, WAV or M4A. The file name and its content type do not decide
+the format. The brain saves a private copy as `audio.<type>` in a random folder under
+`data/voice-tmp` by default. It deletes the copy and folder after each request, even on failure
+or cancellation. It removes any leftovers at startup.
+
+The brain uses the PyAV decoder, installed by `make setup`, to check the 15 s limit before every
+transcription with or without the laptop model, and refuses audio it cannot read. Speech uses the cloud first when enabled and
+usable, then tries the laptop if the call fails, times out or returns an invalid result. The
+brain uses faster-whisper from `voice_whisper_dir` if the folder exists. With `voice_stack: local`,
+the clip backup loads when a clip needs it. Before loading, the brain checks the sizes and
+SHA-256 hashes of the four model files against
+`Systran/faster-whisper-small` revision `536b066` and refuses to load a model that differs. The app never
+downloads the model. The pinned revision was downloaded on 3 December 2026 with all four hashes
+checked, and the results are recorded in the [live voice check](quick-tests/voice-live-check.md).
+The laptop model runs in English with one guess per word to be faster.
+`GET /api/health` reports whether the laptop clip model is configured. The live worker reports
+its readiness over `/ws/glasses`.
+
+In task 308, the 5 s timeout applies to each cloud call. A memory answer uses the local
+sentence if its cloud call fails or times out.
+
+#### Local voice worker
+
+With `voice_stack: local` (the default), the brain starts a separate process after startup
+when the local model files are present. Use `voice_stack: clips` to keep the clip routes.
+The brain keeps about one second of waiting frames and counts dropped frames when it has
+to make room. A failed worker is restarted with fresh queues after 1, 2, 4 seconds and so on,
+up to 30 seconds. It sends a heartbeat each second. The brain restarts it after five seconds
+without one. A result must match the current worker, connection and command, and arrive
+before the command expires.
+
+Silero finds stretches of speech. It keeps up to a second of audio before speech, ends a stretch
+after 0.6 seconds of silence, and caps speech at 12 seconds. Parakeet transcribes the stretch.
+If the opening only sounds close to the wake phrase, faster-whisper checks the same audio with
+the “Hey Zen” hint and half a second of silence on each side. The wearer can say a command with
+the wake phrase or start the next stretch of speech within seven seconds. A tap opens the next
+command without a wake phrase. While the phone speaks, the worker still checks for wake phrases.
+A wake or tap sends `listening` so the phone can interrupt its own speech.
+
+The worker discards background speech and keeps audio in memory. Qwen proposes one fixed
+command from the text. The brain checks the proposal and uses the rules if needed. Memory
+answers use the existing local templates. Deleting still requires a spoken yes. Each command
+gets one database log row and one terminal line with the stage durations in milliseconds.
+
+##### Local voice models
+
+All are pretrained. The model paths are in `configs/app.yaml`. Revisions, licences and file hashes were checked when downloaded (2026-12-04). The brain
+loads local files only. The sherpa-onnx keyword-spotter model was downloaded and measured but is
+not used (see the 409 spec, FR-003).
+
+| Folder or file | Source | Revision | Licence | File SHA-256 |
+|---|---|---|---|---|
+| `artifacts/parakeet-tdt-0.6b-v2` | [mlx-community/parakeet-tdt-0.6b-v2](https://huggingface.co/mlx-community/parakeet-tdt-0.6b-v2), converted from [NVIDIA Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) | `8ae155301e23d820d82aa60d24817c900e69e487` | CC-BY-4.0 (attribution: NVIDIA, Parakeet TDT 0.6B v2) | `model.safetensors` b958c37a6baa6874a279108755c8f2818e27bf647d72d54800a234a421341dfe (2,471,559,904 bytes) |
+| `artifacts/qwen3-4b-instruct-2507-4bit` | [mlx-community/Qwen3-4B-Instruct-2507-4bit](https://huggingface.co/mlx-community/Qwen3-4B-Instruct-2507-4bit) | `50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b` | Apache-2.0 | `model.safetensors` 2a73c6c248601ab904e035548abd8e6abb65ea27dcb5f342fb0a8910eb44173f (2,263,022,417 bytes; matches the Hub's LFS hash) |
+| `artifacts/silero-vad/silero_vad.onnx` | [sherpa-onnx ASR model release](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models) | release asset `silero_vad.onnx` (2025-07-11) | MIT | 9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6 (643,854 bytes; matches the release's published digest) |
+| `artifacts/whisper-small` | [Systran/faster-whisper-small](https://huggingface.co/Systran/faster-whisper-small) | `536b0662742c02347bc0e980a01041f333bce120` | MIT | `WHISPER_SMALL_FILES` in `assistant/speech.py` |
 
 ### 3.5 Hand-overs between the training side and the brain
 
@@ -381,23 +657,37 @@ during processing is dropped with an error.
 
 Memory uses one SQLite file, `data/zen.db`, on the demo laptop only. The `data_dir`
 setting in `configs/app.yaml` changes its folder. Times are stored as UTC text with microseconds.
+**Back up the memory data before first start with this version.** Older code cannot open
+database version 7, which adds `app_setting` and `command_log`.
 
 | Table | Holds | Key columns |
 |---|---|---|
 | `entity` | An item or person known to the brain | name (1–60 characters), Unicode name key (unique across capitals), type (person/item), kind, detector prompt, lookalike group |
 | `capture_session` | One connection that successfully saved a sighting; deleted at start when none of its sightings are left | device (up to 100 characters from hello), mode, start, end |
-| `sighting` | One sighting | entity, session, time received by the brain, confidence, box, snapshot file, model, optional video offset |
+| `sighting` | One sighting | entity, session, time received by the brain, confidence, box, snapshot file (or a `removed/<id>` marker if forget deleted the picture), model, optional video offset |
 | `sighting_other` | Other known entities seen in the same picture | sighting, entity, position (nearest box centre first) |
 | `example` | An item's close-up and a fingerprint made by one model | entity, close-up file, model name, model key, fingerprint |
-| `reminder` | A note triggered by recognising an item | entity, text (1–280 characters), status, repeat, created at, delivered at, revision |
+| `face_example` | A taught person's face fingerprint | `id`, `entity_id`, `model_key`, `fingerprint` (128 little-endian 32-bit floats, 512 bytes), `created_at` |
+| `entity_counter` | The highest entity ID used, so IDs are never reused (database version 4). It is kept after "forget everything" | last ID |
+| `reminder` | A note triggered by recognising an item or person | entity, text (1–280 characters), status, repeat, created at, delivered at, revision |
+| `app_setting` | The saved cloud switch | `key`, `value` |
+| `command_log` | Command results, up to 1,000 rows. The oldest rows are dropped. "Forget everything" clears the log and keeps the switch. | `id`, `at`, `command`, `path`, `ok`. The words spoken or typed are never stored here. |
 
-Live saving records confirmed items that already exist in `entity`. Teaching items adds their
-examples. Recognition of people comes later. Each sighting gets its own whole-picture JPEG,
-even when two items are found in the same picture. The first successful sighting creates the
+The cloud switch starts from `cloud_enabled` in `configs/app.yaml`, which defaults to `true`.
+`ZEN_CLOUD_ENABLED` overrides that file and accepts `true` or `false` in any case, or `1` or `0`.
+Once `PUT /api/settings/cloud` saves a value in `app_setting`, that value takes precedence and
+survives a restart.
+
+Live saving records confirmed items and people that already exist in `entity`. A person's
+sighting uses `sface` as its model. Each sighting gets its own whole-picture JPEG and lists the
+other confirmed items and people in the picture. The first successful sighting creates the
 session row. The end time is written after any in-progress save once the headset disconnects.
+Uploaded videos only look for items. They never learn, name or save people.
 
-Deleting an entity cascades to its examples, reminders, sightings and entries in `sighting_other`. The later
-forget task will remove files for forgotten entities. The database never stores the cloud API key.
+Deleting an entity also deletes its rows in `example`, `face_example`, `reminder`, `sighting`
+and `sighting_other`. Forget saves all its database changes in one transaction, then deletes
+the files. Any files left are never shown, and are tried again at each start.
+It also removes the empty close-up folders of forgotten entities. The database never stores the cloud API key.
 
 At startup the brain takes an exclusive lock on the data folder, checks and migrates SQLite, then
 deletes sightings older than seven days and their snapshots. It removes generated snapshots and
@@ -411,6 +701,10 @@ uses valid fingerprints made with the loaded key and rebuilds missing or damaged
 JPEG. It skips unreadable close-ups and reports counts. It replaces old keys for a loaded model
 name only when it can save current fingerprints for every close-up of that item.
 
+Teaching a person saves fingerprints in `face_example` and creates no face close-up.
+The model key is the SFace file's SHA-256 checksum. If SFace changes, people need to be taught
+again because there are no teaching pictures to rebuild their fingerprints from.
+
 Reminder deliveries use the same single worker as sightings and enrolments. A delivery can
 wait behind a sighting. Sightings are skipped when the worker is busy. An edit waits behind
 a submitted delivery and uses the last successful send time if writing that delivery failed.
@@ -420,10 +714,13 @@ Later tasks add these tables:
 
 | Planned table | Holds |
 |---|---|
-| `upclose_event` | "Held up close" evidence, with entity, start, time logged (after 2 s), area share and snapshot file |
+| `upclose_event` | "Held up close" evidence, with entity, start, time logged (after 2 s), area share and snapshot file. Task 310 must add these to forget |
 | `video_job` | Session, stored file (generated name), status and frames done |
 | `model_artifact` | Model name, kind, who trained it, threshold and checksum |
 | `command_log`, `app_setting` | Handled commands (no transcript) and settings such as `object_model`, `retention_days = 7`, `upclose_area_share = 0.15` and `cloud_enabled` |
+
+Version 7 already creates `command_log` and `app_setting`. Task 308 saves the cloud switch in
+`app_setting`. The other settings in the planned row are future work.
 
 **Files**
 
@@ -451,7 +748,7 @@ Screen design follows the "System" section of the [design](design.md#system). St
 | `/headset` | iPhone in the VR box (Home Screen web app) | Wearer | `screen-stereo-view`, `screen-cards-steady`, `voice-push-to-talk` |
 | `/audience` | Projector | Presenter, TA | `screen-audience-mirror`, `mine-model-switch` |
 | `/memory` | Laptop browser | Wearer, presenter | `screen-memory-page`, `video-last-seen`, `forget-by-name` |
-| `/` (start page) | The laptop itself only | Team lead | `screen-connect-page`, `security-pairing-code` |
+| `/` (start page with pairing QR code and phone status) | The laptop itself only, at `https://localhost:<port>` | Team lead | `screen-connect-page`, `security-pairing-code` |
 | `/pair` | Any | All | `security-pairing-code` |
 | Lab app (Streamlit) | Laptop | Team lead | `train-learning-animation` |
 
@@ -476,25 +773,29 @@ Screen design follows the "System" section of the [design](design.md#system). St
 - **The picture, like a Cardboard viewer** (Decision 15 (headset view like Cardboard)): both eyes show the same camera picture, each centred on its **lens**, not on its half of the screen. The lenses are about 60 mm apart, while the half-screen centres of a 147 mm-wide phone are about 74 mm apart, so centring on the halves gives a double image. The picture is shown at about true size inside a dark border: the camera sees about 68° × 42°, less than the box shows (about 80° per eye), and stretching it to fill would make the world move wrongly as the head turns.
 - **Eye spacing:** a setting (60 mm to start) saved on the phone; set once before the phone goes in the box. `?mono=1` shows one full-screen view for testing in the hand.
 - **Centre dot:** a small dot in the middle of each eye. "This is…" teaches the thing nearest it (`teach-start`).
-- **Cards** are drawn in the same place in both eyes. They glide between frames instead of jumping, and hide while the head turns quickly, coming back with the next answer (`screen-cards-steady`).
-- **Label card:** above the box, name only (scores are for the audience page). **Not sure:** a small grey card. **Unknown face:** no card.
-- **Reminder card:** bottom centre, bell icon, stays 6 s, read aloud. **Reply card:** same place, with a snapshot when there is one. **Cloud answer:** same place, with a cloud icon and "cloud model".
+  If the requested kind never appears, teaching a new item can use a detected object on or near the dot while keeping the name you gave it.
+- **Start:** one tap in the hand asks for the motion sensor and then the camera, and keeps the screen awake if the phone allows it. If motion is refused, the page says so and cards stay on. Hiding or closing the page stops the camera and the connection. Showing it again restarts them.
+- **Pictures:** one waits for its answer at a time, and they start at least 250 ms apart. An error also lets the next one go. Each is a JPEG, at most 640 px on its longer side. Stereo needs the rear camera. Mono can also use a laptop webcam.
+- **Cards** are drawn in the same place in both eyes. They glide between answers. A turn faster than 60° per second (a starting value, not tested yet) hides them at once. They come back only with the answer to a picture taken after the turn (`screen-cards-steady`). An error or a lost connection also hides them.
+- **Label card:** above the box, name only (scores are for the audience page). **Not sure:** a small grey card. Only the unsure item nearest the dot gets one. **People:** no box or card until task 307, and never for an unknown face.
+- **Reminder card (task 404):** until then, this page cannot show reminders, but the brain still marks them as sent. When built: bottom centre, bell icon, stays 6 s, read aloud. **Reply card:** same place, with a snapshot when there is one. **Cloud answer:** same place, with a cloud icon and "cloud model".
 - **Top chips:** "● camera on" (always), connection state, frames per second, and "☁ sending" only while a picture goes to the cloud.
-- After 10 minutes: "Time for a break".
+- After 10 minutes: "10 minutes so far. Take a short break."
 - Inside the box the screen cannot be touched directly. **Push to talk** is a tap anywhere (most VR boxes have a button that taps the screen) or a Bluetooth clicker if the box has no button. Say "yes"/"no" to confirm; tapping a box is done on the memory or audience page.
 - **Lens correction** (pre-bending the picture against the lens, as the Cardboard SDK does) is added only if the phone streaming quick test shows discomfort without it.
 
 | State | What the wearer sees |
 |---|---|
 | Set up (before the box) | Eye-spacing slider with two crosses to line up; on iPhone, one tap to allow the motion sensor |
-| Connecting | "Connecting to Zen…" |
+| Connecting | Top chip "Connecting…" |
 | Models loading | "Getting ready…" |
 | Streaming | Camera + cards |
-| Reconnecting | Top chip "Reconnecting…"; cards fade |
+| Reconnecting | Top chip "Reconnecting…"; cards hide at once. The page tries again 1 s after each failed try. After 5 s it says "Lost the laptop. Check Wi-Fi." or "Another headset may be connected.", and keeps trying |
 | Listening / thinking | Pulsing mic ring / three-dot card |
 | Asking the cloud | "☁ sending" chip + three-dot card |
 | Cloud unavailable | "I can't reach the cloud right now." Everything else keeps working |
-| Error | Plain words: "Lost the laptop. Check Wi-Fi." |
+| Phone upright (stereo) | "Turn the phone sideways." |
+| Camera or brain error | Plain words, such as "Allow the camera in your browser, then press Start." |
 
 ### 5.2 Audience page
 
@@ -521,7 +822,7 @@ Screen design follows the "System" section of the [design](design.md#system). St
 
 ### 5.3 Memory page
 
-A list of items, people and reminders on the left. On the right: the selected thing's last sighting and snapshot, a timeline (filter by day and type), its reminders (edit, delete), video upload, and an ask box with a microphone. Forget opens: "Delete everything about Omar? This can't be undone.", with the counts, and a red **Delete** button.
+A list of items, people and reminders on the left. On the right: the selected thing's last sighting and snapshot, a timeline (filter by day and type), its reminders (edit, delete), video upload, and an ask box with a microphone. Forget opens: "Delete everything about Omar? This can't be undone.", with the counts and, for a person, what may remain. It has a red **Delete** button, and then shows the report.
 
 ### 5.4 Look and wording
 
@@ -540,11 +841,19 @@ The look is [Decision 22 (helmet look and one-scan connect)](design.md#decisions
 |---|---|
 | Where, found / never | "Last seen at 08:12 near the laptop." / "I haven't seen your passport yet." |
 | Did I, found / not | "I saw your medicine held up close at 08:14." / "I didn't see your medicine held up close today." |
+| Did I (task 310 pending) | "I can't answer that yet." |
+| Ask about what I see (task 309 pending) | "I can't do that yet." |
 | Who | "Today you saw Omar at 10:05 and Sara at 13:40." |
+| Who (task 308, most recent first) | "Today you saw Sara at 13:40 and Omar at 10:05." |
+| Nobody seen | "I haven't seen anyone you taught me today." |
 | Learned | "Got it: this is Omar." |
-| Forget | "Delete everything about Omar? This can't be undone." |
+| Teaching starts | "Keep the item in view and turn it slowly." / "Keep the face in view." |
+| Forget | "Delete everything about Omar? This can't be undone." For a person, also: "They may still be visible in pictures where the app did not recognise them. Snapshots are deleted at the first brain start after 7 days. Teaching close-ups are kept until their item is forgotten." |
+| Forget cancelled / forget everything | "OK, nothing was deleted." / "Use the memory page for that." |
+| Speech unavailable / no words recognised | "I can't understand speech right now. You can type instead." / "Sorry, I didn't catch that." |
 | Not understood | "Sorry, I can: learn something, remind you, find something, tell you who you saw, check if you did something, list reminders, forget, or answer a question about what you see." |
 | Cloud off / unreachable / blocked | "Cloud answers are off." / "I can't reach the cloud right now." / "I can't send this view right now." |
+| Cloud off or unreachable (task 308) | Use the word rules and local memory replies. |
 
 Every spoken reply is also shown as text.
 
@@ -555,9 +864,14 @@ What leaves the laptop, and what never does:
 | Data | Leaves the laptop? | Protection |
 |---|---|---|
 | Camera pictures | The live stream: no. One picture (not blurred) on an explicit ask | Secure WebSocket, pairing; event snapshots kept 7 days; teaching close-ups kept until the item is forgotten ([Decision 20](design.md#decisions)) |
+| Camera pictures in task 308 | Sending one picture to the cloud on an explicit ask waits for task 309. | |
 | Audio | To cloud speech-to-text, only when cloud is on | Deleted on the laptop right after it becomes text; faster-whisper when cloud is off |
+| Task 409 stream and command text | No | The worker keeps audio in memory and discards background speech. The headset gets the recognised command. Terminal output gives timings. |
+| Audio in task 308 | Only to Groq's `whisper-large-v3-turbo` when the switch is on and the client is usable. | Temporary audio is deleted after the request, even on failure. The laptop backup needs its local faster-whisper model. |
 | Command text | To the cloud language model, only when cloud is on | The text and the command list; provider terms read first |
+| Command text in task 308 | The switch must be on and the language model must be usable. | Transcripts stay out of logs. |
 | Sightings, snapshots | Only the records that match a memory question, to the cloud language model | 7-day keep, forget |
+| Sightings and snapshots in task 308 | A usable cloud language model gets only the matching names and local dates or times. Snapshots wait for [Decision 19, question 1](design.md#decisions). | The cloud gets no local sentence, nearby names or snapshot URLs. Paired pages can get URLs in reply evidence. |
 | Face fingerprints, the memory database | No | 7-day keep, forget |
 | Teaching close-ups and item fingerprints | No | Kept until the item is forgotten ([Decision 20](design.md#decisions)) |
 | Model weights, datasets | Downloaded once | Official sources, checksums |
@@ -569,11 +883,13 @@ What leaves the laptop, and what never does:
 | The cloud vision model has no tools | `ask-question` | Test with a fake provider |
 | Cloud switch and working offline | `ask-cloud-switch` | Test |
 | API key only from `.env`, never logged; secret scan | `privacy-nothing-in-git` | Secret scan in CI |
+| Task 308 reads `ZEN_CLOUD_API_KEY` from the environment first, then the git-ignored `.env` with `python-dotenv`. `make setup` installs the optional `voice` group. For the key, startup prints only `cloud key: set` or `cloud key: not set`. | `privacy-nothing-in-git` | Key-handling tests |
 | A face is learned only when the wearer names it | `faces-learn-on-naming` | Test |
 | Strangers never named, and nothing stored about them (they may appear in the background of a snapshot, [Decision 19](design.md#decisions), or of a teaching close-up, [Decision 20](design.md#decisions)) | `faces-strangers-unknown` | Test |
-| Forget deletes everything | `forget-delete-all` | Test scanning the database and files |
+| Forget deletes what Decision 22 lists, and says what may remain | `forget-delete-all` | One full test: database, files, live results, model switch and restart |
 | 7-day keep | `privacy-no-video-stored` | Test with a fake clock |
 | Audio deleted on the laptop, even on failure; faster-whisper when cloud is off | `voice-speech-to-text` | Test |
+| `heard` goes only to the wearer. Stream audio and background speech stay in memory. | `privacy-stays-on-laptop` | Fake-worker and clip tests |
 | Fixed command list; text is data | `voice-fixed-commands` | Test with 20 hostile phrases |
 | HTTPS, pairing, origin check | `security-pairing-code` | Test |
 | Upload limits; generated file names; model checksums | `security-upload-checks` | Test |

@@ -35,7 +35,7 @@ The rules that gate every change are in [RULES.md](RULES.md).
 | Datasets | Stanford Online Products; CORe50 and PODS (public; they replace our own Zen Lookalikes, Decision 24); room backgrounds for augmentation (ARKitScenes, Hypersim); headset clips; voice command set | Decided |
 | Seeing | YOLO-World (objects); OpenCV YuNet + SFace (faces); all pretrained | Decided |
 | Voice | Cloud speech-to-text (faster-whisper on the laptop as the backup) → cloud language model with tool calling → simple fixed-phrase rules; typing always works | Decided (Decision 13, Decision 14) |
-| Cloud | Cloud speech-to-text, a cloud language model and a cloud vision model, only on request; free tiers allowed | Decided (Decision 13); provider Open (quick test "Cloud provider": Gemini free tier vs Groq free tier) |
+| Cloud | Cloud speech-to-text, a cloud language model and a cloud vision model, only on request; free tiers allowed | Decided (Decision 13); provider Groq, chosen by the team lead on 3 December 2026 (quick test "Cloud provider") |
 | Brain | FastAPI, WebSockets, SQLite | Decided |
 | Pages | Plain HTML, CSS and JavaScript served by the FastAPI brain: `/headset` (an iPhone Home Screen web app), `/audience`, `/memory`, `/pair`; HTTPS with a mkcert certificate; Streamlit lab app for training only | Decided (Decision 16, Decision 17) |
 | Quality | ruff, pytest, gitleaks, GitHub Actions (`checks.yml`, `release.yml`) | In use |
@@ -91,7 +91,7 @@ A spec links to the requirement tags it covers; it never restates them. A change
 - **Pretrained vs trained by us is always labelled**, in code, in the app and in the report.
 - **No data, weights, recordings or secrets in git.** Small result tables (`results/*.csv`) and report figures are allowed. A test checks this.
 - **No face or voice of a person in the repository, ever.**
-- **Strangers stay "unknown"** (only faces the wearer names are learned), and "forget" removes every trace.
+- **Strangers stay "unknown"** (only faces the wearer names are learned), and "forget" deletes what [Decision 22](docs/design.md#decisions) lists and says what may remain.
 - **Cloud on request** ([Decision 13](docs/design.md#decisions)). The live stream, face fingerprints and the memory database never leave the laptop. Only command audio and text, one picture per explicit "ask" (not blurred), and the records that match a memory question go to the cloud, and one setting turns cloud use off.
 - **A wrong label is worse than no label.** Below the threshold, say "not sure".
 - **"Last seen" is never "it is there now".**
