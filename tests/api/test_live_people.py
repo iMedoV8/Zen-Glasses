@@ -231,7 +231,7 @@ def test_faces_learn_on_naming_people_read_failure_keeps_starting_services(tmp_p
             raise RuntimeError("Private people read detail")
 
         monkeypatch.setattr(store, "people_with_fingerprints", fail_read)
-        settings = load_settings().model_copy(update={"detections": "real"})
+        settings = load_settings().model_copy(update={"detections": "real", "video_search": True})
         app = brain_app.create_app(
             settings,
             pipeline=pipeline,
@@ -261,6 +261,7 @@ def test_faces_startup_main_keeps_other_services_available(tmp_path, monkeypatch
         monkeypatch.setenv(variable, str(path))
     monkeypatch.setenv("ZEN_DATA_DIR", str(data))
     monkeypatch.setenv("ZEN_DETECTIONS", "real")
+    monkeypatch.setenv("ZEN_VIDEO_SEARCH", "true")
     monkeypatch.setenv("ZEN_FACE_THRESHOLD", "0.67")
     monkeypatch.setattr(startup, "ROOT", tmp_path)
 
