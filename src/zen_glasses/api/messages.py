@@ -158,6 +158,11 @@ class Heartbeat(Message):
     t: int
 
 
+class Heartbeat(Message):
+    type: Literal["heartbeat"] = "heartbeat"
+    t: int
+
+
 class LiveError(Message):
     type: Literal["error"] = "error"
     code: ErrorCode
