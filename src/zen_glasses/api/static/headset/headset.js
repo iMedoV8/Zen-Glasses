@@ -157,7 +157,8 @@ const voice = new Voice({
 });
 
 function showReply(answer) {
-  const said = answer.heard ? `\u201c${answer.heard}\u201d` : "Zen";
+  const said = answer.source === "cloud_vision" ? "Cloud model (pretrained)"
+    : answer.heard ? `\u201c${answer.heard}\u201d` : "Zen";
   spoken = { lead: { icon: answer.heard ? "mic" : "speech", text: said }, text: answer.reply, until: performance.now() + REPLY_TIME };
   showStatus();
 }

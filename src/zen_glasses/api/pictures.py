@@ -3,6 +3,7 @@
 import warnings
 from base64 import b64decode
 from binascii import Error as Base64Error
+from collections.abc import Callable
 from io import BytesIO
 
 import cv2
@@ -36,7 +37,9 @@ def frame_bytes(jpeg_b64: str, max_bytes: int) -> bytes:
     return picture
 
 
-def decode_frame(jpeg_b64: str, max_bytes: int) -> np.ndarray:
+def decode_frame(
+    jpeg_b64: str, max_bytes: int, remember: Callable[[bytes], None] | None = None
+) -> np.ndarray:
     picture = frame_bytes(jpeg_b64, max_bytes)
     unsupported = "Send a complete JPEG picture."
     size_error = "The picture exceeds the 12-megapixel limit."
@@ -60,4 +63,6 @@ def decode_frame(jpeg_b64: str, max_bytes: int) -> np.ndarray:
         raise PictureError("UNSUPPORTED_MEDIA", unsupported) from None
     if frame is None:
         raise PictureError("UNSUPPORTED_MEDIA", unsupported)
+    if remember is not None:
+        remember(picture)
     return frame

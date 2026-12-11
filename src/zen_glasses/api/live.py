@@ -76,18 +76,25 @@ class _FrameWorker:
         reset_tracks: bool,
         connection: Event | None,
         video: VideoJobs | None,
+        remember: Callable[[bytes], None] | None = None,
     ) -> asyncio.Future:
+        loop = asyncio.get_running_loop()
         token = video.begin_live_picture(arrived_at) if video is not None else None
+
+        def remember_on_loop(jpeg: bytes) -> None:
+            if remember is not None:
+                loop.call_soon_threadsafe(remember, jpeg)
 
         def run():
             try:
-                return self.process(message, max_bytes, arrived_at, reset_tracks, connection)
+                callback = remember_on_loop if remember is not None else None
+                return self.process(message, max_bytes, arrived_at, reset_tracks, connection, callback)
             finally:
                 if video is not None:
                     video.end_live_picture(token)
 
         try:
-            return asyncio.get_running_loop().run_in_executor(None, run)
+            return loop.run_in_executor(None, run)
         except BaseException:
             if video is not None:
                 video.end_live_picture(token)
@@ -100,13 +107,14 @@ class _FrameWorker:
         arrived_at: float,
         reset_tracks: bool,
         connection: Event | None,
+        remember: Callable[[bytes], None] | None = None,
     ) -> tuple[Detections, ObjectModel, float, np.ndarray, CaptureUpdate | None, list[tuple[int, float]]]:
         if reset_tracks and self.pipeline is not None:
             if connection is None:
                 self.pipeline.reset_tracks()
             else:
                 self.pipeline.reset_tracks(connection)
-        frame = decode_frame(message.jpeg_b64, max_bytes)
+        frame = decode_frame(message.jpeg_b64, max_bytes, remember)
         if self.pipeline is None:
             raise ModelNotReady
         result = self.pipeline.process(frame, arrived_at=arrived_at)
@@ -238,7 +246,7 @@ def create_live_router(
 
     def push(payload: dict) -> None:
         if payload["type"] == "cloud" and headset_writer is not None:
-            headset_writer.cloud(payload)
+            headset_writer.cloud({"type": "cloud", "state": payload["state"]})
         for page in audience.values():
             page.assistant_message(payload)
 
@@ -329,6 +337,7 @@ def create_live_router(
                     writer,
                     reminders,
                     forget,
+                    assistant,
                 )
             )
             try:
@@ -570,6 +579,7 @@ async def _receive_frames(
     writer: _HeadsetWriter,
     reminders: LiveReminders | None,
     forget: LiveForget | None,
+    assistant: Assistant | None,
 ) -> int:
     accepted_at: deque[float] = deque(maxlen=settings.max_frames_per_second)
     diag_accepted_at: deque[float] = deque(maxlen=DIAG_PER_SECOND)
@@ -580,6 +590,10 @@ async def _receive_frames(
     connected = True
     first_picture = True
     session = LiveSession(memory.store.clock()) if memory is not None else None
+
+    def remember_picture(jpeg: bytes) -> None:
+        if connected and assistant is not None:
+            assistant.latest_jpeg = jpeg
 
     async def send(message: dict) -> bool:
         return connected and await writer.send(lambda: message)
@@ -779,13 +793,21 @@ async def _receive_frames(
             device = session.device if session is not None else ""
             video = getattr(websocket.app.state, "video_jobs", None)
             result = worker.submit(
-                message, settings.max_frame_bytes, arrived_at, first_picture, connection, video
+                message,
+                settings.max_frame_bytes,
+                arrived_at,
+                first_picture,
+                connection,
+                video,
+                remember_picture if assistant is not None else None,
             )
             worker.job = asyncio.create_task(process(message, arrived_at, result, seen_at, device, version))
             first_picture = False
     finally:
         # The worker thread cannot be cancelled. Its result will be dropped by send().
         connected = False
+        if assistant is not None:
+            assistant.latest_jpeg = None
         if teaching is not None and connection is not None:
             teaching.disconnected(connection)
         if memory is not None and session is not None and session.scheduled:

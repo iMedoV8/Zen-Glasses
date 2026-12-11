@@ -74,7 +74,7 @@ Requirement tags (`docs/requirements.md`): `voice-wake-phrase` (changed: live st
   - Audio before the wake word stays only in a 1-second ring buffer in the voice worker.
   - Command audio is dropped after transcription.
   - Logs hold only timings and counts, never words.
-  - Nothing goes to the cloud.
+  - Speech recognition, command picking and memory answers stay on the laptop. An explicit Ask about what I see can send its question text and one picture to the vision providers when the cloud switch is on (task 309).
 - **FR-009 Timing log**: one line per command: wake → end of speech → text → command → reply, in milliseconds.
 
 ## Success Criteria

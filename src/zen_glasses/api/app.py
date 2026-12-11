@@ -34,7 +34,7 @@ from zen_glasses.api.reminders import REMINDER_PATH
 from zen_glasses.api.reminders import router as reminder_router
 from zen_glasses.api.startup import restore_items, restore_people
 from zen_glasses.api.videos import create_video_router, is_video_path
-from zen_glasses.assistant.cloud import CloudClient
+from zen_glasses.assistant.cloud import CloudClient, CloudClients
 from zen_glasses.assistant.service import Assistant
 from zen_glasses.assistant.speech import LocalSpeech, VoiceUploads
 from zen_glasses.assistant.voice_link import VoiceLink
@@ -131,6 +131,7 @@ def create_app(
     pipeline: PerceptionPipeline | None = None,
     store: MemoryStore | None = None,
     cloud: CloudClient | None = None,
+    clouds: CloudClients | None = None,
     local_speech: LocalSpeech | None = None,
     voice_factory: VoiceFactory | None = None,
     enrolment_clock: Callable[[], float] = monotonic,
@@ -212,7 +213,9 @@ def create_app(
             teaching,
             forget,
             lambda: app.state.video_jobs,
-            cloud=cloud,
+            cloud=clouds.commands if clouds is not None else cloud,
+            speech_cloud=clouds.speech if clouds is not None else None,
+            vision_cloud=clouds.vision if clouds is not None else None,
             cloud_enabled=settings.cloud_enabled,
             local_speech=local_speech,
         )

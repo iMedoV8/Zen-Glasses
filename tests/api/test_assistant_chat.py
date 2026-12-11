@@ -157,7 +157,7 @@ def test_voice_push_to_talk_chat_name_this_without_models_and_deferred_commands(
             for phrase, command, message in [
                 ("this is my charger", "name_this", "Item teaching is not ready."),
                 ("did I take my medicine?", "did_i", "I can't answer that yet."),
-                ("what is this?", "ask_about_view", "I can't do that yet."),
+                ("what is this?", "ask_about_view", "I can't see anything yet."),
             ]:
                 reply = await _chat(client, brain, phrase)
                 assert (reply["command"], reply["reply"]) == (command, message)

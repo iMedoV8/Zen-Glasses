@@ -1,6 +1,7 @@
 """Run typed commands using the brain's local services."""
 
 import asyncio
+from base64 import b64encode
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import timedelta
@@ -16,7 +17,8 @@ from zen_glasses.api.memory import _sighting_json
 from zen_glasses.api.messages import Assistant as AssistantMessage
 from zen_glasses.api.messages import Cloud
 from zen_glasses.assistant import rules
-from zen_glasses.assistant.cloud import CloudClient, NoCloud
+from zen_glasses.assistant.ask import prepare_picture
+from zen_glasses.assistant.cloud import CloudClient, CloudUnavailable, NoCloud
 from zen_glasses.assistant.commands import (
     TOOL_SCHEMAS,
     AddReminder,
@@ -50,6 +52,10 @@ NOT_UNDERSTOOD = (
     "check if you did something, list reminders, forget, or answer a question about what you see."
 )
 _TYPE_INSTEAD = "I can't understand speech right now. You can type instead."
+_CLOUD_UNAVAILABLE = "I can't reach the cloud right now."
+_ASK_TOO_SOON = "One moment, I'm still looking."
+ASK_TIMEOUT = 8.0
+ASK_INTERVAL = 3.0
 CommandPath = Literal["rules", "cloud", "local"]
 CloudState = Literal["sending", "idle", "unavailable"]
 
@@ -92,6 +98,8 @@ class Assistant:
         clock: Callable[[], float] = monotonic,
         *,
         cloud: CloudClient | None = None,
+        speech_cloud: CloudClient | None = None,
+        vision_cloud: CloudClient | None = None,
         cloud_enabled: bool = True,
         cloud_timeout: float = 5.0,
         push: Callable[[dict], None] = lambda _: None,
@@ -104,39 +112,54 @@ class Assistant:
         self.video_jobs = video_jobs
         self.clock = clock
         self.cloud = cloud if cloud is not None else NoCloud()
+        self.vision_cloud = vision_cloud if vision_cloud is not None else self.cloud
         self.cloud_enabled = cloud_enabled
         self.cloud_timeout = cloud_timeout
         self.push = push
+        self.latest_jpeg: bytes | None = None
+        self._last_ask = float("-inf")
         self._cloud_state: CloudState | None = None
         self._waiting: _WaitingForget | _WaitingAddViews | None = None
         self._turn = asyncio.Lock()
+        speech_cloud = speech_cloud if speech_cloud is not None else self.cloud
         self.speech = SpeechToText(
-            self.cloud, local_speech, self._cloud_is_usable, cloud_timeout, call_cloud=self._call_cloud
+            speech_cloud,
+            local_speech,
+            lambda: self._cloud_is_usable(speech_cloud),
+            cloud_timeout,
+            call_cloud=self._call_cloud,
         )
 
     async def set_cloud_enabled(self, enabled: bool) -> None:
         await asyncio.to_thread(self.store.set_setting, "cloud_enabled", "true" if enabled else "false")
 
-    def _push_cloud_state(self, state: CloudState) -> None:
-        if state != self._cloud_state:
+    def _push_cloud_state(self, state: CloudState, jpeg: bytes | None = None) -> None:
+        if state != self._cloud_state or jpeg is not None:
             self._cloud_state = state
-            self.push(Cloud(state=state).model_dump())
+            preview = b64encode(jpeg).decode("ascii") if jpeg is not None else None
+            self.push(Cloud(state=state, jpeg_b64=preview).model_dump(exclude_none=True))
 
-    async def _cloud_is_usable(self) -> bool:
-        if self.cloud.has_key:
-            saved = await asyncio.to_thread(self.store.get_setting, "cloud_enabled")
-            enabled = self.cloud_enabled if saved is None else saved == "true"
-            if enabled:
-                return True
+    async def _cloud_is_enabled(self) -> bool:
+        saved = await asyncio.to_thread(self.store.get_setting, "cloud_enabled")
+        return self.cloud_enabled if saved is None else saved == "true"
+
+    async def _cloud_is_usable(self, client: CloudClient) -> bool:
+        if client.has_key and await self._cloud_is_enabled():
+            return True
         self._push_cloud_state("unavailable")
         return False
 
-    async def _call_cloud(self, call: Callable[..., object], *args: object) -> object:
-        self._push_cloud_state("sending")
+    async def _call_cloud(
+        self,
+        call: Callable[..., object],
+        *args: object,
+        timeout: float | None = None,
+        jpeg: bytes | None = None,
+    ) -> object:
+        timeout = self.cloud_timeout if timeout is None else timeout
+        self._push_cloud_state("sending", jpeg)
         try:
-            result = await asyncio.wait_for(
-                asyncio.to_thread(call, *args, self.cloud_timeout), timeout=self.cloud_timeout
-            )
+            result = await asyncio.wait_for(asyncio.to_thread(call, *args, timeout), timeout=timeout)
         except asyncio.CancelledError:
             self._push_cloud_state("unavailable")
             raise
@@ -147,18 +170,48 @@ class Assistant:
         return result
 
     async def _understand(self, text: str) -> tuple[Command | None, CommandPath]:
-        if await self._cloud_is_usable():
+        if await self._cloud_is_usable(self.cloud):
             raw = await self._call_cloud(self.cloud.pick_command, text, TOOL_SCHEMAS)
             if (command := parse_command(raw)) is not None:
                 return command, "cloud"
         return rules.parse(text), "rules"
 
     async def _answer_memory(self, question: str, records: list[dict], local: Reply) -> Reply:
-        if records and await self._cloud_is_usable():
+        if records and await self._cloud_is_usable(self.cloud):
             answer = await self._call_cloud(self.cloud.answer_memory, question, records)
             if isinstance(answer, str) and 1 <= len(answer := answer.strip()) <= 500:
                 return replace(local, reply=answer, source="cloud_language", trained_by="pretrained")
         return local
+
+    async def _ask_about_view(self, question: str, arrived_at: float) -> Reply:
+        if arrived_at - self._last_ask < ASK_INTERVAL:
+            return Reply(_ASK_TOO_SOON)
+        if not await self._cloud_is_enabled():
+            self._push_cloud_state("unavailable")
+            return Reply(_CLOUD_UNAVAILABLE)
+        # Take one copy after checking the switch. A headset can leave during that check.
+        if (latest := self.latest_jpeg) is None:
+            return Reply("I can't see anything yet.")
+        if not self.vision_cloud.has_key:
+            self._push_cloud_state("unavailable")
+            return Reply(_CLOUD_UNAVAILABLE)
+        self._last_ask = self.clock()
+        try:
+            jpeg = await asyncio.to_thread(prepare_picture, latest)
+        except (OSError, ValueError, SyntaxError):
+            return Reply("I can't see anything yet.")
+        answer = await self._call_cloud(
+            self._describe_picture, question, jpeg, timeout=ASK_TIMEOUT, jpeg=jpeg
+        )
+        if isinstance(answer, str):
+            return Reply(answer, source="cloud_vision", trained_by="pretrained")
+        return Reply(_CLOUD_UNAVAILABLE)
+
+    def _describe_picture(self, question: str, jpeg: bytes, timeout: float) -> str:
+        answer = self.vision_cloud.describe_picture(question, jpeg, timeout)
+        if not isinstance(answer, str) or not (answer := answer.strip()):
+            raise CloudUnavailable("cloud response has no picture answer")
+        return answer
 
     def _attempt_ids(self) -> tuple[str | None, str | None]:
         if self.teaching is None:
@@ -190,6 +243,7 @@ class Assistant:
         local_voice: bool = False,
         proposal: object = None,
     ) -> Reply:
+        arrived_at = self.clock()
         explicit = rules.cancels_teaching(text)
         waiting = self._waiting is not None and self.clock() < self._waiting.deadline
         bare = attempts[1] is not None and not waiting and rules.cancels_teaching(text, bare=True)
@@ -213,8 +267,15 @@ class Assistant:
             await asyncio.to_thread(self.store.log_command, "cancel_teaching", path, ok)
             reply = Reply(CANCELLED if ok else "Nothing is being taught.")
             return self._publish_reply(reply, "cancel_teaching", path)
+
+        parsed = rules.parse(text)
+        ask = parsed if isinstance(parsed, AskAboutView) else None
+        if ask is not None and arrived_at - self._last_ask < ASK_INTERVAL:
+            return self._publish_reply(Reply(_ASK_TOO_SOON), ask.tool, "rules")
         async with self._turn:
-            return await self._handle_text(text, local_voice=local_voice, proposed=command)
+            return await self._handle_text(
+                text, arrived_at, ask=ask, local_voice=local_voice, proposed=command
+            )
 
     async def handle_wake_audio(self, audio: Path) -> Reply | None:
         local = self.speech.local
@@ -244,7 +305,13 @@ class Assistant:
         return replace(await self.handle_text(command), heard=command)
 
     async def _handle_text(
-        self, text: str, *, local_voice: bool = False, proposed: Command | None = None
+        self,
+        text: str,
+        arrived_at: float,
+        *,
+        ask: AskAboutView | None = None,
+        local_voice: bool = False,
+        proposed: Command | None = None,
     ) -> Reply:
         waiting = self._waiting
         self._waiting = None
@@ -257,6 +324,9 @@ class Assistant:
             elif isinstance(waiting, _WaitingForget) and answer is not None:
                 name, path = "forget", "rules"
                 reply, ok = await self._confirm_forget(waiting, answer)
+            elif ask is not None:
+                name, path = ask.tool, "rules"
+                reply = await self._ask_about_view(ask.question, arrived_at)
             else:
                 if local_voice:
                     command, path = (
@@ -264,13 +334,15 @@ class Assistant:
                     )
                 else:
                     command, path = await self._understand(text)
-                if command is None:
+                # A model suggestion alone cannot authorize sending the camera picture.
+                if command is None or isinstance(command, AskAboutView):
                     reply = Reply(NOT_UNDERSTOOD)
                 else:
                     name = command.tool
                     reply, ok = await self._run(command, text, local_voice=local_voice)
         finally:
-            await asyncio.to_thread(self.store.log_command, name, path, ok)
+            if name != "ask_about_view":
+                await asyncio.to_thread(self.store.log_command, name, path, ok)
         return self._publish_reply(reply, name, path)
 
     def _publish_reply(self, reply: Reply, name: str | None, path: CommandPath | None) -> Reply:
@@ -301,8 +373,6 @@ class Assistant:
             return await asyncio.to_thread(self._list_reminders, command), True
         if isinstance(command, DidI):
             return Reply("I can't answer that yet."), False
-        if isinstance(command, AskAboutView):
-            return Reply("I can't do that yet."), False
         if isinstance(command, Forget) and command.name.casefold() in {"everything", "all"}:
             return Reply("Use the memory page for that."), False
 

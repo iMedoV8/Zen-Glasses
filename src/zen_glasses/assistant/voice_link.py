@@ -319,9 +319,13 @@ class VoiceLink:
             reply = await self.handle(event["text"], event["proposal"])
             if self._ready and (generation, session) == (self.generation, self.session):
                 self.push(
-                    Assistant(reply=reply.reply, heard=event["text"], speak=True).model_dump(
-                        exclude_none=True
-                    )
+                    Assistant(
+                        reply=reply.reply,
+                        heard=event["text"],
+                        speak=True,
+                        source=reply.source,
+                        trained_by=reply.trained_by,
+                    ).model_dump(exclude_none=True)
                 )
         except Exception:
             if self._ready and (generation, session) == (self.generation, self.session):

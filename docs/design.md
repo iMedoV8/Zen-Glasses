@@ -177,5 +177,7 @@ The main choices and why, one line each. The full earlier write-ups are in [`arc
 5. Timeouts: 5 seconds for the language model (then the simple rules), 8 seconds for an ask, 5 seconds for speech-to-text (then faster-whisper on the laptop).
 6. One setting, `cloud_enabled`, turns all cloud use off; everything else keeps working (faster-whisper, the simple rules, local memory answers).
 7. The API key lives in `ZEN_CLOUD_API_KEY` (environment or a git-ignored `.env`), never in code.
-8. Free tiers are allowed. Tests use a fake provider and never call a real model. Which provider: quick test "Cloud provider" compares the Gemini free tier and the Groq free tier. The team lead chose Groq on 3 December 2026 (see docs/quick-tests/cloud-provider.md).
+8. Free tiers are allowed. Tests use fake providers and never call a real model. The team lead first chose Groq on 3 December 2026 after comparing both providers.
+
+**11 December 2026.** The team lead chose Groq Whisper for cloud speech-to-text, with the laptop as backup. Cloud command picking and memory answers try Groq, then Gemini, then the word rules or local answers. Vision tries Gemini, then Groq with the same picture. Gemini uses `GEMINI_API_KEY` from the environment or a git-ignored `.env`. The team lead accepted Gemini's free-tier terms for the demo. Google may use requests and answers to improve its products. [Cloud provider terms review](quick-tests/cloud-provider.md#part-1-terms-and-limits-no-requests-sent)
 
