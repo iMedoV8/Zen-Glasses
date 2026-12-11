@@ -62,7 +62,7 @@ def _trained_by(run):
 
 
 def _per_query_rows(run, scored):
-    root = Path(run.cfg["data_dir"])
+    root = Path(scored.root or run.cfg["data_dir"])
     for result in scored.retrieval.queries:
         query = scored.crops[result.index]
         yield {
@@ -282,7 +282,7 @@ def save_evaluation(run, scored, *, out=None, is_test=False, against=None, repos
         "git_commit": scored.commit or git_commit(repository or common.ROOT),
         "training_commit": run.metadata.get("git_commit"),
         "config": run.recorded_config,
-        "data_dir": run.cfg["data_dir"],
+        "data_dir": str(scored.root or run.cfg["data_dir"]),
         "protocol": scored.protocol,
         "dropped": scored.retrieval.dropped,
         "bootstrap_seed": BOOTSTRAP_SEED,
