@@ -1,0 +1,12 @@
+seed: 0
+warmup_pictures: 10
+timed_pictures: 100
+picture_dir: datasets/core50/core50_128x128
+check_split: splits/core50_v1/check.txt
+teach_split: splits/core50_v1/teach.txt
+# CORe50 o41 through o45 are cups. Teach one and replay views of all five.
+live_objects: [o41, o42, o43, o44, o45]
+trigger_object: o41
+item_kind: cup
+reminder_trials: 5
+command_repeats: 5
