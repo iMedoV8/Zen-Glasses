@@ -19,6 +19,7 @@ from zen_glasses.perception.fingerprints import FACE_EXAMPLES, read_face_fingerp
 from zen_glasses.reminders.records import Delivery, ReminderRecord, ReminderStatus, RequestStatus
 
 logger = logging.getLogger(__name__)
+MAX_VIEWS = 50
 MIN_SIGHTING_GAP = timedelta(seconds=10)
 RETENTION = timedelta(days=7)
 MONTHS = (
@@ -41,6 +42,17 @@ NewExample = tuple[bytes, dict[str, tuple[str, bytes]]]  # JPEG, then model key 
 
 class NameTaken(ValueError):
     """This name already belongs to an entity."""
+
+
+class ItemFull(ValueError):
+    """The new views would put an item over its limit."""
+
+    @classmethod
+    def for_item(cls, name: str) -> "ItemFull":
+        return cls(
+            f"{name} already has {MAX_VIEWS} views, the most it can keep. "
+            "Forget it and teach it again to start fresh."
+        )
 
 
 @dataclass(frozen=True)
@@ -608,6 +620,8 @@ class MemoryStore:
                         or entity.kind != kind
                     ):
                         raise NameTaken("That item changed while teaching.")
+                    if existing_id is not None and self._view_count(existing_id) + len(examples) > MAX_VIEWS:
+                        raise ItemFull.for_item(entity.name)
                     bind_entity(entity.id)
                     created_folder = self._closeups.create_folder(entity.id)
                     for jpeg, models in examples:
@@ -643,6 +657,15 @@ class MemoryStore:
                         self._closeups.remove_empty_folder(entity.id)
                 raise
         return entity
+
+    def view_count(self, entity_id: int) -> int:
+        with self._lock:
+            return self._view_count(entity_id)
+
+    def _view_count(self, entity_id: int) -> int:
+        return self._db.execute(
+            "SELECT COUNT(DISTINCT closeup_path) FROM example WHERE entity_id = ?", (entity_id,)
+        ).fetchone()[0]
 
     def example_rows(self, entity_id: int) -> list[sqlite3.Row]:
         with self._lock:

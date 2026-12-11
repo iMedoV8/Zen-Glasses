@@ -14,7 +14,7 @@ from uuid import uuid4
 
 import numpy as np
 
-from zen_glasses.memory.store import MemoryStore, NameTaken, NewExample, clean_name
+from zen_glasses.memory.store import MAX_VIEWS, ItemFull, MemoryStore, NameTaken, NewExample, clean_name
 from zen_glasses.perception.faces import FACE_MODEL_FAILURE, FACE_TIMEOUT, FaceCapture, FaceCaptureUpdate
 from zen_glasses.perception.fingerprints import FACE_EXAMPLES, read_face_fingerprint, read_fingerprint
 from zen_glasses.perception.pipeline import ModelNotReady, PerceptionPipeline
@@ -232,6 +232,17 @@ class ItemEnrolments:
             and all(model.model_key for model in self.pipeline.models.values())
         )
 
+    def check_start_allowed(self, type: str) -> None:
+        if not self.start_allowed() or (
+            type == "person"
+            and (self.pipeline.faces is None or self.pipeline.active_slot not in self.pipeline.models)
+        ):
+            raise ModelNotReady
+        self._expire()
+        busy = self._active or self._starting
+        if busy is not None:
+            raise TeachingBusy(f"One {busy.type} is already being taught.")
+
     async def start(
         self,
         name: str,
@@ -245,15 +256,7 @@ class ItemEnrolments:
             raise ValueError("Choose an item or a person to teach.")
         if type == "person" and kind is not None:
             raise ValueError(PERSON_KIND_ERROR)
-        if not self.start_allowed() or (
-            type == "person"
-            and (self.pipeline.faces is None or self.pipeline.active_slot not in self.pipeline.models)
-        ):
-            raise ModelNotReady
-        self._expire()
-        busy = self._active or self._starting
-        if busy is not None:
-            raise TeachingBusy(f"One {busy.type} is already being taught.")
+        self.check_start_allowed(type)
         name = clean_name(name)
         if kind is not None:
             try:
@@ -320,6 +323,11 @@ class ItemEnrolments:
             await asyncio.to_thread(self.pipeline.start_face_capture, starting.capture, connection, track_id)
             return name
         if existing is not None:
+            views = await asyncio.to_thread(self.store.view_count, existing.id)
+            if starting.capture.cancelled.is_set():
+                raise ValueError(starting.stop_message)
+            if views + WANTED > MAX_VIEWS:
+                raise ItemFull.for_item(name)
             if not existing.kind:
                 raise ValueError("That item has no detector kind.")
             if kind is not None and kind != existing.kind.casefold():
@@ -498,6 +506,8 @@ class ItemEnrolments:
             entity_id = await asyncio.wrap_future(self.submit(lambda: self._write(teaching, fingerprints)))
         except NameTaken:
             self._finish(teaching, "That name is already in use.")
+        except ItemFull as exc:
+            self._finish(teaching, str(exc))
         except Exception:
             if teaching.capture.cancelled.is_set():
                 message = CLOSED if teaching.type == "person" and self._closing else DISCONNECTED

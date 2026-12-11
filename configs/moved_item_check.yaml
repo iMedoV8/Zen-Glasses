@@ -1,0 +1,16 @@
+# Folder roles and minimum picture counts for the moved-item check.
+places:
+  teach: teach
+  teach_again: teach_again
+  calibrate: calibrate
+  find: find
+cutoff_places: [teach, calibrate]
+min_taught_pictures: 30
+min_untaught_pictures: 10
+core50:
+  test_sessions: [3, 7, 10]
+  teach: null
+  teach_again: null
+  calibrate: null
+  find: null
+  untaught: []

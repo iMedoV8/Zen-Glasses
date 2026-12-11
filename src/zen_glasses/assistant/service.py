@@ -40,8 +40,8 @@ from zen_glasses.assistant.speech import (
     audio_duration,
 )
 from zen_glasses.assistant.wake import WAKE_SECONDS, split_wake
-from zen_glasses.enrolment.items import CANCELLED, ItemEnrolments, MissingItem, TeachingBusy
-from zen_glasses.memory.store import Entity, MemoryStore, NameTaken, _named
+from zen_glasses.enrolment.items import CANCELLED, WANTED, ItemEnrolments, MissingItem, TeachingBusy
+from zen_glasses.memory.store import MAX_VIEWS, Entity, ItemFull, MemoryStore, NameTaken, _named
 from zen_glasses.perception.pipeline import ModelNotReady
 from zen_glasses.video.jobs import VideoJobs
 
@@ -74,6 +74,13 @@ class _WaitingForget:
     deadline: float
 
 
+@dataclass(frozen=True)
+class _WaitingAddViews:
+    entity_id: int
+    name: str
+    deadline: float
+
+
 class Assistant:
     def __init__(
         self,
@@ -101,7 +108,7 @@ class Assistant:
         self.cloud_timeout = cloud_timeout
         self.push = push
         self._cloud_state: CloudState | None = None
-        self._waiting: _WaitingForget | None = None
+        self._waiting: _WaitingForget | _WaitingAddViews | None = None
         self._turn = asyncio.Lock()
         self.speech = SpeechToText(
             self.cloud, local_speech, self._cloud_is_usable, cloud_timeout, call_cloud=self._call_cloud
@@ -244,7 +251,10 @@ class Assistant:
         name, path, ok = None, None, False
         try:
             answer = rules.yes_or_no(text) if waiting and self.clock() < waiting.deadline else None
-            if waiting is not None and answer is not None:
+            if isinstance(waiting, _WaitingAddViews) and answer is not None:
+                name, path = "name_this", "rules"
+                reply, ok = await self._confirm_add_views(waiting, answer)
+            elif isinstance(waiting, _WaitingForget) and answer is not None:
                 name, path = "forget", "rules"
                 reply, ok = await self._confirm_forget(waiting, answer)
             else:
@@ -283,7 +293,7 @@ class Assistant:
 
     async def _run(self, command: Command, question: str, *, local_voice: bool = False) -> tuple[Reply, bool]:
         if isinstance(command, NameThis):
-            return await self._teach(command)
+            return await self._teach(command.name, command.type, kind=command.kind)
         if isinstance(command, WhoDidISee):
             local, records = await asyncio.to_thread(self._people_seen, command)
             return (local if local_voice else await self._answer_memory(question, records, local)), True
@@ -341,12 +351,28 @@ class Assistant:
             question += " " + PERSON_NOTICE
         return Reply(question, confirm=True), True
 
-    async def _teach(self, command: NameThis) -> tuple[Reply, bool]:
-        not_ready = Reply(f"{command.type.capitalize()} teaching is not ready.")
+    async def _teach(
+        self, name: str, type: str, *, kind: str | None = None, add_to_existing: bool = False
+    ) -> tuple[Reply, bool]:
+        not_ready = Reply(f"{type.capitalize()} teaching is not ready.")
         if self.teaching is None:
             return not_ready, False
         try:
-            status = await self.teaching.start(command.name, command.type, kind=command.kind)
+            if type == "item" and not add_to_existing:
+                entity = await asyncio.to_thread(self.store.get_entity_by_name, name)
+                if entity is not None and entity.type == "item" and entity.kind:
+                    views = await asyncio.to_thread(self.store.view_count, entity.id)
+                    self.teaching.check_start_allowed(type)
+                    if views + WANTED > MAX_VIEWS:
+                        raise ItemFull.for_item(entity.name)
+                    self._waiting = _WaitingAddViews(entity.id, entity.name, self.clock() + 30)
+                    return Reply(
+                        f"You already taught {entity.name}. Add views from here? Say yes or no.", confirm=True
+                    ), True
+            if add_to_existing:
+                status = await self.teaching.start(name, type, add_to_existing=True)
+            else:
+                status = await self.teaching.start(name, type, kind=kind)
         except NameTaken:
             return Reply("That name is already in use."), False
         except ModelNotReady:
@@ -354,6 +380,21 @@ class Assistant:
         except (TeachingBusy, MissingItem, ValueError) as exc:
             return Reply(str(exc)), False
         return Reply(status.message), True
+
+    async def _confirm_add_views(self, waiting: _WaitingAddViews, answer: bool) -> tuple[Reply, bool]:
+        if not answer:
+            return Reply(
+                f"OK, I kept {waiting.name} as it was. Use another name to teach something new."
+            ), True
+        entity = await asyncio.to_thread(self.store.get_entity_by_name, waiting.name)
+        if (
+            entity is None
+            or entity.id != waiting.entity_id
+            or entity.name != waiting.name
+            or entity.type != "item"
+        ):
+            return Reply(f"{waiting.name} is already gone."), False
+        return await self._teach(entity.name, "item", add_to_existing=True)
 
     def _people_seen(self, command: WhoDidISee) -> tuple[Reply, list[dict]]:
         minutes = command.since_minutes
