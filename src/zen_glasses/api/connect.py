@@ -62,6 +62,8 @@ def create_connect_router(settings: BrainSettings, pipeline: PerceptionPipeline 
     def connect_address() -> str | None:
         if settings.connect_address:
             return settings.connect_address
+        if settings.connect_hostname:
+            return settings.connect_hostname
         if is_lan_address(settings.host):
             return settings.host
         return _find_address()

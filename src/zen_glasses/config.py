@@ -1,6 +1,7 @@
 """Read the brain settings without importing training or the web server."""
 
 import os
+import re
 from ipaddress import IPv6Address, ip_address, ip_network
 from pathlib import Path
 from typing import Annotated, Literal
@@ -34,6 +35,13 @@ def is_lan_address(host: str) -> bool:
     return any(address in network for network in LOCAL_NETWORKS)
 
 
+def is_local_hostname(hostname: str) -> bool:
+    return (
+        re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.local", hostname, re.IGNORECASE | re.ASCII)
+        is not None
+    )
+
+
 EverydayKind = Annotated[str, Field(min_length=1, max_length=40, pattern=r"^[\p{L} -]+$")]
 
 
@@ -53,6 +61,7 @@ class BrainSettings(BaseModel):
     face_threshold: float = Field(default=0.363, gt=0, le=1, allow_inf_nan=False)
     cloud_enabled: bool = True
     connect_address: str | None = None
+    connect_hostname: str | None = None
 
     @field_validator("connect_address")
     @classmethod
@@ -61,6 +70,15 @@ class BrainSettings(BaseModel):
             return None
         if not is_lan_address(value):
             raise ValueError("use a local-network IP address without a port")
+        return value
+
+    @field_validator("connect_hostname")
+    @classmethod
+    def connect_hostname_on_lan(cls, value: str | None) -> str | None:
+        if not value:
+            return None
+        if not is_local_hostname(value):
+            raise ValueError("use a local hostname ending in .local without a port")
         return value
 
     voice_stack: Literal["local", "clips"] = "local"

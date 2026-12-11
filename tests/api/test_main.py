@@ -148,7 +148,7 @@ def test_privacy_stays_on_laptop_logs_exclude_pairing_and_picture_data(
     def run(app, **options):
         assert options == {
             "host": "127.0.0.1",
-            "port": 8000,
+            "port": 8443,
             "ssl_certfile": str(cert_paths[0]),
             "ssl_keyfile": str(cert_paths[1]),
             "access_log": False,

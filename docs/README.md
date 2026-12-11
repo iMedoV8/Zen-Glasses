@@ -122,21 +122,27 @@ The team lead chose **Groq** on 3 December 2026 (quick test "Cloud provider"). T
 
 1. Install mkcert with `brew install mkcert` on macOS or `choco install mkcert` on Windows.
 2. From the repository root, run `mkcert -install` and create a `certs/` folder.
-3. Run this command with your laptop's local network address in place of `<laptop-ip>`.
+3. Run this command with your laptop's local network address in place of `<laptop-ip>`. On a Mac that will use an iPhone hotspot, also include the Mac's local name from `scutil --get LocalHostName` with `.local` appended.
 
    ```sh
    mkcert -cert-file certs/brain.pem -key-file certs/brain-key.pem <laptop-ip> localhost 127.0.0.1
    ```
 
-4. Run `make brain` and open `https://<laptop-ip>:8000/api/health`.
-5. To pair, open `https://localhost:8000` on the laptop and scan its QR code with the phone: the phone pairs by itself and opens the headset view. Or open `https://<laptop-ip>:8000/pair` on the phone, type the six-digit code shown on the laptop (it is also in the terminal) and press **Pair**. If the address has an allowed `next` page (`/headset/`, `/audience/` or `/memory/`), the browser goes there; otherwise it opens the headset view. A phone must trust the certificate first ([steps 4 and 5 of Phase 4.1](implementation-plan.md#phase-41-quick-test-phone-streaming-and-a-rough-headset-no-code)). After 5 wrong codes in a row, wait 60 seconds and use the new code from the terminal. Restarting the brain ends every pairing, so pair again with its new code. Without a browser, send `{"code":"123456"}` (with your code) to `POST /api/pair`.
-6. For the headset page, open `https://<laptop-ip>:8000/headset/` in Safari on the iPhone and choose *Share → Add to Home Screen*. Open it from the new icon, pair again if it asks, and press **Start** before putting the phone in the box. To test it in your hand or with a laptop webcam, open `/headset/?mono=1`. **Do not use reminders with this page yet.** The brain marks them as sent, but the page cannot show them until task 404. This page has not been tested on a real iPhone yet.
+4. Run `make brain` and open `https://<laptop-ip>:8443/api/health`.
+5. To pair, open `https://localhost:8443` on the laptop and scan its QR code with the phone: the phone pairs by itself and opens the headset view. Or open `https://<laptop-ip>:8443/pair` on the phone, type the six-digit code shown on the laptop (it is also in the terminal) and press **Pair**. If the address has an allowed `next` page (`/headset/`, `/audience/` or `/memory/`), the browser goes there; otherwise it opens the headset view. A phone must trust the certificate first ([steps 4 and 5 of Phase 4.1](implementation-plan.md#phase-41-quick-test-phone-streaming-and-a-rough-headset-no-code)). After 5 wrong codes in a row, wait 60 seconds and use the new code from the terminal. Restarting the brain ends every pairing, so pair again with its new code. Without a browser, send `{"code":"123456"}` (with your code) to `POST /api/pair`.
+6. For the headset page, open `https://<laptop-ip>:8443/headset/` in Safari on the iPhone and choose *Share → Add to Home Screen*. Open it from the new icon, pair again if it asks, and press **Start** before putting the phone in the box. To test it in your hand or with a laptop webcam, open `/headset/?mono=1`. **Do not use reminders with this page yet.** The brain marks them as sent, but the page cannot show them until task 404. This page has not been tested on a real iPhone yet.
 
 ### Start in one click
 
 After `make setup` and the mkcert steps above, double-click **Start Zen Glasses.command** in Finder.
 Or run `uv run python scripts/start.py` from the repository root. When the laptop page opens,
 scan its QR code with your iPhone on the same Wi-Fi. Press Ctrl+C in the terminal to stop.
+
+To let the Mac join a saved iPhone hotspot when it has no local network address, add a file
+named `.env.hotspot` in the project folder with `ZEN_HOTSPOT_SSID="Your iPhone hotspot name"`.
+Use the name shown in the Mac's Wi-Fi menu. macOS handles the password. If the Mac changes
+addresses, the QR code uses its local name when the certificate covers that name. For manual
+pairing, open the phone link the terminal prints and type the code on the laptop page.
 
 - `--fake` uses example detections without loading models.
 - `--check` runs `make check`.

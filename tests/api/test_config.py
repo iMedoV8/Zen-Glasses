@@ -61,7 +61,7 @@ def test_mine_find_objects_rejects_invalid_everyday_confidence(tmp_path, value):
 def test_reliable_demo_twice_app_yaml_loads():
     settings = load_settings()
     assert IPv4Address(settings.host).is_unspecified
-    assert settings.port == 8000
+    assert settings.port == 8443
     assert settings.ssl_certfile == "certs/brain.pem"
     assert settings.ssl_keyfile == "certs/brain-key.pem"
     assert settings.max_frame_bytes == 2 * 1024 * 1024
@@ -201,4 +201,16 @@ def test_voice_speech_to_text_settings_validate_the_stack_and_model_paths(monkey
     monkeypatch.setenv("ZEN_VOICE_STACK", "local")
     monkeypatch.setenv("ZEN_VOICE_VAD_PATH", "   ")
     with pytest.raises(ValueError, match="ZEN_VOICE_VAD_PATH"):
+        load_settings()
+
+
+def test_screen_connect_page_accepts_local_hostname(monkeypatch):
+    monkeypatch.setenv("ZEN_CONNECT_HOSTNAME", "demo-mac.local")
+    assert load_settings().connect_hostname == "demo-mac.local"
+
+
+@pytest.mark.parametrize("hostname", ["example.com", "demo.local:8443", "my.mac.local", "demo.local/pair"])
+def test_screen_connect_page_rejects_nonlocal_hostname(monkeypatch, hostname):
+    monkeypatch.setenv("ZEN_CONNECT_HOSTNAME", hostname)
+    with pytest.raises(ValueError, match="ZEN_CONNECT_HOSTNAME: .*local hostname"):
         load_settings()

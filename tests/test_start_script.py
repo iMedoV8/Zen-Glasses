@@ -52,6 +52,7 @@ def launcher(monkeypatch, tmp_path):
     monkeypatch.setattr(signal, "signal", set_signal)
 
     clock = SimpleNamespace(now=0.0)
+    system = SimpleNamespace(platform=sys.platform, executable=sys.executable)
 
     def sleep(seconds):
         clock.now += seconds
@@ -62,6 +63,7 @@ def launcher(monkeypatch, tmp_path):
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         monkeypatch.setattr(module, "ROOT", root)
+        monkeypatch.setattr(module, "sys", system)
         monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: clock.now, sleep=sleep))
         return module.main(list(args))
 
@@ -74,6 +76,7 @@ def launcher(monkeypatch, tmp_path):
         run=run,
         browser=browser,
         clock=clock,
+        system=system,
         set_signal=set_signal,
     )
 
@@ -239,3 +242,108 @@ def test_start_script_help_lists_all_flags(launcher, capsys):
     output = capsys.readouterr().out
     assert all(flag in output for flag in ("--fake", "--check", "--no-browser", "--help"))
     launcher.popen.assert_not_called()
+
+
+def mac_interface(device, address, *, status="active"):
+    return (
+        f"{device}: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500\n"
+        f"\tinet {address} netmask 0xffffff00\n"
+        f"\tstatus: {status}\n"
+    )
+
+
+@pytest.fixture
+def mac_launcher(launcher):
+    launcher.system.platform = "darwin"
+    (launcher.root / ".env.hotspot").write_text('ZEN_HOTSPOT_SSID="Test Hotspot"\n')
+    launcher.connect.side_effect = [ConnectionRefusedError, nullcontext()]
+    launcher.interfaces = lambda: mac_interface("en0", "192.168.100.27")
+    launcher.certificate_names = "DNS:localhost, IP Address:192.168.100.27, DNS:Demo-Mac.local"
+
+    def run(command, **_kwargs):
+        match command:
+            case ["/sbin/ifconfig", "-a"]:
+                output = launcher.interfaces()
+            case ["/usr/sbin/networksetup", "-listallhardwareports"]:
+                output = "Hardware Port: Ethernet\nDevice: en0\n\nHardware Port: Wi-Fi\nDevice: en2\n"
+            case ["/usr/sbin/networksetup", "-setairportnetwork", "en2", "Test Hotspot"]:
+                output = ""
+            case ["/usr/sbin/scutil", "--get", "LocalHostName"]:
+                output = "demo-mac\n"
+            case ["/usr/bin/openssl", "x509", "-in", _, "-noout", "-text"]:
+                output = "            X509v3 Subject Alternative Name:\n"
+                output += f"                {launcher.certificate_names}\n"
+            case _:
+                pytest.fail(f"Unexpected launcher command {command}")
+        return subprocess.CompletedProcess(command, 0, stdout=output)
+
+    launcher.run.side_effect = run
+    return launcher
+
+
+def test_screen_connect_page_keeps_certificate_covered_wifi_address(mac_launcher):
+    assert mac_launcher.start("--prepare-mac-network") == 0
+
+    assert mac_launcher.popen.call_args.kwargs["env"]["ZEN_CONNECT_ADDRESS"] == "192.168.100.27"
+    assert not any("networksetup" in call.args[0][0] for call in mac_launcher.run.call_args_list)
+
+
+def test_screen_connect_page_uses_certificate_hostname_on_existing_hotspot(mac_launcher, capsys):
+    mac_launcher.interfaces = lambda: mac_interface("en0", "172.20.10.4")
+
+    assert mac_launcher.start("--prepare-mac-network") == 0
+
+    assert mac_launcher.popen.call_args.kwargs["env"]["ZEN_CONNECT_HOSTNAME"] == "demo-mac.local"
+    assert not any("networksetup" in call.args[0][0] for call in mac_launcher.run.call_args_list)
+    assert "https://demo-mac.local:8472/pair" in capsys.readouterr().out
+
+
+def test_screen_connect_page_joins_saved_hotspot_and_waits_for_its_address(mac_launcher):
+    def interfaces():
+        if mac_launcher.clock.now < 2:
+            return (
+                mac_interface("lo0", "127.0.0.1")
+                + mac_interface("en0", "192.168.100.27", status="inactive")
+                + mac_interface("utun4", "10.10.0.25")
+                + mac_interface("en2", "169.254.1.20")
+            )
+        mac_launcher.popen.assert_not_called()
+        return mac_interface("en2", "172.20.10.4")
+
+    mac_launcher.interfaces = interfaces
+
+    assert mac_launcher.start("--prepare-mac-network") == 0
+
+    assert mac_launcher.clock.now == 2
+    joins = [call.args[0] for call in mac_launcher.run.call_args_list if "-setairportnetwork" in call.args[0]]
+    assert joins == [["/usr/sbin/networksetup", "-setairportnetwork", "en2", "Test Hotspot"]]
+    assert mac_launcher.popen.call_args.kwargs["env"]["ZEN_CONNECT_HOSTNAME"] == "demo-mac.local"
+
+
+def test_screen_connect_page_reports_hotspot_timeout_before_starting(mac_launcher, capsys):
+    mac_launcher.interfaces = lambda: mac_interface("en2", "169.254.10.25")
+
+    assert mac_launcher.start("--prepare-mac-network") == 1
+
+    assert mac_launcher.clock.now == 30
+    assert "join it from the Mac’s Wi-Fi menu" in capsys.readouterr().out
+    mac_launcher.popen.assert_not_called()
+
+
+def test_screen_connect_page_reports_certificate_mismatch_before_starting(mac_launcher, capsys):
+    mac_launcher.interfaces = lambda: mac_interface("en0", "172.20.10.4")
+    mac_launcher.certificate_names = "DNS:localhost, DNS:other-mac.local"
+
+    assert mac_launcher.start("--prepare-mac-network") == 1
+
+    assert "certificate does not cover" in capsys.readouterr().out
+    mac_launcher.popen.assert_not_called()
+
+
+def test_start_script_without_hotspot_config_keeps_normal_start(launcher):
+    launcher.connect.side_effect = [ConnectionRefusedError, nullcontext()]
+
+    assert launcher.start("--prepare-mac-network") == 0
+
+    launcher.run.assert_not_called()
+    launcher.browser.assert_called_once_with(ADDRESS)

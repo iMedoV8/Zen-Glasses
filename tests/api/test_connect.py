@@ -198,3 +198,20 @@ def test_screen_connect_page_reports_accepted_headsets():
             assert headset.receive_json()["type"] == "error"
             assert browser.get(STATUS).json()["phone_connected"] is True
         assert browser.get(STATUS).json()["phone_connected"] is False
+
+
+def test_screen_connect_page_qr_decodes_local_hostname():
+    hostname = "demo-mac.local"
+    browser, pairing = connect_client(connect_address=None, connect_hostname=hostname)
+    qr = browser.get(QR)
+
+    assert browser.get(STATUS).json()["address"] == hostname
+    assert qr.status_code == 200
+    image = cv2.imdecode(np.frombuffer(qr.content, dtype=np.uint8), cv2.IMREAD_GRAYSCALE)
+    assert (
+        cv2.QRCodeDetector().detectAndDecode(image)[0] == f"https://{hostname}:8443/pair#code={pairing.code}"
+    )
+
+    phone, _ = connect_client(client="172.20.10.1", host_header=f"{hostname}:8443", connect_hostname=hostname)
+    assert phone.get(STATUS).status_code == 404
+    assert phone.get(QR).status_code == 404

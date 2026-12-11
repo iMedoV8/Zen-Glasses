@@ -10,7 +10,7 @@ elif [[ ! -d .venv ]]; then
     print -r -- 'The Python environment is missing. From the project folder, run make setup.'
 else
     trap ':' INT
-    UV_OFFLINE=1 uv run --no-sync python scripts/start.py "$@"
+    UV_OFFLINE=1 uv run --no-sync python scripts/start.py --prepare-mac-network "$@"
     launch_status=$?
     trap - INT
 fi
