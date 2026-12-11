@@ -27,8 +27,8 @@ def _tool_response():
 @pytest.mark.parametrize(
     ("adapter", "url", "model"),
     [
-        ("GeminiCloud", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash"),
-        ("GroqCloud", "https://api.groq.com/openai/v1", "meta-llama/llama-4-scout-17b-16e-instruct"),
+        ("GeminiCloud", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-3.5-flash-lite"),
+        ("GroqCloud", "https://api.groq.com/openai/v1", "qwen/qwen3.8-27b"),
     ],
 )
 def test_ask_one_picture_provider_request(adapter, url, model):
@@ -73,7 +73,7 @@ def test_voice_fixed_commands_and_ask_memory_context_gemini():
     command, memory = requests
     assert command["tools"] == [{"type": "function", "function": tool} for tool in TOOL_SCHEMAS]
     assert command["tool_choice"] == "auto"
-    assert "reasoning_effort" not in command and "parallel_tool_calls" not in command
+    assert command["reasoning_effort"] == "low" and "parallel_tool_calls" not in command
     assert json.loads(memory["messages"][-1]["content"]) == {
         "question": "Where are my keys?",
         "records": records,

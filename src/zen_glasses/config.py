@@ -13,9 +13,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 NOT_SETTINGS = {"ZEN_DEVICE", "ZEN_CLOUD_API_KEY", "GEMINI_API_KEY"}
 APP_CONFIG = Path(__file__).resolve().parents[2] / "configs" / "app.yaml"
 GROQ_COMMAND_MODEL = "openai/gpt-oss-120b"
-GROQ_VISION_MODEL = "meta-llama/llama-4-scout-17b-16e-instruct"
-GEMINI_COMMAND_MODEL = "gemini-2.5-flash"
-GEMINI_VISION_MODEL = "gemini-2.5-flash"
+GROQ_VISION_MODEL = "qwen/qwen3.8-27b"
+GEMINI_COMMAND_MODEL = "gemini-3.5-flash-lite"
+GEMINI_VISION_MODEL = "gemini-3.5-flash-lite"
 LOCAL_NETWORKS = tuple(
     ip_network(network)
     for network in (

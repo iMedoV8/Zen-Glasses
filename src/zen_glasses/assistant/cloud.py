@@ -102,6 +102,7 @@ class _ChatCloud:
     base_url: str
     command_options: dict
     tool_options: dict
+    vision_options: dict = {}
 
     def __init__(
         self,
@@ -223,6 +224,7 @@ class _ChatCloud:
             ],
             timeout,
             max_tokens=512,
+            **self.vision_options,
         )
         content = message.get("content")
         if not isinstance(content, str) or not (answer := content.strip()):
@@ -270,7 +272,8 @@ class GroqCloud(_ChatCloud):
 
 class GeminiCloud(_ChatCloud):
     base_url = "https://generativelanguage.googleapis.com/v1beta/openai"
-    command_options = {"max_tokens": 1024}
+    command_options = {"max_tokens": 1024, "reasoning_effort": "low"}
+    vision_options = {"reasoning_effort": "low"}  # Without it the answer can take more than 8 s.
     tool_options = {}
 
     def __init__(
