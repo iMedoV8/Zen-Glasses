@@ -6,7 +6,7 @@
 |---|---|
 | Model facts | `presentation/tools/model_facts.py` builds the model with `pretrained=False` and writes `presentation/data/model.js` |
 | Configs, splits, run details | `presentation/tools/export_numbers.py` adds `recipes` (the config each rung's number came from), `configs`, `splits` (pictures, products, sessions, objects; the room-photo counts) and `runs` (config, commit, device per score) to `data/numbers.js` |
-| Technical slides | `presentation/slides/tech.js`: `splits`, `arch`, `recipe`, `tuning` |
+| Technical slides | `presentation/slides/tech.js`: `splits`, `arch`, `recipe` (with the how-we-choose strip) |
 | Rung slides | `presentation/slides/rungs.js`: one template (`rungPage`), nine slides `rung0` … `rung8`; the proofs of the old grouped slides are reused |
 | Ladder | `presentation/slides/act1.js`: `ladderMap` (greyed out) and `ladder` (the recap) |
 | Order, speakers, notes | `presentation/content/slides.js` |

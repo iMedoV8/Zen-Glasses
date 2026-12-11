@@ -1,4 +1,4 @@
-/* The technical slides: model architecture, training recipe, tuning and validation, data and splits.
+/* The technical slides: data and splits, model architecture, and the training recipe (with how settings are chosen).
    Every number on them is read from a file: window.ZEN_MODEL (presentation/tools/model_facts.py reads the
    model code) and window.ZEN_NUMBERS (configs/, splits/ and results/, by tools/export_numbers.py).
    A value that is missing shows "not yet measured"; nothing is typed in by hand. */
@@ -165,45 +165,12 @@ techSlide('recipe', {
       + step(5, 'Stopping', stop + '<small class="tnote">drawn example</small>', `patience ${g('training.patience')}`, `Up to ${E} epochs. After ${g('training.patience')} with no gain on validation it stops and keeps the best (pink).`);
   },
   band: () => {
-    const name = d => d === 'cuda' ? 'NVIDIA GPU' : d === 'mps' ? 'MacBook' : d === 'cpu' ? 'CPU' : d.replace(/^cuda \((.*)\)$/, '$1').replace(/^Legion, RTX 3060 Laptop$/, 'Legion laptop');
-    const by = {};
-    Object.entries(N.runs || {}).forEach(([k, r]) => { if (!r.device) return; const n = +k.split(':')[0]; (by[name(r.device)] = by[name(r.device)] || new Set()).add(n); });
-    return `<div class="tchecks"><span class="slab">Where each rung ran</span>${Object.entries(by).sort((a, b) => Math.min(...a[1]) - Math.min(...b[1])).map(([d, ns]) => `<span class="tchip dev"><b>${d}</b>rung${ns.size > 1 ? 's' : ''} ${[...ns].sort((x, y) => x - y).join(', ')}</span>`).join('')}</div>`;
-  }
-});
-
-/* =====================================================================
-   Tuning and validation
-   ===================================================================== */
-techSlide('tuning', {
-  kicker: 'How we choose',
-  title: 'Tuning without touching the test set',
-  lead: 'Settings are searched, checked on folds and repeated with new seeds, all on validation data. The test set is opened once, at the end.',
-  grid: 'c4',
-  flow: true,
-  steps: () => {
-    const c = C[R['5']] || {}, sr = c.search || {};
-    const tries = `<div class="ttries">${Array.from({length: sr.trials || 20}, (_, i) => `<i class="${i === 14 ? 'on' : [3, 6, 9, 11, 17].includes(i) ? 'cut' : ''}"></i>`).join('')}</div>`;
-    const folds = `<div class="tfolds">${[0, 1, 2].map(r => `<span>${[0, 1, 2].map(k => `<i class="${k === r ? 'chk' : ''}"></i>`).join('')}</span>`).join('')}</div>`;
-    const seeds = `<div class="tseeds">${[.62, .5, .7].map((y, i) => `<i style="top:${(y * 60).toFixed(0)}px;left:${20 + i * 26}%"></i>`).join('')}<b></b></div>`;
-    const test = `<div class="ttest"><span>test set</span><i>opened 1×</i></div>`;
-    return step(0, 'Search', tries, `Optuna, ${sr.trials} tries`, `Each try: ${sr.epochs} epochs on ${Math.round((sr.subset || 0) * 100)}% of the training products. Weak tries stop early (faded).`)
-      + step(1, 'Folds', folds, '3 folds', 'Train on 2 parts, check on the 3rd (blue), three times. The winner must hold up on all three.')
-      + step(2, 'Seeds', seeds, '3 seeds', 'Train the winner 3 times from new random starts. We report the mean (the line).')
-      + step(3, 'Test', test, 'opened once', 'Only for the final number of a rung. Everything before uses validation.');
-  },
-  band: () => {
-    const c = C[R['5']] || {}, sp = (c.search || {}).space || {}, g = k => (k.startsWith('training.') ? k : 'training.' + k).split('.').reduce((v, x) => v == null ? v : v[x], c);
-    const nice = {'loss_params.margin': 'triplet margin', 'lr.backbone': 'learning rate (blocks)', 'training.batch.p': 'products per batch', 'training.weight_decay': 'weight decay'};
-    const f = v => Math.abs(v) < 1e-3 ? v.toExponential(0).replace('e-0', 'e-') : String(+(+v).toPrecision(3));
-    const row = ([k, v]) => {
-      const chosen = g(k);
-      if (v.type === 'choice') return `<div class="trow"><span>${nice[k] || k}</span><span class="tchoice">${v.values.map(x => `<i class="${x === chosen ? 'on' : ''}">${x}</i>`).join('')}</span><b>${chosen}</b></div>`;
-      const lg = v.type === 'log_float', t = x => lg ? (Math.log10(x) - Math.log10(v.low)) / (Math.log10(v.high) - Math.log10(v.low)) : (x - v.low) / (v.high - v.low);
-      return `<div class="trow"><span>${nice[k] || k}</span><span class="trange"><span>${f(v.low)}</span><i><b style="left:${(t(chosen) * 100).toFixed(1)}%"></b></i><span>${f(v.high)}</span></span><b>${f(chosen)}</b></div>`;
-    };
-    return `<div class="slab"><span>What the search tried, and what it chose (rung 5, triplet)</span></div><div class="tgrid">${Object.entries(sp).map(row).join('')}</div>
-      <p class="tline sub">From rung 6 on, we choose on the average of the catalogue and moved-item scores. 95% intervals resample whole products.</p>`;
+    const sr = (C[R['5']] || {}).search || {};
+    const steps = [[`Optuna, ${sr.trials} tries`, `${sr.epochs} epochs on ${Math.round((sr.subset || 0) * 100)}% of the products; weak tries stop early`],
+      ['3 folds', 'split by product; the winner must hold up on all three'],
+      ['3 seeds', 'the winner trained 3 times; we report the mean'],
+      ['test set opened once', 'only for the final number; everything before uses validation']];
+    return `<div class="tchoose"><span class="slab">How we choose the settings<em>From rung 6 on: the average of the catalogue and moved-item scores</em></span><div class="tflow">${steps.map(([b, t]) => `<div><b>${b}</b><span>${t}</span></div>`).join('<i>→</i>')}</div></div>`;
   }
 });
 

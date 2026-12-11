@@ -653,9 +653,11 @@ body.bright .pf,body.bright .big span{color:#fff}
 
 /* technical slides beyond the architecture: same steps, other grids */
 .arch.c4{grid-template-columns:repeat(4,minmax(0,1fr));height:auto}
-.arch.c3.rows{grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:auto auto;row-gap:22px;height:auto;top:268px}
-.arch.c3.rows .avis{height:76px;min-height:0;flex-direction:column;align-items:stretch;justify-content:center;gap:6px}
-.arch.c3.rows .aval{margin-top:12px;font-size:30px}
+.arch.c3.rows{grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:auto auto;row-gap:18px;height:auto;top:250px;padding-top:24px;padding-bottom:22px}
+.arch.c3.rows .tband{margin-top:20px;padding-top:16px}
+.arch.c3.rows .avis{height:58px;min-height:0;flex-direction:column;align-items:stretch;justify-content:center;gap:6px}
+.arch.c3.rows .aval{margin-top:8px;font-size:28px}
+.arch.c3.rows .astep .acap{margin-top:6px;font-size:14.5px}
 .arch.c3.rows .astep .slab{margin-bottom:10px}
 .arch.noflow .astep+.astep::before,.arch.noflow .astep+.astep::after{display:none}
 .arch.noflow{column-gap:0}
@@ -720,7 +722,7 @@ body.bright .pf,body.bright .big span{color:#fff}
 .tbars i{display:block;height:10px;border-radius:99px;background:linear-gradient(90deg,#ff5ca855,#ff5ca8)}
 .tbars i.pre{background:linear-gradient(90deg,#ffffff22,#ffffffaa)}
 .tbars b{font:600 13px/1 var(--mono);color:#fff}
-.lrc{display:block;width:auto;height:78px;max-width:100%;overflow:visible}
+.lrc{display:block;width:auto;height:62px;max-width:100%;overflow:visible}
 .lrc .lt{font:500 10px var(--mono);fill:var(--faint)}
 .tdots{display:flex;align-items:flex-end;gap:7px}
 .tdots span{display:flex;flex-direction:column;gap:4px}
@@ -756,5 +758,14 @@ body.bright .pf,body.bright .big span{color:#fff}
 .tchoice{display:flex;gap:6px}
 .tchoice i{padding:5px 9px;border-radius:6px;border:1px solid #ffffff26;font:500 12px/1 var(--mono);font-style:normal;color:var(--faint)}
 .tchoice i.on{border-color:var(--live);color:#fff;background:#9fdcff26}
-body.bright .tline,body.bright .tlist,body.bright .rdiff pre,body.bright .rgplain,body.bright .kv dt,body.bright .astep .acap,body.bright .aop span,body.bright .akey,body.bright .rgp .sub{color:#fff}
+.tchoose .slab{display:flex;justify-content:space-between;margin-bottom:12px}
+.tchoose .slab em{font-style:normal;letter-spacing:.04em;text-transform:none;font-size:12px;color:var(--live)}
+.tflow{display:flex;align-items:stretch;gap:14px}
+.tflow>div{flex:1;display:flex;flex-direction:column;gap:5px;padding:12px 14px;border-radius:10px;background:#ffffff0d;border:1px solid #ffffff1f}
+.tflow>div:last-child{border:1.5px dashed #ffb35c;background:#ffb35c12}
+.tflow b{font:700 18px/1.15 var(--sans);color:#fff}
+.tflow span{font:400 13.5px/1.35 var(--sans);color:var(--muted)}
+.tflow>i{align-self:center;font-style:normal;color:#ffffff66}
+.tchoose .tline.sub{margin-top:10px}
+body.bright .tflow span,body.bright .tline,body.bright .tlist,body.bright .rdiff pre,body.bright .rgplain,body.bright .kv dt,body.bright .astep .acap,body.bright .aop span,body.bright .akey,body.bright .rgp .sub{color:#fff}
 @media (prefers-reduced-motion:reduce){.rnow i{animation:none}}
