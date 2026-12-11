@@ -65,3 +65,37 @@ def test_remind_fire_tracker_starts_each_matching_run_at_its_first_picture():
     assert tracker.confirmed_since(track) is None
     tracker.reset()
     assert tracker.confirmed_since(track) is None
+
+
+def test_forget_delete_all_tracker_clears_every_matching_name_and_keeps_other_runs():
+    from zen_glasses.perception.tracker import Tracker
+
+    tracker = Tracker()
+    boxes = [BOX, (10, 0, 20, 10), (20, 0, 30, 10)]
+    for time in (1, 2, 3):
+        result = tracker.update(boxes, [7, 7, 8], arrived_at=time)
+    first, second, other = [track for track, _ in result]
+    assert [tracker.confirmed_since(track) for track in (first, second, other)] == [1, 1, 1]
+
+    tracker.forget(7)
+    assert [tracker.confirmed_since(track) for track in (first, second, other)] == [None, None, 1]
+    assert tracker.update(boxes, [7, 7, 8], arrived_at=4) == [(first, None), (second, None), (other, 8)]
+    tracker.forget(None)
+    assert tracker.confirmed_since(other) is None
+    assert tracker.update([boxes[2]], [8], arrived_at=5)[0][0] > other
+
+
+def test_faces_name_if_sure_trackers_share_ids_across_resets_and_forget():
+    from itertools import count
+
+    from zen_glasses.perception.tracker import Tracker
+
+    ids = count(1)
+    items, faces = Tracker(ids), Tracker(ids)
+    assert items.update([BOX], [1]) == [(1, None)]
+    assert faces.update([BOX], [2]) == [(2, None)]
+    assert items.update([BOX, (20, 0, 30, 10)], [1, 3]) == [(1, None), (3, None)]
+    items.reset()
+    faces.forget(None)
+    assert faces.update([BOX], [2]) == [(4, None)]
+    assert items.update([BOX], [1]) == [(5, None)]

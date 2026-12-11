@@ -1,4 +1,4 @@
-"""Decide which item reminders are due using picture arrival times."""
+"""Decide which reminders are due using picture arrival times."""
 
 from collections.abc import Iterable
 from dataclasses import replace
@@ -34,6 +34,23 @@ class ReminderEngine:
         self._pending.pop(reminder_id, None)
         self._ready_again.discard(reminder_id)
 
+    def forget(self, entity_id: int | None, reminder_ids: Iterable[int]) -> set[int]:
+        ids = set(reminder_ids)
+        if entity_id is None:
+            ids.update(self._pending)
+            ids.update(id_ for id_, _ in self._sending)
+            self._last_confirmed.clear()
+            self._pending.clear()
+            self._ready_again.clear()
+            self._sending.clear()
+        else:
+            self._last_confirmed.pop(entity_id, None)
+            ids.update(row.id for row in self._pending.values() if row.entity_id == entity_id)
+            for id_ in ids:
+                self.removed(id_)
+            self._sending = {key for key in self._sending if key[0] not in ids}
+        return ids
+
     def picture(self, now: float, confirmed: Iterable[tuple[int, float]]) -> list[ReminderRecord]:
         starts: dict[int, float] = {}
         for entity_id, start in confirmed:
@@ -63,6 +80,9 @@ class ReminderEngine:
 
     def is_current(self, reminder: ReminderRecord) -> bool:
         return self._pending.get(reminder.id) == reminder
+
+    def is_sending(self, reminder: ReminderRecord) -> bool:
+        return (reminder.id, reminder.revision) in self._sending
 
     def begin(self, reminder: ReminderRecord) -> bool:
         """Claim this version just before the connection's sender starts it."""

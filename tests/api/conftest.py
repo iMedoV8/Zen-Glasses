@@ -26,11 +26,24 @@ class ReminderPipeline:
     def reset_tracks(self):
         pass
 
+    def forget(self, entity_id):
+        if entity_id is None or self.entity_id == entity_id:
+            self.entity_id = None
+
+    def refresh_prompts(self):
+        pass
+
     def process(self, frame, *, arrived_at):
         items = []
         if self.entity_id is not None:
             items.append(ItemDetection(1, self.entity_id, self.name, 0.95, (0, 0, 1, 1), self.started_at))
         return FrameResult(items, "synthetic", "us")
+
+
+@pytest.fixture(autouse=True)
+def use_clip_mode_without_a_fake_voice_worker(monkeypatch):
+    # Existing API tests should never start the models even on a laptop that has them.
+    monkeypatch.setenv("ZEN_VOICE_STACK", "clips")
 
 
 @pytest.fixture

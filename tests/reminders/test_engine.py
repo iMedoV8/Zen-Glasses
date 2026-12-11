@@ -124,3 +124,43 @@ def test_reliable_demo_twice_repeat_after_restart_and_turning_it_on():
     engine.changed(replace(fired, status="delivered", repeat=False))
     engine.changed(replace(fired, revision=2))
     assert engine.picture(500, [(1, 499)]) == [replace(fired, revision=2)]
+
+
+def test_forget_delete_all_engine_drops_only_selected_reminder_state():
+    from zen_glasses.reminders.engine import ReminderEngine
+
+    engine = ReminderEngine(0)
+    first = pending(1, repeat=True, delivered_at=STAMP)
+    second = pending(2, 2, repeat=True, delivered_at=STAMP)
+    engine.load([first, second])
+    assert engine.picture(300, [(1, 299), (2, 299)]) == [first, second]
+    assert engine.begin(first)
+    engine.forget(1, (first.id,))
+    assert engine._last_confirmed == {2: 300}
+    assert engine._ready_again == {second.id}
+    assert engine._sending == set()
+    engine.finish(first, STAMP)
+    assert not engine.begin(first)
+    assert engine.picture(301, [(2, 299)]) == [second]
+    engine.forget(None, (second.id,))
+    assert engine._last_confirmed == {}
+    assert engine.picture(302, []) == []
+
+
+def test_remind_on_person_saved_reminders_follow_creation_order_with_items(tmp_path):
+    from zen_glasses.memory.store import MemoryStore
+    from zen_glasses.reminders.engine import ReminderEngine
+
+    with MemoryStore(tmp_path) as store:
+        item = store.add_entity("Torch", "item")
+        person = store.add_entity("Fern", "person")
+        first = store.create_reminder(person.id, "Ask about the notes")
+        second = store.create_reminder(item.id, "Pick it up")
+        engine = ReminderEngine(0)
+        engine.load(store.list_reminders("pending"))
+
+        assert engine.picture(0.99, [(item.id, 0), (person.id, 0)]) == []
+        assert engine.picture(1, [(item.id, 0), (person.id, 0)]) == [first, second]
+        assert engine.begin(first)
+        engine.finish(first, STAMP)
+        assert engine.picture(2, [(item.id, 0), (person.id, 0)]) == [second]

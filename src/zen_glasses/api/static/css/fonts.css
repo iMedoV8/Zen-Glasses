@@ -1,0 +1,31 @@
+/* Barlow Semi Condensed, served by the brain itself (no outside files).
+   From the official Google Fonts repository (ofl/barlowsemicondensed), checked against its checksums.
+   Licence: SIL Open Font License 1.1, in /fonts/OFL.txt (kept in the repository next to the files). */
+@font-face {
+  font-family: "Barlow Semi Condensed";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/BarlowSemiCondensed-Regular.ttf") format("truetype");
+}
+@font-face {
+  font-family: "Barlow Semi Condensed";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("/fonts/BarlowSemiCondensed-Medium.ttf") format("truetype");
+}
+@font-face {
+  font-family: "Barlow Semi Condensed";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/fonts/BarlowSemiCondensed-SemiBold.ttf") format("truetype");
+}
+@font-face {
+  font-family: "Barlow Semi Condensed";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/fonts/BarlowSemiCondensed-Bold.ttf") format("truetype");
+}

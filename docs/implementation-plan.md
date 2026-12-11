@@ -2119,7 +2119,7 @@ You build **the brain**: the program on the laptop that receives the phone's pic
 **Your three golden rules:**
 1. **Never block the live view.** Slow work (files, models, the internet) never stops pictures from flowing; if the brain is busy, it skips a frame.
 2. **A wrong name is worse than no name.** Below the threshold, say "not sure".
-3. **Strangers stay "unknown"** (only faces the wearer names are learned), and "forget" removes every trace.
+3. **Strangers stay "unknown"** (only faces the wearer names are learned), and "forget" deletes what [Decision 22](design.md#decisions) lists.
 
 ### Phase 3.1: Quick tests "Cloud provider", "Voice fallback" and "Live speed" (no code)
 
@@ -2209,7 +2209,7 @@ assert parse("Where are my keys?") == ("where_last_seen", {"name": "keys"})
 
 **Done when:**
 - [ ] Three quick test notes merged with measured numbers
-- [ ] The team lead has chosen the provider; the "Cloud" row in AGENTS.md is updated
+- [x] The team lead has chosen the provider; the "Cloud" row in AGENTS.md is updated
 
 **Rules it touches:** cloud on request; secrets never in git; provider terms read before the first request; speed target "4 or more frames per second".
 
@@ -2559,11 +2559,11 @@ def collect_examples(crops, embedder, min_side: int = 64, min_sharpness: float =
 
 ### Phase 3.5: Reminders and forget (code, tasks 305 and 306, second review)
 
-**Goal:** a reminder attached to an item pops up when that exact item is seen; "forget" deletes every trace of something, and a test proves it.
+**Goal:** a reminder attached to an item pops up when that exact item is seen; "forget" deletes what [Decision 22](design.md#decisions) lists, and a test proves it.
 
 **New ideas:**
-- **Trigger:** what makes a reminder fire: seeing a certain item (now) or person (Phase 3.6).
-- **Deletion report:** after "forget", a count of what was deleted (fingerprints, sightings, snapshots, reminders), shown to the user.
+- **Trigger:** the item or person whose recognition makes the reminder fire.
+- **Deletion report:** after "forget", how many records and files were deleted, and any files left. For a person, it also says what may remain.
 
 **You need first:** Phase 3.4.
 
@@ -2573,7 +2573,7 @@ def collect_examples(crops, embedder, min_side: int = 64, min_sharpness: float =
 
 **Ask Claude Code** (task 306, short name `forget`, **second review**):
 
-> Forget (`forget-by-name`, `forget-delete-all`): in one transaction, delete the entity, its examples, its fingerprints in the gallery, its sightings, its snapshot files and its reminders, then return a deletion report; the label disappears from the next frame; `DELETE /api/entities/{id}?confirm=true` and `POST /api/admin/forget-everything` with its two confirmations. A test proves nothing about the forgotten entity remains anywhere: database, gallery and files.
+> Forget (`forget-by-name`, `forget-delete-all`), following Decision 22: save all the database changes in one transaction, delete the files, then return a report. Older pictures, teaching and reminders must not bring the entity back. The label disappears from the next detection result. Use `DELETE /api/entities/{id}?confirm=true` and `POST /api/admin/forget-everything?confirm=true` (the page asks twice). One full test checks the database, files, live results, a model switch and a restart.
 
 **Code to start from.** A reminder fires once, after the trigger is seen for 1 second. This is only a starting point: it leaves out the rules in `remind-fire` for when the second starts and for repeating reminders (5 minutes out of view):
 
@@ -2592,45 +2592,11 @@ def fire_reminders(reminders: list, entity_id: int, seen_for_seconds: float) -> 
     return fired
 ```
 
-Forget, in one transaction, then the files:
+**Forget is built (task 306).** The real code replaces the first sketch, which missed close-ups, reminders already in memory and late work. Read it in this order:
 
-```python
-from pathlib import Path
-
-
-def forget(conn, entity_id: int, snapshot_dir: Path, gallery) -> dict:
-    files = [
-        r["snapshot_path"]
-        for r in conn.execute("SELECT snapshot_path FROM sighting WHERE entity_id = ?", (entity_id,))
-    ]
-    with conn:  # one transaction: everything is deleted, or nothing is
-        counts = {
-            "sightings": conn.execute("DELETE FROM sighting WHERE entity_id = ?", (entity_id,)).rowcount,
-            "reminders": conn.execute(
-                "DELETE FROM reminder WHERE trigger_entity_id = ?", (entity_id,)
-            ).rowcount,
-            "entity": conn.execute("DELETE FROM entity WHERE id = ?", (entity_id,)).rowcount,
-        }
-    gallery.remove(entity_id)  # gone from the very next frame
-    for name in files:
-        (snapshot_dir / name).unlink(missing_ok=True)
-    counts["files"] = len(files)
-    return counts
-```
-
-The test that proves nothing is left:
-
-```python
-def test_forget_delete_all(tmp_path):
-    conn = connect(str(tmp_path / "zen.db"))
-    entity_id = make_entity_with_everything(conn, tmp_path)  # sightings, reminders, examples, snapshot files
-    forget(conn, entity_id, tmp_path, Gallery(dim=128))
-    for table, column in [("sighting", "entity_id"), ("reminder", "trigger_entity_id"), ("entity", "id")]:
-        assert (
-            conn.execute(f"SELECT COUNT(*) FROM {table} WHERE {column} = ?", (entity_id,)).fetchone()[0] == 0
-        )
-    assert list(tmp_path.glob("*.jpg")) == []
-```
+1. `MemoryStore.forget` in `memory/store.py` saves all the database changes in one transaction. For a person, it also removes the picture from every other item's or person's sighting that lists them.
+2. `LiveForget` in `api/live_forget.py` stops older pictures, teaching and reminders from bringing the entity back. It deletes the files after the database save, without blocking the live view.
+3. `test_forget_delete_all` in `tests/api/test_live_forget.py` forgets an item, a made-up person and everything. It checks the database, files, live results, a model switch and a restart.
 
 **If you know Spring Boot:** `with conn:` is `@Transactional`: it commits at the end and rolls back if anything fails. `unlink(missing_ok=True)` is `Files.deleteIfExists`.
 
@@ -2639,22 +2605,25 @@ def test_forget_delete_all(tmp_path):
 - [ ] "Refill me" on one bottle fires only for that bottle, 5 times out of 5
 - [ ] The forget test passes
 
-**Rules it touches:** "forget means forget"; speed target `speed-reminder`.
+**Rules it touches:** forget (Decision 22); speed target `speed-reminder`.
 
 ### Phase 3.6: Faces (code, task 307, second review)
 
 **Goal:** the glasses can learn a person when the wearer names them, show their name, fire person reminders and answer "who did I see today?"; strangers always stay "unknown".
 
 **New ideas:**
-- **Face detection vs face recognition:** detection finds *where* faces are (YuNet); recognition says *whose* face it is by comparing face fingerprints (SFace). Both are pretrained models from OpenCV, not trained by us.
-- **Learning on naming:** "this is Dr. X" learns the face straight away; there is no consent step ([Decision 18](design.md#decisions)).
+- **Face detection vs face recognition.** YuNet `2026may` finds faces. SFace `2021dec` makes a
+  128-number fingerprint the brain compares with the ones it has learned. Both are pretrained
+  OpenCV models. We did not train them.
+- **Learning on naming.** The wearer names one person and teaching starts without another
+  confirmation. It needs 10 clear pictures of the same face within 10 seconds. [Decision 18](design.md#decisions)
 - **Stranger:** anyone not enrolled. Never named, and nothing is stored about them; they may only appear in the background of a snapshot ([Decision 19](design.md#decisions)) or of a teaching close-up ([Decision 20](design.md#decisions)).
 
 **You need first:** Phase 3.5.
 
 **Ask Claude Code** (task 307, short name `faces`, **second review**):
 
-> Faces (`faces-name-if-sure`, `faces-learn-on-naming`, `faces-strangers-unknown`, `faces-who-today`, `remind-on-person`): YuNet and SFace from the OpenCV model zoo (official source, checksums recorded); person enrolment when the wearer names a face (`name_this` with `type: person`, no consent step), following `docs/system.md`; names only above the face threshold; strangers stay "unknown" and nothing about them is stored; person reminders; `GET /api/people/seen`; forget works for people too. Tests use synthetic images, never real faces.
+> Faces (`faces-name-if-sure`, `faces-learn-on-naming`, `faces-strangers-unknown`, `faces-who-today`, `remind-on-person`): YuNet and SFace from the OpenCV model zoo (official source, checksums recorded); person enrolment when the wearer names a face (`name_this` with `type: person`, no consent step), following `docs/system.md`; names only above the face threshold; strangers stay "unknown" and nothing about them is stored; person reminders; `GET /api/people/seen`; forget works for people too (Decision 22: list everyone recognised in each snapshot). Tests use synthetic images, never real faces.
 
 **Steps:**
 1. Test with teammates.
@@ -2665,7 +2634,7 @@ def test_forget_delete_all(tmp_path):
 ```python
 import cv2
 
-detector = cv2.FaceDetectorYN.create("artifacts/yunet/face_detection_yunet_2023mar.onnx", "", (640, 480))
+detector = cv2.FaceDetectorYN.create("artifacts/yunet/face_detection_yunet_2026may.onnx", "", (640, 480))
 recognizer = cv2.FaceRecognizerSF.create("artifacts/sface/face_recognition_sface_2021dec.onnx", "")
 
 
@@ -2690,11 +2659,39 @@ else:
 
 **If you know Spring Boot:** `person_gallery.best_match` is like a repository lookup that returns an empty `Optional` when nothing is close enough.
 
+**Built and tested with fake models**
+
+- Face models load in a separate step. The app checks both files in the git-ignored
+  `artifacts/` folder against pinned sizes and SHA-256 checksums before OpenCV opens them.
+  The app never downloads them. OpenCV 5's engine needs YuNet `2026may` for pictures of
+  different sizes. This project uses OpenCV 5.1.0, so the example above now uses `2026may`.
+- The brain teaches one person through `POST /api/enrolments` with `type: "person"`.
+  Teaching saves fingerprints and creates no face close-up. Live recognition checks at most
+  the 5 largest faces and names a person after 3 matching pictures in a row at or above the
+  cutoff. An unknown face makes no sighting or saved fingerprint of its own.
+  [Requests and live messages](system.md#3-how-the-pages-talk-to-the-brain)
+- Named people can have sightings and reminders. `GET /api/people/seen` answers who was seen.
+  Forget removes a person from the database and live recognition, and deletes their own
+  pictures and any saved pictures that list them. Tests cover teaching in progress during forget.
+  Uploaded videos only look for items.
+
+**Live checks**
+
+- One person agreed to be checked with the laptop camera. Teaching and in-memory forget worked.
+  The person was named in 92% to 99% of one-face pictures across front, side, dim and far
+  conditions. Median face work took about 8 ms per picture with one face. [Face live check](quick-tests/face-live-check.md)
+- The separate laptop item check measured a median of about 65 ms per picture when the item
+  detector ran, with an item model and faces active. [Item live check](quick-tests/item-live-check.md)
+- Still to test live: someone who was never taught, two people at once, 5 faces, and the full
+  app path with the headset phone camera, including its whole-pipeline speed with faces.
+  A speed comparison with faces off and on is still pending. Keep `face_threshold` at 0.363
+  until someone who was never taught has been tested.
+
 **Done when:**
 - [ ] Task merged after the second review
-- [ ] A named teammate is recognised; a stranger is not; forget removes the teammate completely
+- [ ] A named teammate is recognised; a stranger is not; forget deletes the teammate's data and the pictures where they were recognised, and says what may remain
 
-**Rules it touches:** strangers never named; forget means forget; face fingerprints never leave the laptop.
+**Rules it touches:** strangers never named; forget (Decision 22); face fingerprints never leave the laptop.
 
 ### Phase 3.7: The voice assistant and "ask about what I see" (code, tasks 308 and 309, second review)
 
@@ -2706,6 +2703,7 @@ else:
 - **Prompt injection:** text (spoken, or written on a sign in view) that tries to trick the AI into doing something else. Our defence: AI output is only ever *data*; it can only pick from our fixed commands, and deleting needs a confirmation.
 - **Shrinking and metadata:** before a picture goes to the cloud, it is shrunk to at most 1024 pixels and hidden information (*metadata*, such as location) is removed. Faces are not blurred ([Decision 13](design.md#decisions)).
 - **Memory as context:** for "where are my keys?" or "who did I see today?", the brain looks up the matching sightings itself and sends only those (with their snapshots) to the language model, which writes the answer.
+  Task 308 sends only the asked-about names and local dates or times; snapshots wait for Decision 19, question 1.
 - **Timeout and rate limit:** give up after 8 seconds; at most one ask every 3 seconds.
 
 **You need first:** Phase 3.6; the provider chosen in Phase 3.1; the voice command set (Phase 2.5).
@@ -2716,6 +2714,15 @@ else:
 **Ask Claude Code** (task 308, short name `voice-assistant`, **second review**):
 
 > The voice assistant in `src/zen_glasses/assistant/` following `docs/system.md` §3.3 and Decision 13 (cloud on request): cloud speech to text with faster-whisper on the laptop as the backup (5 seconds, then the backup), audio on the laptop deleted right after, even on failure (`voice-speech-to-text`); the fixed command list with argument checks, the cloud language model given the command text and the command list, 5 seconds per step, and a "yes" before any deletion (`voice-fixed-commands`); memory questions answered by the language model from the matching sightings and snapshots only, with a fixed local answer when the cloud is off (`ask-memory-context`); then the simple fixed-phrase rules (`voice-fallback-parser`); typing always works and replies are shown and spoken (`voice-push-to-talk`); the API key only from `.env` (`privacy-nothing-in-git`); `speed-command`. Endpoints `POST /api/assistant/chat` and `POST /api/assistant/voice`. Tests use a fake cloud provider, never a real model.
+
+**Task 308 status (2 December 2026):**
+
+- **Built.** The brain has typed chat, voice upload, a saved cloud switch and live messages. The fixed command list, word rules, deletion confirmation and local memory replies work without a provider. See [the assistant interfaces and limits](system.md#33-the-fixed-command-list).
+- **Build and test setup.** The team lead approved starting before the provider choice and the voice command set. Both can wait while the team builds and runs the fake tests.
+- **Tested with fakes.** Tests use a fake cloud, a fake laptop speech model and generated audio. They cover command selection and fallback, memory data limits, key handling, upload limits, and audio cleanup after success, failure or cancellation. Each of the 17 deliberately broken safety checks caused a test to fail.
+- **T017 done (3 December 2026).** The team lead chose Groq. The adapter is tested with mocked HTTP requests, and [the cloud provider quick test](quick-tests/cloud-provider.md) Part 2 got 10 of 10 typed and 10 of 10 spoken commands right.
+- **T018 done (3 December 2026).** faster-whisper "small" is downloaded with pinned hashes. The [live voice check](quick-tests/voice-live-check.md) met `speed-command` with the cloud (0.94 s) but missed it with the cloud off (1.81 s against 1.5 s), and it found and fixed a decoder bug. Safari M4A/MP4 recordings have yet to be checked.
+- **Task 206 pending.** The recorded command set and scorer will measure recognition. The current tests use the demo phrases and written examples.
 
 **Ask Claude Code** (task 309, short name `ask-about-view`, **second review**):
 
@@ -2934,6 +2941,8 @@ You build what people **see**: the headset page on the phone, the audience page 
 
 ### Phase 4.1: Quick test "Phone streaming" and a rough headset (no code)
 
+> **Changed on 2026-12-01:** there is no throwaway test page. Skip steps 6 and 7 and the test page code below. Steps 1–5 (the certificate) and step 8 (the rough headset) still apply. Task 403's phone check (T012 in its [tasks](../specs/403-headset-page/tasks.md)) uses the real headset page for the checks in steps 7 and 9–11. **It has not been done yet.**
+
 **Goal:** we know the iPhone can stream its camera to the laptop from inside the VR box as a Home Screen web app, at what speed, and how warm it gets ([Decision 17](design.md#decisions)).
 
 **New ideas:**
@@ -3120,302 +3129,16 @@ These choices come from the open-source CardboardXR project and Google's Cardboa
 1. Start the brain (`make brain` after task 301). It serves the pages at `https://<laptop-ip>:8000/headset` and so on.
 2. On the iPhone, open the headset page in Safari, add it to the Home Screen, open it from the icon, pair it with the brain, and check cards appear on the fake (later real) detections.
 
-**Code to start from.** The brain serves the pages from one folder:
+**Read the real code.** It replaces the first examples, which had mistakes in how they served files, sent pictures, moved cards, handled head turns and reconnected. Paths are under `src/zen_glasses/api/`. Read it in this order:
 
-```python
-from pathlib import Path
+1. `pages.py`: the fixed list of public files. A web address never becomes a file path. Do not use `StaticFiles` at `/`, because it would serve every file in the folder.
+2. `static/headset/manifest.webmanifest`: the Home Screen app. `"scope": "/"` keeps `/pair` inside the app.
+3. `static/js/api.js` and `static/js/live.js`: requests with the token, and one live connection (`/ws/glasses` for the headset) that reconnects and ignores old ones. After a lost connection, the page waits 1 second before each new try.
+4. `static/headset/camera.js`: the camera, with one picture waiting at a time. A timer that runs every 250 ms would send only 2 pictures a second if each answer took 260 ms. Instead, the next picture waits for an answer or an error, and for at least 250 ms since the last send.
+5. `static/headset/maths.js` and `cards.js`: the layout, the One Euro filter (which makes cards steadier; Casiez, Roussel and Vogel, 2012) and the cards. Each track keeps its card, so the card can glide. After a fast turn, cards return only with the answer to a picture taken **after** the turn.
+6. `static/headset/headset.js`: joins the parts, and handles Start, Stop and every message. Text is always shown with `textContent`.
 
-from fastapi.staticfiles import StaticFiles
-
-STATIC = Path(__file__).parent / "static"
-# /headset/ serves static/headset/index.html
-app.mount("/", StaticFiles(directory=STATIC, html=True), name="pages")
-```
-
-The headset page's head, so it opens as a Home Screen web app with no browser bars:
-
-```html
-<!-- src/zen_glasses/api/static/headset/index.html -->
-<!doctype html>
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<meta name="apple-mobile-web-app-capable" content="yes" />
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-<link rel="manifest" href="manifest.webmanifest" />
-<link rel="stylesheet" href="/css/glass.css" />
-<main id="view"></main>
-<script type="module" src="headset.js"></script>
-```
-
-```json
-{ "name": "Zen Glasses", "start_url": "/headset/", "display": "standalone", "background_color": "#000000" }
-```
-
-The live message shapes, copied from [system §3.2](system.md#32-live-messages-websocket) as JSDoc, so editors check them:
-
-```js
-// static/js/messages.js
-/**
- * @typedef {object} Detection
- * @property {number} track_id
- * @property {number | null} entity_id
- * @property {string | null} label
- * @property {"person" | "item"} type
- * @property {number} confidence
- * @property {"confirmed" | "unsure" | "unknown"} state
- * @property {[number, number, number, number]} box  x1, y1, x2, y2, scaled 0–1
- */
-
-/**
- * One message from the brain. `type` says which: "detections", "reminder", "enrolment",
- * "assistant", "cloud" (state "sending" | "idle" | "unavailable") or "error".
- * @typedef {{type: string} & Record<string, any>} ServerMessage
- */
-export {};
-```
-
-Sending pictures with one in flight:
-
-```js
-// static/js/stream.js
-/** @param {HTMLVideoElement} video @param {WebSocket} socket @returns {() => void} stop */
-export function startStreaming(video, socket) {
-  const canvas = document.createElement("canvas");
-  let frameId = 0;
-  let waiting = false;
-
-  const onMessage = (event) => {
-    if (JSON.parse(event.data).type === "detections") waiting = false; // answer arrived: next picture may go
-  };
-  socket.addEventListener("message", onMessage);
-
-  const timer = setInterval(() => {
-    if (waiting || socket.readyState !== WebSocket.OPEN || !video.videoWidth) return;
-    canvas.width = 640;
-    canvas.height = Math.round((640 * video.videoHeight) / video.videoWidth);
-    canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
-    const jpeg_b64 = canvas.toDataURL("image/jpeg", 0.7).split(",")[1];
-    waiting = true;
-    socket.send(JSON.stringify({ type: "frame", frame_id: ++frameId, ts: Date.now(), jpeg_b64 }));
-  }, 250); // at most 4 a second
-
-  return () => {
-    clearInterval(timer);
-    socket.removeEventListener("message", onMessage);
-  };
-}
-```
-
-A glass card:
-
-```js
-// static/js/glass-card.js
-/** @param {string} label @param {[number, number, number, number]} box */
-export function glassCard(label, box) {
-  const [x1, y1, x2] = box;
-  const card = document.createElement("div");
-  card.className = "glass-card";
-  card.textContent = label; // textContent, never innerHTML: a label can't inject code
-  Object.assign(card.style, {
-    position: "absolute",
-    left: `${((x1 + x2) / 2) * 100}%`,
-    top: `${y1 * 100}%`,
-    transform: "translate(-50%, -110%)",
-  });
-  return card;
-}
-```
-
-Where each eye's picture goes, the eye spacing, and the one-view test mode:
-
-```js
-// static/js/eyes.js (Decision 15: like a Cardboard viewer)
-const GAP_KEY = "zen.eyeGapPx";
-
-/** The gap between the two pictures' centres, in screen pixels. @param {number} screenWidth */
-export function loadEyeGap(screenWidth) {
-  try {
-    const saved = Number(localStorage.getItem(GAP_KEY));
-    if (saved > 0) return saved;
-  } catch {
-    // storage blocked: use the starting value
-  }
-  return Math.round(screenWidth * 0.4); // about 60 mm on a phone about 150 mm wide
-}
-
-/** @param {number} px */
-export function saveEyeGap(px) {
-  try {
-    localStorage.setItem(GAP_KEY, String(Math.round(px)));
-  } catch {
-    // storage blocked: the slider still works until the page reloads
-  }
-}
-
-/** `/headset/?mono=1`: one full-screen view, for testing in the hand or with the laptop webcam. */
-export function isMono() {
-  return new URLSearchParams(window.location.search).get("mono") === "1";
-}
-
-/** Where each eye's picture sits: its centre and width, in screen pixels. */
-export function eyeLayout() {
-  const w = window.innerWidth;
-  if (isMono()) return [{ centreX: w / 2, width: w }];
-  const gap = loadEyeGap(w);
-  const width = Math.min(gap, w * 0.4) * 0.95; // about true size, never overlapping the other eye
-  return [{ centreX: w / 2 - gap / 2, width }, { centreX: w / 2 + gap / 2, width }];
-}
-```
-
-The stereo view: the same picture twice, each centred on its lens, with a centre dot:
-
-```js
-// static/headset/headset.js (the important part)
-import { glassCard } from "/js/glass-card.js";
-import { eyeLayout } from "/js/eyes.js";
-import { headIsTurning } from "/js/head-motion.js";
-
-const view = document.getElementById("view");
-const eyes = eyeLayout().map((eye) => {
-  const box = document.createElement("div");
-  Object.assign(box.style, {
-    position: "absolute", top: "50%", left: `${eye.centreX}px`, width: `${eye.width}px`,
-    transform: "translate(-50%, -50%)",
-  });
-  const video = Object.assign(document.createElement("video"), { autoplay: true, playsInline: true, muted: true });
-  video.style.cssText = "width: 100%; display: block";
-  const cards = document.createElement("div");
-  const dot = Object.assign(document.createElement("div"), { className: "centre-dot" });
-  box.append(video, dot, cards);
-  view.append(box);
-  return { video, cards };
-});
-
-/** Show the camera stream in both eyes. @param {MediaStream} stream */
-export function showStream(stream) {
-  for (const eye of eyes) eye.video.srcObject = stream;
-}
-
-/** Redraw the cards in both eyes. @param {import("/js/messages.js").Detection[]} items */
-export function showDetections(items) {
-  const shown = headIsTurning() ? [] : items.filter((d) => d.label); // a card in the wrong place is a wrong label
-  for (const eye of eyes) eye.cards.replaceChildren(...shown.map((d) => glassCard(d.label, d.box)));
-}
-```
-
-```css
-/* static/css/glass.css, next to .glass-card */
-.centre-dot {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: rgb(255 255 255 / 0.8);
-  transform: translate(-50%, -50%);
-}
-.glass-card {
-  transition: left 200ms linear, top 200ms linear; /* glide between answers instead of jumping */
-}
-```
-
-The set-up screen shows the same cross in both eyes and a slider; the wearer moves it, looking through the box, until the two crosses merge into one, then saves with `saveEyeGap`.
-
-Steady cards: a One Euro filter per box edge, so a still card stops shaking:
-
-```js
-// static/js/one-euro.js (Casiez, Roussel and Vogel, 2012)
-export class OneEuro {
-  // Tune in the box: with beta = 0, lower minCutoff until still cards stop shaking;
-  // then raise beta until moving cards stop lagging behind.
-  constructor(minCutoff = 1.0, beta = 0.5, speedCutoff = 1.0) {
-    Object.assign(this, { minCutoff, beta, speedCutoff, value: null, speed: 0, lastMs: 0 });
-  }
-
-  /** @param {number} x @param {number} nowMs */
-  filter(x, nowMs) {
-    if (this.value === null) {
-      this.value = x;
-      this.lastMs = nowMs;
-      return x;
-    }
-    const dt = (nowMs - this.lastMs) / 1000;
-    if (dt <= 0) return this.value;
-    this.lastMs = nowMs;
-    this.speed += alpha(this.speedCutoff, dt) * ((x - this.value) / dt - this.speed);
-    const cutoff = this.minCutoff + this.beta * Math.abs(this.speed);
-    this.value += alpha(cutoff, dt) * (x - this.value);
-    return this.value;
-  }
-}
-
-function alpha(cutoffHz, dt) {
-  const tau = 1 / (2 * Math.PI * cutoffHz);
-  return 1 / (1 + tau / dt);
-}
-
-const filters = new Map(); // track id -> four OneEuro filters, one per box edge
-
-/** Smooth one tracked thing's box (x1, y1, x2, y2 as fractions of the picture). */
-export function smoothBox(trackId, box, nowMs) {
-  if (!filters.has(trackId)) filters.set(trackId, box.map(() => new OneEuro()));
-  const edges = filters.get(trackId);
-  return box.map((v, i) => edges[i].filter(v, nowMs));
-}
-
-/** Forget a thing that left the view, so its next appearance starts fresh. */
-export function dropTrack(trackId) {
-  filters.delete(trackId);
-}
-```
-
-Hiding cards while the head turns fast:
-
-```js
-// static/js/head-motion.js (screen-cards-steady)
-const FAST_DEG_PER_S = 60; // tune in the box
-const HOLD_MS = 400; // about one answer's round trip: the next answer shows the new place
-let lastFastMs = -Infinity;
-
-/** Call from a tap (the set-up screen's Start button): iPhone only asks for permission after a tap. */
-export async function watchHeadTurns() {
-  if (DeviceMotionEvent.requestPermission && (await DeviceMotionEvent.requestPermission()) !== "granted") return;
-  window.addEventListener("devicemotion", (event) => {
-    const r = event.rotationRate;
-    if (!r) return;
-    const speed = Math.hypot(r.alpha ?? 0, r.beta ?? 0, r.gamma ?? 0); // degrees per second
-    if (speed > FAST_DEG_PER_S) lastFastMs = performance.now();
-  });
-}
-
-export function headIsTurning() {
-  return performance.now() - lastFastMs < HOLD_MS;
-}
-```
-
-If the motion sensor is refused, cards simply stay on: the smoothing still works, and the set-up screen says the sensor is off.
-
-Keeping the screen awake, and reconnecting by itself:
-
-```js
-// static/js/connect.js
-export async function keepAwake() {
-  try {
-    await navigator.wakeLock.request("screen");
-  } catch {
-    // not supported or refused: the setup guide says to turn off auto-lock
-  }
-}
-
-/** @param {string} path e.g. "/ws/headset?token=…" (same address as the page) */
-export function connect(path, onMessage, attempt = 0) {
-  const socket = new WebSocket(`wss://${location.host}${path}`);
-  socket.onopen = () => (attempt = 0);
-  socket.onmessage = (event) => onMessage(JSON.parse(event.data));
-  socket.onclose = () => setTimeout(() => connect(path, onMessage, attempt + 1), Math.min(1000 * 2 ** attempt, 5000));
-  return socket;
-}
-```
+The eye spacing is 60 mm for now. Task 403's step T011 adds the setting.
 
 **If you know Spring Boot:**
 - Serving `static/` from FastAPI is like Spring Boot serving `src/main/resources/static/`: the files go out as they are.
@@ -3589,7 +3312,7 @@ The pages come from the brain itself, so every request uses a path like `/api/..
 
 **Ask Claude Code** (task 406, short name `memory-page`):
 
-> The memory page `/memory` following the approved stills and `docs/system.md` §5.3 (`screen-memory-page`, `video-last-seen`, `forget-by-name`, `remind-on-item`): the list of items and people with their last sightings and snapshots; reminders with edit and delete; video upload and its results; forget with a clear confirmation step and the deletion report afterwards.
+> The memory page `/memory` following the approved stills and `docs/system.md` §5.3 (`screen-memory-page`, `video-last-seen`, `forget-by-name`, `remind-on-item`): the list of items and people with their last sightings and snapshots; reminders with edit and delete; video upload and its results; forget with a clear question first (the counts and, for a person, what may remain; asked twice for everything) and the report afterwards.
 
 **Steps, final headset:**
 1. If the cover cannot stay open, cut the camera opening as in [the headset build appendix](#a1-building-the-headset) (mark the spot with the phone's flashlight first; line the edge with black tape).
@@ -3635,10 +3358,20 @@ export function forgetButton(el, id, name, token) {
     Object.assign(document.createElement("button"), { textContent: text, onclick: onClick, style });
   const say = (text) => Object.assign(document.createElement("p"), { textContent: text }); // never innerHTML
 
-  const ask = () => {
+  const ask = async () => {
+    // Without confirm=true, the brain deletes nothing. It answers 409 with the counts and notice.
+    const preview = await fetch(`/api/entities/${id}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } });
+    const { error } = await preview.json();
+    if (preview.status !== 409) {
+      el.replaceChildren(say(error.message)); // for example, it was already forgotten
+      return;
+    }
+    const { counts, notice } = error.details;
     const dialog = Object.assign(document.createElement("div"), { role: "dialog" });
     dialog.append(
       say(`Delete everything about ${name}? This can't be undone.`),
+      say(`${counts.sightings} sightings, ${counts.reminders} reminders and ${counts.files} files.`),
+      say(notice ?? ""),
       button("Delete", forget, "background: crimson; color: white"),
       button("Cancel", () => el.replaceChildren(button("Forget", ask))),
     );
@@ -3650,8 +3383,16 @@ export function forgetButton(el, id, name, token) {
       method: "DELETE",
       headers: { Authorization: `Bearer ${token}` },
     });
-    const counts = await response.json();
-    el.replaceChildren(say(`Deleted ${counts.sightings} sightings, ${counts.reminders} reminders and ${counts.files} files.`));
+    const result = await response.json();
+    if (!response.ok) {
+      el.replaceChildren(say(`Forget did not finish: ${result.error.message}`));
+      return;
+    }
+    const { counts, files, notice } = result;
+    el.replaceChildren(
+      say(`Deleted ${counts.sightings} sightings, ${counts.reminders} reminders and ${files.deleted} files. Files left: ${files.left}.`),
+      say(notice ?? ""),
+    );
   }
 
   el.replaceChildren(button("Forget", ask));

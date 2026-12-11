@@ -12,3 +12,19 @@ Tests come before the code they check; each is shown failing first.
 - [x] T008 Tests, then the routes and live messages: token, every error, answers while a save is held up, shutdown waits for a save, nothing private in logs (FR-002, FR-006).
 - [x] T009 Documents: `docs/system.md` (§3.1 shapes, §3.2 statuses, §4 tables and files) and `docs/README.md` (how to teach an item).
 - [x] T010 Gate: `make check`, `make smoke`, `make security`.
+
+## Follow-up: teach well (2026-12-04)
+
+- [x] T011 Tests, then pause and re-find: a gap with a new track number continues after 2 matching pictures; a lookalike is never used; two possible boxes give the `two_items` hint.
+- [x] T012 Tests, then timing for items only: steady progress goes past 10 seconds and finishes; 30 seconds without a close-up fails; the 3-minute cap fails; face teaching is unchanged.
+- [x] T013 Tests, then different views and hints: an almost identical close-up is skipped with `same_view`; small and blurry give their hints; the hint is sent only when it changes.
+- [x] T014 Tests, then cancel: the phrase and the service; a late picture after cancel saves nothing.
+- [x] T015 Teaching log line with counts only; `docs/system.md` §3.2 `hint`; `docs/requirements.md` `teach-no-retraining`.
+
+## Follow-up: steady live view (2026-12-04)
+
+- [x] T016 Tests, then prepare detector words in the background and swap them in one step. Reuse the text model and cached words. Pause the teaching idle clock while preparing.
+- [x] T017 Tests, then bound socket writes, send heartbeats and include the frame ID and retry delay in busy replies.
+- [x] T018 Tests, then pause item teaching across a short reconnect, reject old frames and replay the latest versioned status.
+- [x] T019 Tests, then recover from a short miss, check identity after longer gaps or crossings, check sharpness on replay crops and log counts and frame times.
+- [x] T020 Tests, then add cancel aliases, keep delete confirmation precedence and cancel the original attempt without waiting for the voice turn.

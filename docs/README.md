@@ -48,7 +48,7 @@ The instructor cares most about **training and training techniques**, so the tra
 | **Voice assistant** | "Remind me to ask Omar about the deadline" | A cloud service turns speech into text (the laptop does it when offline); a cloud AI picks the command; simple rules are the backup. Typing always works |
 | **Ask about what I see** | "What is this?", "Read this sign", "Translate this menu" | A cloud AI that understands pictures. One picture per question |
 | **Did I do it today?** | "Did I take my medicine?" → "Seen held up close at 08:14" | Rule: the item was held close to the camera for 2 seconds or more |
-| **Forget** | "Forget Omar" → every trace deleted | The memory database |
+| **Forget** | "Forget Omar" → his saved data and the pictures where he was recognised are deleted | The memory database |
 | **Video search** | Upload a walk-through video and ask where something was | Our model on the video |
 
 **Cut:** hand tracking (too fragile, and not about training).
@@ -112,25 +112,42 @@ Laptop browser (/memory page) ◀── items, people, timeline, reminders, forg
 | Training | PyTorch, timm, DINOv3-small, Optuna | PyTorch trains models; timm gives ready-made ones; Optuna tunes settings |
 | Seeing | YOLO-World, OpenCV YuNet + SFace | A ready-made object detector; ready-made face models |
 | Voice | Cloud speech-to-text, faster-whisper, a cloud language model, simple rules | Speech to text in the cloud, with the laptop as the backup; the cloud AI picks commands; the rules are the backup |
-| Cloud | Cloud speech-to-text, language model and vision model, free tiers | Used only on request; Gemini or Groq, chosen by a quick test |
+| Cloud | Cloud speech-to-text, language model and vision model, free tiers | Used only on request. The team lead chose Groq. |
 | Laptop app | FastAPI, WebSockets, SQLite | A web server; a live connection to the phone; a small database file |
 | Pages | Plain HTML, CSS and JavaScript served by the brain; Streamlit for experiments | The pages need no build step; the iPhone opens the headset page as a Home Screen web app; Streamlit is a quick app for trying experiments |
 | Quality | ruff, pytest, gitleaks, GitHub Actions | Style checks, tests, a secret scanner, automatic checks on every pull request |
 
-Still open: **which cloud company** (quick test "Cloud provider": Gemini or Groq). The backbone is DINOv3-small ([Decision 2](design.md#decisions)); quick test "Backbone" still compares it with DINOv2-small. Training runs in Kaggle or Colab notebooks or on the Legion laptop. Amazon SageMaker (paid) runs the rung 4 check and rungs 5 and 6; the rung 4 check and rung 5's five searches have run there ([Decision 11](design.md#decisions); [plan](../specs/119-sagemaker-training/plan.md)).
+The team lead chose **Groq** on 3 December 2026 (quick test "Cloud provider"). The backbone is DINOv3-small ([Decision 2](design.md#decisions)); quick test "Backbone" still compares it with DINOv2-small. Training runs in Kaggle or Colab notebooks or on the Legion laptop. Amazon SageMaker (paid) runs the rung 4 check and rungs 5 and 6; the rung 4 check and rung 5's five searches have run there ([Decision 11](design.md#decisions); [plan](../specs/119-sagemaker-training/plan.md)).
 
 ## Starting the brain
 
 1. Install mkcert with `brew install mkcert` on macOS or `choco install mkcert` on Windows.
 2. From the repository root, run `mkcert -install` and create a `certs/` folder.
-3. Run this command with your laptop's local network address in place of `<laptop-ip>`.
+3. Run this command with your laptop's local network address in place of `<laptop-ip>`. On a Mac that will use an iPhone hotspot, also include the Mac's local name from `scutil --get LocalHostName` with `.local` appended.
 
    ```sh
    mkcert -cert-file certs/brain.pem -key-file certs/brain-key.pem <laptop-ip> localhost 127.0.0.1
    ```
 
-4. Run `make brain` and open `https://<laptop-ip>:8000/api/health`.
-5. To pair, send the six-digit code printed in the terminal to `POST /api/pair` as JSON, for example `{"code":"123456"}`.
+4. Run `make brain` and open `https://<laptop-ip>:8443/api/health`.
+5. To pair, open `https://localhost:8443` on the laptop and scan its QR code with the phone: the phone pairs by itself and opens the headset view. Or open `https://<laptop-ip>:8443/pair` on the phone, type the six-digit code shown on the laptop (it is also in the terminal) and press **Pair**. If the address has an allowed `next` page (`/headset/`, `/audience/` or `/memory/`), the browser goes there; otherwise it opens the headset view. A phone must trust the certificate first ([steps 4 and 5 of Phase 4.1](implementation-plan.md#phase-41-quick-test-phone-streaming-and-a-rough-headset-no-code)). After 5 wrong codes in a row, wait 60 seconds and use the new code from the terminal. Restarting the brain ends every pairing, so pair again with its new code. Without a browser, send `{"code":"123456"}` (with your code) to `POST /api/pair`.
+6. For the headset page, open `https://<laptop-ip>:8443/headset/` in Safari on the iPhone and choose *Share → Add to Home Screen*. Open it from the new icon, pair again if it asks, and press **Start** before putting the phone in the box. To test it in your hand or with a laptop webcam, open `/headset/?mono=1`. **Do not use reminders with this page yet.** The brain marks them as sent, but the page cannot show them until task 404. This page has not been tested on a real iPhone yet.
+
+### Start in one click
+
+After `make setup` and the mkcert steps above, double-click **Start Zen Glasses.command** in Finder.
+Or run `uv run python scripts/start.py` from the repository root. When the laptop page opens,
+scan its QR code with your iPhone on the same Wi-Fi. Press Ctrl+C in the terminal to stop.
+
+To let the Mac join a saved iPhone hotspot when it has no local network address, add a file
+named `.env.hotspot` in the project folder with `ZEN_HOTSPOT_SSID="Your iPhone hotspot name"`.
+Use the name shown in the Mac's Wi-Fi menu. macOS handles the password. If the Mac changes
+addresses, the QR code uses its local name when the certificate covers that name. For manual
+pairing, open the phone link the terminal prints and type the code on the laptop page.
+
+- `--fake` uses example detections without loading models.
+- `--check` runs `make check`.
+- `--no-browser` prints the laptop address so you can open it yourself.
 
 Real detections use local files. The brain checks their checksums and never downloads them. `/api/health` shows
 which models are ready, and the terminal says why one is not.
@@ -156,8 +173,10 @@ For page work without weights or packages, run `ZEN_DETECTIONS=fake make brain`.
 2. Send `{"name":"My charger","type":"item"}` to `POST /api/enrolments` with the pairing token.
    Add `"kind":"phone charger"` to tell the detector what to look for. If you have a track ID
    from the latest picture, add `track_id` to pick that box.
-3. Keep the same item in view and turn it slowly. Keep lookalikes away. The brain needs
-   10 large, sharp close-ups within 10 seconds of the first processed picture.
+3. Keep the same item on the centre dot and turn it slowly. Keep lookalikes away. The brain
+   needs 10 large, sharp close-ups from different views. It waits while the item is out of
+   view, shows a hint when a picture is skipped, and gives up after 30 seconds without a new
+   close-up or 3 minutes in total. Say "cancel teaching" to stop.
 4. Check `GET /api/enrolments/{id}` with the same token. Once it says `learned`, the name appears
    on the third matching picture in a row. Use `"add_to_existing":true` to add more examples.
 
@@ -453,7 +472,7 @@ Shares have a Wilson 95% interval, which treats the tries as independent. With t
 
 ## 8. Rules everyone follows
 
-- **Privacy:** only people you named are recognised; strangers stay "unknown" (they may appear in the background of a saved snapshot, [Decision 19](design.md#decisions), or of an item's teaching close-up, [Decision 20](design.md#decisions)); "forget" deletes everything; the cloud gets command audio and text, one picture per ask and matching memory records, only when you speak or ask; the live stream never leaves the laptop; the API key (the password for the cloud service) lives in a `.env` file, never in git; no face, voice, recording or dataset is ever put in git.
+- **Privacy:** only people you named are recognised; strangers stay "unknown" (they may appear in the background of a saved snapshot, [Decision 19](design.md#decisions), or of an item's teaching close-up, [Decision 20](design.md#decisions)); "forget" deletes what [Decision 22](design.md#decisions) lists and says what may remain; the cloud gets command audio and text, one picture per ask and matching memory records, only when you speak or ask; the live stream never leaves the laptop; the API key (the password for the cloud service) lives in a `.env` file, never in git; no face, voice, recording or dataset is ever put in git.
 - **Honest experiments:** fixed data splits; test data used once; every number can be reproduced (config file, seed, code version); always say what is pretrained and what we trained; report failures too.
 - **A wrong name is worse than no name:** when unsure, the glasses say "not sure".
 - **Write plain:** short sentences, names instead of codes, every new term explained.

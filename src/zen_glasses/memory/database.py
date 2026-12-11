@@ -85,6 +85,45 @@ MIGRATIONS = (
         """,
         "CREATE INDEX reminder_by_entity ON reminder (entity_id)",
     ),
+    (
+        "CREATE TABLE entity_counter (last_id INTEGER NOT NULL)",
+        "INSERT INTO entity_counter SELECT COALESCE(MAX(id), 0) FROM entity",
+        # Record direct inserts too, even if that row is deleted before the store adds an entity.
+        """
+        CREATE TRIGGER remember_entity_id AFTER INSERT ON entity
+        BEGIN
+            UPDATE entity_counter SET last_id = MAX(last_id, NEW.id);
+        END
+        """,
+    ),
+    (
+        """
+        CREATE TABLE video_job (
+            id TEXT PRIMARY KEY CHECK (length(id) = 32),
+            session_id INTEGER REFERENCES capture_session (id) ON DELETE SET NULL,
+            file_name TEXT NOT NULL,
+            status TEXT NOT NULL CHECK (status IN ('queued', 'done', 'failed')),
+            created_at TEXT NOT NULL
+        )
+        """,
+    ),
+    (
+        """
+        CREATE TABLE face_example (
+            id INTEGER PRIMARY KEY,
+            entity_id INTEGER NOT NULL REFERENCES entity (id) ON DELETE CASCADE,
+            model_key TEXT NOT NULL CHECK (length(model_key) > 0),
+            fingerprint BLOB NOT NULL CHECK (length(fingerprint) = 512),
+            created_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX face_example_by_entity ON face_example (entity_id)",
+    ),
+    (
+        "CREATE TABLE app_setting (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+        "CREATE TABLE command_log (id INTEGER PRIMARY KEY, at TEXT NOT NULL, command TEXT, path TEXT, "
+        "ok INTEGER NOT NULL)",
+    ),
 )
 VERSION_ONE_COLUMNS = {
     "entity": "id name name_key type kind detector_prompt lookalike_group",
@@ -100,7 +139,27 @@ VERSION_THREE_COLUMNS = {
     **VERSION_TWO_COLUMNS,
     "reminder": "id entity_id text status repeat created_at delivered_at revision",
 }
-COLUMNS_BY_VERSION = ({}, VERSION_ONE_COLUMNS, VERSION_TWO_COLUMNS, VERSION_THREE_COLUMNS)
+VERSION_FOUR_COLUMNS = {**VERSION_THREE_COLUMNS, "entity_counter": "last_id"}
+VERSION_FIVE_COLUMNS = {**VERSION_FOUR_COLUMNS, "video_job": "id session_id file_name status created_at"}
+VERSION_SIX_COLUMNS = {
+    **VERSION_FIVE_COLUMNS,
+    "face_example": "id entity_id model_key fingerprint created_at",
+}
+VERSION_SEVEN_COLUMNS = {
+    **VERSION_SIX_COLUMNS,
+    "app_setting": "key value",
+    "command_log": "id at command path ok",
+}
+COLUMNS_BY_VERSION = (
+    {},
+    VERSION_ONE_COLUMNS,
+    VERSION_TWO_COLUMNS,
+    VERSION_THREE_COLUMNS,
+    VERSION_FOUR_COLUMNS,
+    VERSION_FIVE_COLUMNS,
+    VERSION_SIX_COLUMNS,
+    VERSION_SEVEN_COLUMNS,
+)
 
 
 class MemoryStartError(RuntimeError):

@@ -45,3 +45,32 @@ The wearer names an object in view. The brain follows that one object for up to 
 ## Out of scope
 
 People (307), voice (308), forget (306), and the pages (tasks 402–406). Forget must also remove close-ups, fingerprints and unused detector words. It must also make sure that a deleted item's ID is never used again, because SQLite can reuse the highest ID, and an old message or a save still running could then be about the wrong item.
+
+## Follow-up: teach well (team lead, 2026-12-04)
+
+**Why.** In the first live test on the iPhone in the VR box, teaching started and then stopped after about 5 seconds. The detector loses an object for a moment while it is turned, and the old rules failed teaching on the fourth missed picture (under 1 second at 4 pictures a second) or when the object came back with a new track number. The team lead decided that **time does not matter; teaching well does**. The wearer may take longer and show the object from several sides.
+
+These rules replace scenario 2's gap rules and scenario 5's time limit, for **items only**. Teaching a person (task 307) keeps its rules.
+
+1. **A gap pauses, it does not fail.** When the object is not seen, the count waits. When a box of the taught kind comes back near where the object was last seen, or on the centre dot, it is checked against the close-ups already collected (fingerprints, in memory). It must match on 2 pictures in a row before teaching continues, even with a new track number. A box that does not match is never used. If two boxes could be the object, the count waits and the wearer hears "Put just that item back on the dot."
+2. **Progress keeps it going.** Teaching continues while good close-ups keep arriving. It fails after **30 seconds without a new close-up**, or after **3 minutes** in total. The numbers are starting values and have not been measured.
+3. **Different views.** A close-up whose fingerprint is almost the same as one already kept is skipped. Each skipped picture has a reason, and the wearer sees and hears a short hint when the reason changes: too small → "Hold it closer", blurry → "Hold it still", same view → "Turn it a little", not found → "Put it back on the dot".
+4. **Cancel.** "Cancel teaching" or "stop teaching" ends the attempt. Nothing is saved, even if a picture arrives late.
+5. **Live message.** The `enrolment` message gains an optional `hint` (`too_small`, `blurry`, `same_view`, `lost`, `two_items`), sent only when it changes.
+6. **Teaching log.** At the end of each attempt the brain prints one line with counts only: pictures seen, close-ups kept, pictures skipped for each reason, the longest gap and how it ended. Never names, kinds, pictures or fingerprints (FR-006).
+
+Privacy is unchanged: skipped pictures and fingerprints stay in memory, and only the 10 kept close-ups are saved, on success (Decision 20). Failing or cancelling saves nothing.
+
+## Follow-up: steady live view (team lead, 2026-12-04)
+
+Covers [`teach-start` and `teach-no-retraining`](../../docs/requirements.md#3-teach-a-new-item),
+[`voice-fixed-commands`](../../docs/requirements.md#6-voice-assistant),
+[`speed-4-fps`](../../docs/requirements.md#14-speed-targets) and
+[`reliable-demo-twice`](../../docs/requirements.md#15-privacy-security-and-reliability).
+
+1. The detector keeps answering with its current words while a background worker prepares new ones. It loads the text model once and reuses each word's fingerprint. Teaching shows `preparing` ("Getting ready…") while it waits. This wait does not use the idle limit.
+2. The headset gets a heartbeat every second and a frame ID on each frame reply. A busy reply tells it when to retry. Each socket has a bounded writer and closes if a write stalls for five seconds.
+3. Item teaching pauses for up to ten seconds after disconnect, within the three-minute limit. Old connections cannot add examples. The next connection gets the latest versioned teaching status, including a result from the last thirty seconds. Face teaching keeps its disconnect rule.
+4. A clear same-track return within 0.6 seconds can continue if the boxes overlap. Other returns need two identity matches using the model chosen at the start, the kept views, and the first two views as a trusted reference. The winner must lead the other candidate by at least 0.05.
+5. Check sharpness at the crop's original size. Keep sharp plain objects and reject motion blur. The teaching log counts why pictures were skipped and records median and maximum frame times.
+6. "Cancel this teaching", "stop this teaching", "cancel teaching", "stop teaching" and "stop learning" cancel the item attempt the command started with. "Cancel" and "stop" work during collection or preparation with no pending delete. Cancel does not wait behind a slow voice turn.

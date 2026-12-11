@@ -202,8 +202,8 @@ Zen Glasses (CS366 course project) would like to do one or both of these:
 Please know that:
 - your voice recordings for the test set stay on the team's laptops;
 - when the wearer asks the glasses a question about what they see, one picture may be sent to a cloud AI service without blurring; this is shown on screen while it happens;
-- you can ask any of us to delete your data at any time ("forget"), and it will be deleted within 24 hours;
-- your face data is deleted at the latest when the course ends: ____ (date);
+- I can ask for my data to be deleted at any time. The team deletes its recordings of me within 24 hours. In the app, "forget" deletes what it saved about me and pictures where it recognised me. I may remain in pictures where it did not: snapshots until the first brain start after 7 days, and teaching close-ups until their item is forgotten;
+- my face data is deleted at the latest when the course ends: ____ (date);
 - taking part is voluntary and does not affect any grade.
 
 Is that OK?
@@ -218,7 +218,7 @@ If they say no, or do not answer, do not record them.
 | SOP | Laptops / training machine. During SageMaker training, only training and validation pictures, in private S3, after the team lead approves that upload | May be kept. S3 copies: when the work is finished and the downloads are checked |
 | CORe50, PODS, room backgrounds | Laptops / training machine. During SageMaker training, only CORe50's 7 training sessions and its check session, and the filtered backgrounds, in private S3, after the team lead approves that upload | May be kept for the course. S3 copies: when the work is finished and the downloads are checked. Never redistributed |
 | Headset clips, voice audio | One laptop each, disk encryption on, never uploaded | Voice: right after the voice evaluation. Clips: at course end |
-| The brain's memory (`data/` on the demo laptop) | Never uploaded | 7-day keep (teaching close-ups are kept until forgotten, [Decision 20](design.md#decisions)); "forget" on request; everything at course end |
+| The brain's memory (`data/` on the demo laptop) | Never uploaded | 7-day keep (teaching close-ups are kept until forgotten, [Decision 20](design.md#decisions)); "forget" on request ([Decision 22](design.md#decisions)); everything at course end |
 | Face enrolments | The demo laptop | On "forget"; at course end at the latest |
 | Splits, configs, results | Git | — (no personal data) |
 | Model weights | `runs/`, `artifacts/` (not in git) | Checksums recorded |

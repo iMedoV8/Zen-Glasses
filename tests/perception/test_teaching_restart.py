@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 import numpy as np
 import pytest
-from test_teaching import MID, begin
+from test_teaching import MID, begin, set_view
 
 from zen_glasses.memory.store import MemoryStore
 
@@ -17,7 +17,11 @@ def test_reliable_demo_twice_teaching_restores_current_fingerprints(
     pipeline, detector = teaching_pipeline
     detector.boxes = [("bottle", MID)]
     begin(pipeline, "bottle")
-    examples = [pipeline.process(sharp_picture).teaching.example for _ in range(2)]
+    examples = []
+    for view in range(2):
+        set_view(pipeline, view)
+        examples.append(pipeline.process(sharp_picture).teaching.example)
+    set_view(pipeline, 0)
     trained = pipeline.models["trained"]
     frozen = pipeline.models["untrained"]
     old_key = trained.model_key

@@ -1,4 +1,4 @@
-"""Paired REST requests for item reminders."""
+"""Paired REST requests for item and person reminders."""
 
 from dataclasses import asdict
 from typing import Annotated, Self
@@ -79,9 +79,9 @@ async def create_reminder(request: CreateReminder, reminders: Service):
     try:
         row = await reminders.create(request.entity_id, request.text, request.repeat)
     except ValueError as exc:
-        raise HTTPException(422, "Choose an item for the reminder.") from exc
+        raise HTTPException(422, "Check the reminder fields.") from exc
     if row is None:
-        raise HTTPException(404, "No item has that ID.")
+        raise HTTPException(404, "No item or person has that ID.")
     return _public(row)
 
 

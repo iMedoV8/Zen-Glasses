@@ -9,11 +9,12 @@ import os
 import re
 import stat
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, date, datetime
+from errno import EEXIST, ENOTEMPTY
 from io import BytesIO
 from pathlib import Path
-from typing import BinaryIO
+from typing import BinaryIO, Literal
 from uuid import uuid4
 
 import numpy as np
@@ -75,13 +76,24 @@ class _Pictures:
         return f"{self.directory}/{group}/{name}"
 
     def delete(self, relative: str) -> None:
+        try:
+            self._delete_file(self._path(relative))
+        except FileNotFoundError:
+            pass
+
+    def _path(self, relative: str) -> Path:
         root, group, name = relative.split("/")
         if root != self.directory or not self.valid_file(name):
             raise ValueError("Invalid picture path.")
+        return self._folder(group) / name
+
+    def file_state(self, relative: str) -> Literal["file", "missing", "left"]:
         try:
-            self._delete_file(self._folder(group) / name)
+            return "file" if _is_plain_file(self._path(relative)) else "left"
         except FileNotFoundError:
-            pass
+            return "missing"
+        except (OSError, ValueError):
+            return "left"
 
     @staticmethod
     def _delete_file(path: Path) -> None:
@@ -116,21 +128,40 @@ class _Pictures:
         ):
             return None
 
-    def remove_unreferenced(self, kept: set[str]) -> None:
+    def _removal_error(self, exc: OSError) -> None:
+        # The next start tries again. Never log the file name.
+        label = "Snapshot" if self.directory == "snapshots" else "Close-up"
+        logger.error("%s removal failed: %s", label, type(exc).__name__)
+
+    def _children(self, folder: Path) -> Iterator[Path]:
+        try:
+            if not _is_link(folder) and folder.is_dir():
+                yield from folder.iterdir()
+        except OSError as exc:
+            self._removal_error(exc)
+
+    def remove_unreferenced(self, kept: set[str], *, kept_folders: set[str] | None = None) -> None:
         """Delete generated files that no row names. Leave everything else alone."""
-        if not self._root.is_dir() or _is_link(self._root):
-            return
-        for folder in self._root.iterdir():
-            if self.valid_folder(folder.name) and folder.is_dir() and not _is_link(folder):
-                for path in folder.iterdir():
+        for folder in self._children(self._root):
+            if not self.valid_folder(folder.name):
+                continue
+            try:
+                if _is_link(folder) or not folder.is_dir():
+                    continue
+                for path in self._children(folder):
                     generated = self.valid_file(path.name.removesuffix(".tmp"))
                     if generated and f"{self.directory}/{folder.name}/{path.name}" not in kept:
                         try:
                             self._delete_file(path)
                         except OSError as exc:
-                            # The next start tries again. Never log the file name.
-                            label = "Snapshot" if self.directory == "snapshots" else "Close-up"
-                            logger.error("%s removal failed: %s", label, type(exc).__name__)
+                            self._removal_error(exc)
+                if kept_folders is not None and folder.name not in kept_folders:
+                    folder.rmdir()
+            except FileNotFoundError:
+                pass
+            except OSError as exc:
+                if exc.errno not in {EEXIST, ENOTEMPTY}:
+                    self._removal_error(exc)
 
 
 class Snapshots(_Pictures):

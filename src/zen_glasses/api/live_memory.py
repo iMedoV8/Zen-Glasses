@@ -15,6 +15,7 @@ from zen_glasses.memory.store import MemoryStore, NewSession, SeenItem
 
 logger = logging.getLogger(__name__)
 Result = TypeVar("Result")
+PERSON_SIGHTING_MODEL = "sface"
 
 
 @dataclass
@@ -33,6 +34,7 @@ class LiveMemory:
         # The executor runs in order. Its last submitted job represents all work still waiting.
         self._job: Future | None = None
         self._closing = False
+        self._session: LiveSession | None = None  # Owned by the memory worker.
 
     def save_after_send(
         self,
@@ -43,21 +45,26 @@ class LiveMemory:
         model: str,
         seen_at: datetime,
     ) -> None:
-        items = tuple(
-            SeenItem(item.entity_id, item.confidence, tuple(item.box))
+        sightings = tuple(
+            (
+                SeenItem(item.entity_id, item.confidence, tuple(item.box)),
+                PERSON_SIGHTING_MODEL if item.type == "person" else model,
+            )
             for item in detections.items
-            if item.state == "confirmed" and item.type == "item" and item.entity_id is not None
+            if item.state == "confirmed" and item.entity_id is not None
         )
-        if not items:
+        if not sightings:
             return
         with self._lock:
             if self._closing or (self._job is not None and not self._job.done()):
                 return
             session.scheduled = True
-            self._job = self._executor.submit(self._save, session, device, picture, items, model, seen_at)
+            self._job = self._executor.submit(self._save, session, device, picture, sightings, seen_at)
 
-    def _save(self, session, device, picture, items, model, seen_at) -> None:
-        for item in items:
+    def _save(self, session, device, picture, sightings, seen_at) -> None:
+        # Forget uses this list to find every saved picture that showed the person.
+        others = tuple(item for item, _ in sightings)
+        for item, model in sightings:
             try:
                 sighting = self.store.save_sighting(
                     item,
@@ -67,10 +74,11 @@ class LiveMemory:
                     if session.id is not None
                     else NewSession(device, "headset", session.started_at),
                     model=model,
-                    others=items,
+                    others=others,
                 )
                 if sighting is not None:
                     session.id = sighting.session_id
+                    self._session = session
             except Exception as exc:
                 logger.error("Memory save failed: %s", type(exc).__name__)
 
@@ -83,6 +91,10 @@ class LiveMemory:
     def save_enrolment(self, write: Callable[[], int]) -> Future[int]:
         return self.submit(write)
 
+    def clear_deleted_session(self, session_ids: tuple[int, ...]) -> None:
+        if self._session is not None and self._session.id in session_ids:
+            self._session.id = None
+
     def submit(self, write: Callable[[], Result]) -> Future[Result]:
         with self._lock:
             if self._closing:
@@ -92,6 +104,8 @@ class LiveMemory:
             return job
 
     def _end_session(self, session: LiveSession, ended_at: datetime) -> None:
+        if self._session is session:
+            self._session = None
         if session.id is not None:
             try:
                 self.store.end_session(session.id, ended_at)
