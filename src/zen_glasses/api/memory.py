@@ -35,8 +35,12 @@ def _require_store(request: Request) -> MemoryStore:
 Store = Annotated[MemoryStore, Depends(_require_store)]
 
 
-def _sighting_json(sighting: Sighting) -> dict:
+def _snapshot_url(sighting: Sighting) -> str | None:
     path = sighting.snapshot_path
+    return None if path.startswith("removed/") else f"/api/{path}"
+
+
+def _sighting_json(sighting: Sighting) -> dict:
     return {
         "id": sighting.id,
         "entity_id": sighting.entity_id,
@@ -44,7 +48,7 @@ def _sighting_json(sighting: Sighting) -> dict:
         "seen_at": utc_text(sighting.seen_at),
         "confidence": sighting.confidence,
         "box": list(sighting.box),
-        "snapshot_url": None if path.startswith("removed/") else f"/api/{path}",
+        "snapshot_url": _snapshot_url(sighting),
         "other_entity_ids": list(sighting.other_entity_ids),
         "model": sighting.model,
         "video_offset": sighting.video_offset,
@@ -61,6 +65,30 @@ def _query_time(value: str | None) -> datetime | None:
         return parsed.astimezone(UTC)
     except (ValueError, OverflowError):
         raise HTTPException(422, "Use a date and time with a time zone for since and until.") from None
+
+
+@router.get("/api/entities")
+def list_entities(
+    store: Store, entity_type: Annotated[Literal["item", "person"] | None, Query(alias="type")] = None
+):
+    entities = []
+    for entity in store.list_entities(entity_type):
+        sighting = store.last_sighting(entity.id)
+        latest = None
+        if sighting is not None:
+            latest = {"seen_at": utc_text(sighting.seen_at)}
+            if entity.type == "item" and store.has_snapshot(sighting.snapshot_path):
+                latest["snapshot_url"] = _snapshot_url(sighting)
+        entities.append(
+            {
+                "id": entity.id,
+                "kind": entity.type,
+                "name": entity.name,
+                "item_kind": entity.kind if entity.type == "item" else None,
+                "last_seen": latest,
+            }
+        )
+    return {"entities": entities}
 
 
 @router.get("/api/entities/{entity_id}/last-seen")

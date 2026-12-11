@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="same-origin">
+  <title>Zen Glasses · Memory</title>
+  <link rel="stylesheet" href="/css/fonts.css">
+  <link rel="stylesheet" href="/memory/memory.css">
+  <script type="module" src="/memory/memory.js"></script>
+</head>
+<body class="memory">
+  <header class="mm-bar">
+    <p class="mm-wordmark">Zen Glasses</p>
+    <p class="mm-where">Memory</p>
+    <p class="mm-local">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="10" rx="1.5"/><path d="M7 17h6"/></svg>
+      Kept on this laptop
+    </p>
+    <a class="mm-back" href="/audience/">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12 5l-5 5 5 5"/></svg>
+      Mission control
+    </a>
+    <button type="button" class="mm-forget-all" data-forget-all>Forget everything</button>
+  </header>
+
+  <main class="mm-grid">
+    <section class="mm-main" aria-labelledby="mm-things">
+      <div class="mm-head">
+        <h1 id="mm-things">Your things</h1>
+        <p class="mm-count" data-item-count></p>
+      </div>
+      <p class="mm-note">“Last seen” is when the glasses last recognised it, not where it is now.</p>
+      <ul class="mm-items" data-items aria-busy="true"></ul>
+      <div class="mm-empty" data-items-empty hidden>
+        <p class="mm-empty-title">Nothing taught yet</p>
+        <p>Hold an item in front of the glasses and say “this is my bottle”. It appears here after a few pictures.</p>
+      </div>
+
+      <div class="mm-head mm-head-people">
+        <h2 id="mm-people">People</h2>
+        <p class="mm-count" data-person-count></p>
+      </div>
+      <ul class="mm-people" data-people aria-labelledby="mm-people"></ul>
+      <div class="mm-empty" data-people-empty hidden>
+        <p class="mm-empty-title">No one named yet</p>
+        <p>Say “this is Dr. X” while looking at them. Anyone never named stays unknown and is not saved.</p>
+      </div>
+    </section>
+
+    <aside class="mm-side">
+      <section class="mm-panel" aria-labelledby="mm-reminders">
+        <h2 id="mm-reminders">Reminders</h2>
+        <ul class="mm-reminders" data-reminders></ul>
+        <p class="mm-muted" data-reminders-empty hidden>No reminders yet.</p>
+
+        <form class="mm-form" data-reminder-form>
+          <h3>New reminder</h3>
+          <label for="mm-for">When I see</label>
+          <select id="mm-for" name="entity_id" required data-reminder-for></select>
+          <label for="mm-text">Remind me to</label>
+          <input id="mm-text" name="text" maxlength="200" autocomplete="off" required placeholder="take my medicine">
+          <label class="mm-check">
+            <input type="checkbox" name="repeat">
+            <span>Every time, not just once</span>
+          </label>
+          <button type="submit" class="mm-primary">Add reminder</button>
+          <p class="mm-form-error" data-reminder-error role="alert" hidden></p>
+        </form>
+      </section>
+
+      <section class="mm-panel mm-rules" aria-labelledby="mm-rules">
+        <h2 id="mm-rules">What forget deletes</h2>
+        <ul>
+          <li>Its fingerprints, sightings, reminders and saved pictures.</li>
+          <li>For a person: every picture where the app recognised them.</li>
+          <li>They may still be in pictures where the app did not recognise them. Those snapshots are deleted at the first brain start after 7 days.</li>
+        </ul>
+      </section>
+    </aside>
+  </main>
+
+  <template id="mm-item">
+    <li class="mm-item" data-entity>
+      <div class="mm-shot">
+        <img data-snapshot alt="" loading="lazy" hidden>
+        <span class="mm-shot-empty" data-snapshot-empty>No picture yet</span>
+      </div>
+      <div class="mm-item-body">
+        <p class="mm-name"><strong data-name></strong> <span class="mm-kind" data-kind></span></p>
+        <p class="mm-seen" data-last-seen></p>
+      </div>
+      <button type="button" class="mm-forget" data-forget>Forget</button>
+    </li>
+  </template>
+
+  <template id="mm-person">
+    <li class="mm-person" data-entity>
+      <span class="mm-initial" data-initial aria-hidden="true"></span>
+      <div>
+        <p class="mm-name"><strong data-name></strong></p>
+        <p class="mm-seen" data-last-seen></p>
+      </div>
+      <button type="button" class="mm-forget" data-forget>Forget</button>
+    </li>
+  </template>
+
+  <template id="mm-reminder">
+    <li class="mm-reminder" data-reminder>
+      <div>
+        <p class="mm-reminder-text" data-reminder-text></p>
+        <p class="mm-seen"><span data-reminder-entity></span> · <span data-reminder-repeat></span></p>
+      </div>
+      <button type="button" class="mm-icon" data-reminder-delete aria-label="Delete reminder">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15"/></svg>
+      </button>
+    </li>
+  </template>
+
+  <dialog class="mm-dialog" data-forget-dialog aria-labelledby="mm-forget-title">
+    <form method="dialog">
+      <h2 id="mm-forget-title">Forget <span data-forget-name></span>?</h2>
+      <p data-forget-what></p>
+      <ul class="mm-counts" data-forget-counts></ul>
+      <p class="mm-muted" data-forget-remains></p>
+      <p class="mm-muted">This cannot be undone.</p>
+      <div class="mm-actions">
+        <button type="submit" value="cancel" class="mm-secondary" data-forget-cancel autofocus>Keep</button>
+        <button type="submit" value="forget" class="mm-danger" data-forget-confirm>Forget</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="mm-dialog" data-forget-all-dialog aria-labelledby="mm-forget-all-title">
+    <form method="dialog">
+      <h2 id="mm-forget-all-title">Forget everything?</h2>
+      <p>Every item, person, sighting, reminder and saved picture is deleted from this laptop. Items and people must be taught again.</p>
+      <label for="mm-yes">Type <strong>yes</strong> to confirm</label>
+      <input id="mm-yes" autocomplete="off" spellcheck="false" data-forget-all-input>
+      <div class="mm-actions">
+        <button type="submit" value="cancel" class="mm-secondary" autofocus>Keep everything</button>
+        <button type="submit" value="forget" class="mm-danger" data-forget-all-confirm disabled>Forget everything</button>
+      </div>
+    </form>
+  </dialog>
+
+  <p class="mm-toast" role="status" aria-live="polite" data-status hidden></p>
+</body>
+</html>

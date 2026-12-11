@@ -40,6 +40,10 @@ PAGE_FILES = {
     "/audience/": (STATIC / "audience/index.html", "text/html"),
     "/audience/audience.css": (STATIC / "audience/audience.css", "text/css"),
     "/audience/audience.js": (STATIC / "audience/audience.js", "text/javascript"),
+    "/memory": (STATIC / "memory/index.html", "text/html"),
+    "/memory/": (STATIC / "memory/index.html", "text/html"),
+    "/memory/memory.css": (STATIC / "memory/memory.css", "text/css"),
+    "/memory/memory.js": (STATIC / "memory/memory.js", "text/javascript"),
 }
 
 router = APIRouter()

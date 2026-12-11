@@ -368,6 +368,13 @@ class MemoryStore:
             row = self._db.execute("SELECT * FROM entity WHERE id = ?", (entity_id,)).fetchone()
         return self._entity(row)
 
+    def list_entities(self, entity_type: str | None = None) -> list[Entity]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT * FROM entity WHERE ? IS NULL OR type = ? ORDER BY id", (entity_type, entity_type)
+            ).fetchall()
+        return [self._entity(row) for row in rows]
+
     def get_entity_by_name(self, name: str) -> Entity | None:
         with self._lock:
             return self._get_by_name(name)
@@ -1152,6 +1159,9 @@ class MemoryStore:
         with self._lock:
             rows = self._db.execute(query, (*parameters, limit)).fetchall()
             return [self._sighting(row) for row in rows]
+
+    def has_snapshot(self, path: str) -> bool:
+        return self._snapshots.file_state(path) == "file"
 
     def read_snapshot(self, day: str, file: str) -> bytes | None:
         if not self._snapshots.valid_date(day) or not self._snapshots.valid_file(file):
