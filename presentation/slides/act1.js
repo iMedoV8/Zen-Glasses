@@ -429,7 +429,8 @@ function barRow(n, s, prev, m, prevM, us, training){
     <span class="ldelta">${d == null ? '' : `<em class="${d >= 0 ? 'up' : 'down'}">${d >= 0 ? '+' : '−'}${Math.abs(d).toFixed(3)}</em>`}${m ? (dm == null ? '<em class="mv base">base</em>' : `<em class="mv ${dm >= 0 ? 'up' : 'down'}">${dm >= 0 ? '+' : '−'}${Math.abs(dm).toFixed(3)}</em>`) : ''}</span>
   </div>`;
 }
-def('ladder', {
+/* The ladder, twice: a greyed-out map before rung 0 ("where we are going") and the full recap after rung 8. */
+function ladderSlide(id, map){ def(id, {
   dim: .85,
   html: () => {
     const sc = n => score(n, 'sop_v1/val');
@@ -445,7 +446,21 @@ def('ladder', {
     const best = [...Array(9).keys()].map(n => [n, sc(n)]).filter(x => x[1]).sort((a, b) => b[1].value - a[1].value)[0];
     const bestM = [...Array(9).keys()].map(n => [n, mv(n)]).filter(x => x[1]).sort((a, b) => b[1].value - a[1].value)[0];
     const m6 = mv(6), m7 = mv(7), m8 = mv(8);
+    if (map) return `<div class="tilt"><div class="cap glass">
+      <div class="kicker">The plan</div>
+      <h2>Nine rungs, one technique each</h2>
+      <p>Each rung changes one thing and is compared with the rung before, on the same products. The next nine slides take them one at a time.</p>
+      <div class="tag"><i></i>Rungs 0–5: learn to tell catalogue products apart</div>
+      <div class="tag live"><i></i>Rungs 6–8: also find an item after it has moved</div>
+    </div></div>
+    <div class="depth"><div class="chart glass lchart lmap">
+      <h3>Where we are going</h3>
+      <p class="sub">The scores fill in on each rung's slide; the full chart comes back at the end.</p>
+      <div class="lrows">${rows.reverse().join('')}</div>
+      <div class="laxis"><span></span><span></span><span class="ltrack">${TICKS.map(v => `<b style="left:${axp(v)}%">${v.toFixed(1)}</b>`).join('')}</span><span></span><span></span></div>
+    </div></div>`;
     return `<div class="tilt"><div class="cap glass">
+      <div class="kicker">Recap</div>
       <h2>The training ladder</h2>
       <p>All nine rungs together. Each adds one technique, scored on unseen SOP products and — for moved items — CORe50 rooms.</p>
       ${best ? `<div class="tag sure"><i></i>Best on SOP catalogue: rung ${best[0]}, ${best[1].value.toFixed(3)}</div>` : ''}
@@ -462,6 +477,15 @@ def('ladder', {
   },
   build(t, h){
     const bars = [...h.qa('.lrow')].reverse();
+    if (map) {
+      t.call(() => h.ro([['rungs', '0 to 8'], ['compared on', 'the same products'], ['metric', 'Recall@1, validation'], ['test sets', 'opened once, at the end']]), null, 0);
+      h.capIn(t, h.q('.cap')); h.roShow(t, .6);
+      t.fromTo(h.q('.chart'), {opacity: 0, y: 30, scale: .96, filter: 'blur(12px)'}, {opacity: 1, y: 0, scale: 1, filter: 'blur(0px)', duration: 1.1}, .35)
+       .set([...h.qa('.lval b'), ...h.qa('.ldelta em'), ...h.qa('.lci')], {opacity: 0}, 0)
+       .fromTo(bars, {opacity: 0, x: -14}, {opacity: 1, x: 0, duration: .5, stagger: .08}, .7)
+       .fromTo([...h.qa('.lbar'), ...h.qa('.ldot')], {opacity: 0}, {opacity: .22, duration: .6, stagger: .03}, 1.2);
+      return;
+    }
     t.call(() => h.ro([['metric', 'Recall@1'], ['searches', '5,896 SOP · 2,965 moved'], ['rungs measured', `${h.qa('.lrow:not(.empty)').length} of 9`], ['source', 'results/*.csv']]), null, 0);
     h.capIn(t, h.q('.cap')); h.roShow(t, .6);
     t.fromTo(h.q('.chart'), {opacity: 0, y: 30, scale: .96, filter: 'blur(12px)'}, {opacity: 1, y: 0, scale: 1, filter: 'blur(0px)', duration: 1.1}, .35)
@@ -492,5 +516,8 @@ def('ladder', {
     });
   }
 });
+}
+ladderSlide('ladderMap', true);
+ladderSlide('ladder', false);
 
 })();

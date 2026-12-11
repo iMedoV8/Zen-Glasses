@@ -10,6 +10,8 @@ import re
 import sys
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[2]
 SUMMARY_FIELDS = {"rung", "test_set", "metric", "value", "ci_low", "ci_high", "run", "trained_by", "queries"}
 VALIDATION_METRICS = ("recall_at_1", "recall_at_5")
@@ -35,6 +37,22 @@ DETAIL_FIELDS = {
 }
 DETAIL_FILE = re.compile(r"rung(\d)_(?!log\.csv$)\w+\.csv$")
 LOG_FILE = re.compile(r"rung(\d)_log\.csv$")
+# The config each rung's slide quotes: the one its reported run used (the tuned one where a search ran).
+RECIPES = {
+    "0": "configs/rung0.yaml",
+    "1": "configs/rung1.yaml",
+    "2": "configs/rung2.yaml",
+    "3": "configs/rung3.yaml",
+    "4": "configs/rung4_tuned.yaml",
+    "5": "configs/rung5/triplet_tuned.yaml",
+    "6": "configs/rung6/last2_tuned.yaml",
+    "7": "configs/rung7.yaml",
+    "8": "configs/rung8.yaml",
+}
+# The other versions the rung 5 and 6 slides compare.
+VERSION_CONFIGS = ("configs/rung5/*_tuned.yaml", "configs/rung6/*_tuned.yaml")
+RUN_FIELDS = ("config", "commit", "device", "run")
+SPLIT_FOLDERS = ("sop_v1", "core50_v1", "pods_v1", "backgrounds_v1")
 
 
 def csv_rows(path, fields):
@@ -197,6 +215,56 @@ def collect_details(results):
     return details
 
 
+def collect_runs(results):
+    """Where each validation score came from: config, commit and device, keyed "rung:split"."""
+    path, found = results / "ladder_validation.csv", {}
+    if not path.is_file():
+        return {}
+    for line, row in validation_rows(path):
+        if row["metric"] == "recall_at_1":
+            found.setdefault(f"{int(row['rung'])}:{row['val_split']}", []).append((line, row))
+    return {
+        key: {
+            **{field: rows[0][1][field] for field in RUN_FIELDS if rows[0][1].get(field)},
+            "source": "results/ladder_validation.csv",
+            "row": rows[0][0],
+        }
+        for key, rows in sorted(found.items())
+        if len(rows) == 1
+    }
+
+
+def collect_configs(root):
+    """Each quoted config file, parsed as the training code reads it."""
+    paths = set(RECIPES.values())
+    for pattern in VERSION_CONFIGS:
+        paths.update(path.relative_to(root).as_posix() for path in root.glob(pattern))
+    return {path: yaml.safe_load((root / path).read_text(encoding="utf-8")) for path in sorted(paths)}
+
+
+def split_entry(folder, lines):
+    """Picture counts, plus products (SOP) or sessions and objects (CORe50)."""
+    entry = {"pictures": len(lines)}
+    if folder == "sop_v1":
+        entry["products"] = len({Path(line).stem.rsplit("_", 1)[0] for line in lines})
+    elif folder == "core50_v1":
+        entry["sessions"] = sorted({line.split("/")[0] for line in lines}, key=lambda s: int(s[1:]))
+        entry["objects"] = len({line.split("/")[1] for line in lines})
+    return entry
+
+
+def collect_splits(root):
+    splits = {}
+    for folder in SPLIT_FOLDERS:
+        for path in sorted((root / "splits" / folder).glob("*.txt")):
+            lines = path.read_text(encoding="utf-8").split()
+            splits[path.relative_to(root).as_posix()] = split_entry(folder, lines)
+        counts = root / "splits" / folder / "counts.json"
+        if counts.is_file():
+            splits[counts.relative_to(root).as_posix()] = json.loads(counts.read_text(encoding="utf-8"))
+    return splits
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--results", type=Path, default=ROOT / "results")
@@ -204,7 +272,14 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if not args.results.is_dir():
         parser.error(f"Results folder does not exist: {args.results}")
-    record = {**collect_numbers(args.results), "details": collect_details(args.results)}
+    record = {
+        **collect_numbers(args.results),
+        "details": collect_details(args.results),
+        "runs": collect_runs(args.results),
+        "recipes": RECIPES,
+        "configs": collect_configs(ROOT),
+        "splits": collect_splits(ROOT),
+    }
     numbers = json.dumps(record, indent=2, sort_keys=True, allow_nan=False)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(f"window.ZEN_NUMBERS = {numbers};\n", encoding="utf-8", newline="\n")

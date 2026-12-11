@@ -1,6 +1,6 @@
 # The Zen Glasses talk: the presentation deck
 
-> **In short.** An animated deck for the 15-minute talk on Saturday 12 December 2026. It opens offline from this folder (no internet, no server), plays its own demo replays, and shows only numbers that exist in `results/`. Press **L** on a demo slide to dive into the live app instead.
+> **In short.** An animated deck for the technical talk with the TA on Saturday 12 December 2026 (29 slides, about 31 minutes, three speakers). It opens offline from this folder (no internet, no server), plays its own demo replays, and shows only numbers that exist in `results/`. Press **L** on a demo slide to dive into the live app instead.
 
 ## Open it
 
@@ -12,10 +12,10 @@ Double-click `index.html` (Chrome is the tested browser), then press **F** for f
 | ← · click left | Previous slide (shown finished) |
 | **S** | Presenter window: notes, timer, whose turn, next slide (allow pop-ups) |
 | **N** | Notes drawer for this slide |
-| **O** | Overview of all 18 slides; click one to jump |
+| **O** | Overview of all 29 slides; click one to jump |
 | **F** | Fullscreen |
 | **R** | Replay this slide |
-| **L** | Live: dive into the lens and show `/audience` (demo slides 7–12 only) |
+| **L** | Live: dive into the lens and show `/audience` (demo slides 20–25 only) |
 | **B** | Bright room: more contrast for a washed-out projector |
 | **M** | Sound on or off (off at start) |
 | Esc | Close the notes, the overview or live mode |
@@ -32,16 +32,17 @@ Double-click `index.html` (Chrome is the tested browser), then press **F** for f
 |---|---|
 | `index.html`, `deck.css`, `deck.js` | The page, the look ("Through the Glass": plain titles over the Glass light background, glass only on photos, charts and answer cards), the engine |
 | `three/` | The 3-D layer (Three.js): `stage.js` (soft light and dust behind every slide, the dive between acts, the quality step-down), `headset.js` (the title slide), `learn.js` (Watch it learn). Without WebGL, or with `index.html?nogl`, every slide keeps its 2-D drawing |
-| `content/slides.js` | The 18 slides in order: titles, speakers, minutes, notes |
-| `slides/act1.js`, `rungs.js`, `act2.js`, `act3.js` | Each slide's picture and animation (`rungs.js`: the three ladder slides) |
+| `content/slides.js` | The 29 slides in order: titles, speakers, minutes, notes |
+| `slides/act1.js`, `tech.js`, `rungs.js`, `act2.js`, `act3.js` | Each slide's picture and animation (`tech.js`: data and splits, the model, the recipe, tuning; `rungs.js`: one slide per rung) |
 | `tools/make_rung_tables.py` | Writes `results/rung5_losses.csv` and `results/rung6_styles.csv` from the saved score files in `~/.zen-glasses` |
-| `data/numbers.js` | Made by `tools/export_numbers.py` from `results/*.csv` |
+| `data/numbers.js` | Made by `tools/export_numbers.py` from `results/*.csv`, the rung configs in `configs/` and the split lists in `splits/` |
+| `data/model.js` | Made by `tools/model_facts.py` from the model code (patch size, blocks, heads, parameter counts; no weights downloaded) |
 | `data/fingerprints.js` | Made by `tools/export_fingerprints.py` (CORe50 validation sessions only) |
 | `vendor/` | GSAP 3.12.5, Three.js r159 (`three-r159.min.js`, MIT, from the npm package `three@0.159.0`, sha512 checked; the last classic build, which loads from `file://`) and the two fonts (Instrument Sans and JetBrains Mono, SIL Open Font License) |
 | `bg/glass.jpg` | The background, designed in pen.dev |
 | `photos/` | Real stock photos for the headset views (sources and licence in `photos/SOURCES.md`) |
-| `media/photos/people.jpg` | The photo with people (slides 10 and 14). **Not in git**: copy `media/` to the second laptop; without it those slides show drawn avatars |
-| `media/photos/rung7/` | Four real rung 7 training pictures (slide 8). **Not in git** (SOP pictures are never shared publicly); without them the slide shows a drawn stand-in |
+| `media/photos/people.jpg` | The photo with people (slides 21 and 25). **Not in git**: copy `media/` to the second laptop; without it those slides show drawn avatars |
+| `media/photos/rung7/` | Four real rung 7 training pictures (slide 16). **Not in git** (SOP pictures are never shared publicly); without them the slide shows a drawn stand-in |
 | `sampler/` | The style sampler the team lead chose from (kept as a record) |
 
 ## Refresh the numbers
@@ -50,9 +51,10 @@ When new rows land in `results/` (rungs 7 and 8, the moved-item check, final tes
 
 ```bash
 uv run python presentation/tools/export_numbers.py
+uv run python presentation/tools/model_facts.py
 ```
 
-Only measured numbers are shown: a set with no number is left out, rungs 7 and 8 read "training now" until their rows land, and the Evaluation slide shows validation scores (labelled so) until the test sets are opened. Nothing in the deck is typed in by hand. When a rung 7 or 8 winner exists, add it to Watch it learn:
+Only measured numbers are shown: a set with no number is left out, and the Evaluation slide shows validation scores (labelled so) until the test sets are opened. Nothing in the deck is typed in by hand. When a rung 7 or 8 winner exists, add it to Watch it learn:
 
 ```bash
 uv run python presentation/tools/export_fingerprints.py --rung7 <path to its best.pt>
@@ -64,7 +66,7 @@ uv run python presentation/tools/export_fingerprints.py --rung7 <path to its bes
 presentation/tools/make_pdf.sh
 ```
 
-This writes `presentation/out/deck.pdf` (18 pages, each slide's final frame, with the 3-D layer drawn as stills; not in git). The print view is `index.html?print`.
+This writes `presentation/out/deck.pdf` (29 pages, each slide's final frame, with the 3-D layer drawn as stills; not in git). The print view is `index.html?print`; `index.html?print&pages=6-9` prints only those slides, for screenshots in chunks.
 
 ## Before the talk
 

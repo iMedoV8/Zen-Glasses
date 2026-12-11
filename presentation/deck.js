@@ -104,7 +104,12 @@ function mountSlide(S, info, i){
 function runPrint(){
   document.body.classList.add('print');
   const vp = document.getElementById('viewport');
+  /* ?print&pages=6-9 prints only those slides (1-based), so screenshots can be taken in chunks */
+  const [p0, p1] = (params.get('pages') || '').split('-').map(Number);
+  const keep = i => !p0 || (i + 1 >= p0 && i + 1 <= (p1 || p0));
+  let first = true;
   ZEN_SLIDES.forEach((info, i) => {
+    if (!keep(i)) return;
     const page = el('div', 'pstage'); vp.appendChild(page);
     const S = makeStage(page), h = mountSlide(S, info, i);
     h.root.classList.add('on'); gsap.set(h.root, {opacity: 1});
@@ -113,7 +118,8 @@ function runPrint(){
     if (h.def.build) h.def.build(t, h);
     t.progress(1);
     if (window.ZEN3 && ZEN3.ok) {
-      if (i === 0) ZEN3.attach(S.stage, {print: true});
+      if (first) ZEN3.attach(S.stage, {print: true});
+      first = false;
       const shot = ZEN3.still(h);
       if (shot) {
         const back = el('img', 'gl back'); back.alt = ''; back.src = shot.back; S.stage.insertBefore(back, S.slides);
