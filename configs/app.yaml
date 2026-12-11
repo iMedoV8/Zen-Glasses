@@ -11,6 +11,7 @@ detections: real  # fake: example detections for building the pages without mode
 data_dir: data  # private local memory; ignored by git
 face_threshold: 0.363  # starting cosine similarity cutoff; unmeasured with our camera
 cloud_enabled: true  # allow cloud use when the wearer asks and a client is available
+video_search: false  # off for now; video search comes later
 voice_stack: local  # clips: use the recorded-audio routes
 voice_parakeet_dir: artifacts/parakeet-tdt-0.6b-v2
 voice_qwen_dir: artifacts/qwen3-4b-instruct-2507-4bit

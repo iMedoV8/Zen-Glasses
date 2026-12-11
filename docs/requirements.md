@@ -89,8 +89,8 @@ The wearer asks a question about the view. A ready-made cloud vision model answe
 
 | Tag | What it must do | Priority | Checked by |
 |---|---|---|---|
-| `did-i-log-up-close` | An "up close" event is logged when a named item fills at least 15% of the frame for at least 2 seconds without a break. A shorter glance does not count. | Should | Test; trial |
-| `did-i-answer` | "Did I … <item> today?" is answered from today's up-close events: "I saw your medicine held up close at 08:14", with the snapshot. It never says the action was done. | Should | Test; demo check "Did I" |
+| `did-i-log-up-close` | An "up close" event is logged when a named item fills at least 15% of the frame for at least 2 seconds without a break. A shorter glance does not count. | Later (dropped for the talk on 11 Dec 2026 by the team lead) | Test; trial |
+| `did-i-answer` | "Did I … <item> today?" is answered from today's up-close events: "I saw your medicine held up close at 08:14", with the snapshot. It never says the action was done. | Later (dropped for the talk on 11 Dec 2026 by the team lead) | Test; demo check "Did I" |
 
 ## 9. Forget
 
@@ -103,7 +103,7 @@ The wearer asks a question about the view. A ready-made cloud vision model answe
 
 | Tag | What it must do | Priority | Checked by |
 |---|---|---|---|
-| `video-last-seen` | The presenter can upload a recorded video (MP4 or MOV, 2 minutes and 200 MB at most). The laptop goes through it at 4 frames per second, logs sightings as a "video" session, and answers with the time and frame of an item's last confident appearance. | Should | Test with a short synthetic video |
+| `video-last-seen` | The presenter can upload a recorded video (MP4 or MOV, 2 minutes and 200 MB at most). The laptop goes through it at 4 frames per second, logs sightings as a "video" session, and answers with the time and frame of an item's last confident appearance. | Later (dropped for the talk on 11 Dec 2026 by the team lead) | Test with a short synthetic video |
 
 ## 11. Screens
 
