@@ -34,6 +34,32 @@ export class Camera {
     this.startNumber = 0;
     this.active = false;
     this.restarting = false;
+    this.speaking = false;
+  }
+
+  setSpeaking(active) {
+    const next = Boolean(active);
+    if (this.speaking === next) return;
+    this.speaking = next;
+    const { capture } = this;
+    if (!capture) return;
+    if (next) {
+      for (const state of capture.tracks) {
+        window.clearTimeout(state.muteTimer);
+        state.muteTimer = null;
+      }
+      for (const eye of capture.eyes) {
+        window.clearTimeout(eye.resumeTimer);
+        eye.resumeTimer = null;
+      }
+    } else if (!document.hidden) {
+      const now = performance.now();
+      for (const eye of capture.eyes) {
+        eye.lastFrame = now;
+        eye.scheduleFrame?.();
+      }
+      for (const state of capture.tracks) this.checkMute(capture, state);
+    }
   }
 
   async start(mono) {
@@ -154,8 +180,9 @@ export class Camera {
     const { track, muteTimer } = state;
     if (track.muted && muteTimer == null) {
       diag("camera_muted", track.readyState);
+      if (this.speaking) return;
       state.muteTimer = window.setTimeout(() => {
-        if (capture === this.capture && track.muted) this.requestRestart();
+        if (capture === this.capture && !this.speaking && track.muted) this.requestRestart();
       }, INTERRUPTED_LIMIT);
     } else if (!track.muted && muteTimer != null) {
       window.clearTimeout(muteTimer);
@@ -169,26 +196,30 @@ export class Camera {
     const interrupted = ({ type }) => {
       if (capture !== this.capture || document.hidden) return;
       diag(VIDEO_EVENTS[type], type);
+      if (this.speaking) return;
       this.resumeEye(capture, eye);
     };
     const events = Object.keys(VIDEO_EVENTS);
     for (const event of events) video.addEventListener(event, interrupted);
-    const scheduleFrame = () => {
+    eye.usesFrameCallback = false;
+    eye.callback = null;
+    const next = (now) => {
+      eye.callback = null;
+      if (capture !== this.capture) return;
+      if (!document.hidden && !video.paused) this.noteFrame(eye, now);
+    };
+    eye.scheduleFrame = () => {
+      if (eye.callback != null || typeof video.requestVideoFrameCallback !== "function") return;
       try {
-        if (typeof video.requestVideoFrameCallback === "function") {
-          eye.callback = video.requestVideoFrameCallback(next);
-        }
+        eye.callback = video.requestVideoFrameCallback(next);
+        eye.usesFrameCallback = true;
       } catch {
         // The playback check also works by reading currentTime.
         eye.callback = null;
+        eye.usesFrameCallback = false;
       }
     };
-    const next = (now) => {
-      if (capture !== this.capture) return;
-      if (!document.hidden && !video.paused) this.noteFrame(eye, now);
-      scheduleFrame();
-    };
-    scheduleFrame();
+    eye.scheduleFrame();
     capture.cleanup.push(() => {
       for (const event of events) video.removeEventListener(event, interrupted);
       window.clearTimeout(eye.resumeTimer);
@@ -205,21 +236,23 @@ export class Camera {
     try {
       await eye.video.play();
     } catch (error) {
-      if (capture !== this.capture || document.hidden) return;
+      if (capture !== this.capture || document.hidden || this.speaking) return;
       diag("video_play_failed", diagnosticError(error));
       this.requestRestart();
     }
   }
 
   resumeEye(capture, eye, afterSpeech = false) {
+    if (this.speaking && !afterSpeech) return;
     if (eye.resumeTimer != null) {
       if (afterSpeech) this.playEye(capture, eye);
       return;
     }
     const previous = eye.lastFrame;
+    eye.scheduleFrame?.();
     eye.resumeTimer = window.setTimeout(() => {
       eye.resumeTimer = null;
-      if (capture !== this.capture || document.hidden) return;
+      if (capture !== this.capture || document.hidden || this.speaking) return;
       this.sampleEye(eye, performance.now());
       if (eye.video.paused || eye.lastFrame <= previous) {
         diag("video_frozen", "playback did not resume");
@@ -242,7 +275,11 @@ export class Camera {
 
   sampleEye(eye, now) {
     const { video } = eye;
-    if (eye.callback != null || video.paused || !hasPicture(video) || video.currentTime === eye.time) return;
+    if (eye.usesFrameCallback) {
+      if (!video.paused) eye.scheduleFrame?.();
+      return;
+    }
+    if (video.paused || !hasPicture(video) || video.currentTime === eye.time) return;
     eye.time = video.currentTime;
     this.noteFrame(eye, now);
   }
@@ -254,6 +291,7 @@ export class Camera {
       this.requestRestart();
       return;
     }
+    if (this.speaking) return;
     for (const state of capture.tracks) this.checkMute(capture, state);
     if (capture.tracks.some(({ track }) => track.muted)) return; // Let the mute timer handle this.
     const now = performance.now();
@@ -352,7 +390,7 @@ export class Camera {
   }
 
   stop() {
-    this.active = this.restarting = false;
+    this.active = this.restarting = this.speaking = false;
     this.startNumber += 1;
     window.clearTimeout(this.restartTimer);
     window.clearTimeout(this.openTimer);
@@ -373,6 +411,7 @@ export class PictureSender {
     this.active = false;
     this.lastSend = -Infinity;
     this.frameId = 0;
+    this.captureToken = 0;
     this.answers = [];
   }
 
@@ -384,6 +423,7 @@ export class PictureSender {
 
   stop() {
     this.active = false;
+    this.captureToken += 1;
     window.clearTimeout(this.timer);
     this.timer = null;
     this.waiting = null;
@@ -399,32 +439,13 @@ export class PictureSender {
     }, Math.ceil(delay));
   }
 
-  sendPicture() {
-    if (!this.camera.canSend()) {
-      this.schedule(250);
-      return;
-    }
-    const { videoWidth: width, videoHeight: height } = this.video;
-    let jpeg;
-    let capturedAt;
-    try {
-      const scale = Math.min(1, 640 / Math.max(width, height));
-      const canvasWidth = Math.max(1, Math.round(width * scale));
-      const canvasHeight = Math.max(1, Math.round(height * scale));
-      if (this.canvas.width !== canvasWidth) this.canvas.width = canvasWidth;
-      if (this.canvas.height !== canvasHeight) this.canvas.height = canvasHeight;
-      this.context.drawImage(this.video, 0, 0, canvasWidth, canvasHeight);
-      capturedAt = performance.now();
-      const encoded = this.canvas.toDataURL("image/jpeg", 0.7);
-      const prefix = "data:image/jpeg;base64,";
-      if (!encoded.startsWith(prefix)) throw new Error("The camera picture is unavailable.");
-      jpeg = encoded.slice(prefix.length);
-    } catch {
-      this.camera.requestRestart();
-      if (this.active) this.schedule(250);
-      return;
-    }
+  failCapture() {
+    this.camera.requestRestart();
+    if (this.active) this.schedule(250);
+  }
 
+  deliver(jpeg, capturedAt) {
+    if (!this.active) return;
     const id = ++this.frameId;
     this.lastSend = performance.now();
     let sent = false;
@@ -441,6 +462,50 @@ export class PictureSender {
       this.waiting = null;
       this.schedule();
     }, FRAME_LIMIT);
+  }
+
+  sendPicture() {
+    if (!this.camera.canSend()) {
+      this.schedule(250);
+      return;
+    }
+    const { videoWidth: width, videoHeight: height } = this.video;
+    const prefix = "data:image/jpeg;base64,";
+    let capturedAt;
+    try {
+      const scale = Math.min(1, 640 / Math.max(width, height));
+      const canvasWidth = Math.max(1, Math.round(width * scale));
+      const canvasHeight = Math.max(1, Math.round(height * scale));
+      if (this.canvas.width !== canvasWidth) this.canvas.width = canvasWidth;
+      if (this.canvas.height !== canvasHeight) this.canvas.height = canvasHeight;
+      this.context.drawImage(this.video, 0, 0, canvasWidth, canvasHeight);
+      capturedAt = performance.now();
+      if (typeof this.canvas.toBlob === "function" && typeof FileReader === "function") {
+        const token = ++this.captureToken;
+        this.canvas.toBlob((blob) => {
+          if (!this.active || token !== this.captureToken) return;
+          if (!blob) return this.failCapture();
+          const reader = new FileReader();
+          reader.onload = () => {
+            if (!this.active || token !== this.captureToken) return;
+            const encoded = reader.result;
+            if (typeof encoded !== "string" || !encoded.startsWith(prefix)) return this.failCapture();
+            this.deliver(encoded.slice(prefix.length), capturedAt);
+          };
+          reader.onerror = () => {
+            if (!this.active || token !== this.captureToken) return;
+            this.failCapture();
+          };
+          reader.readAsDataURL(blob);
+        }, "image/jpeg", 0.7);
+        return;
+      }
+      const encoded = this.canvas.toDataURL("image/jpeg", 0.7);
+      if (!encoded.startsWith(prefix)) throw new Error("The camera picture is unavailable.");
+      this.deliver(encoded.slice(prefix.length), capturedAt);
+    } catch {
+      this.failCapture();
+    }
   }
 
   answer(message) {

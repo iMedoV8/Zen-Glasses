@@ -91,6 +91,7 @@ class BrainSettings(BaseModel):
         return value
 
     voice_stack: Literal["local", "clips"] = "local"
+    voice_output: Literal["phone", "laptop"] = "phone"
     voice_parakeet_dir: str = Field(default="artifacts/parakeet-tdt-0.6b-v2", min_length=1)
     voice_qwen_dir: str = Field(default="artifacts/qwen3-4b-instruct-2507-4bit", min_length=1)
     voice_vad_path: str = Field(default="artifacts/silero-vad/silero_vad.onnx", min_length=1)

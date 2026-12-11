@@ -203,63 +203,20 @@ def test_voice_push_to_talk_chat_unavailable_memory(reminder_brain):
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("yes", ["yes", "yes please", "yes delete it", "yes, delete it", "confirm"])
-def test_forget_by_name_voice_each_clear_yes_deletes_after_asking(reminder_brain, yes):
+def test_forget_by_name_voice_deletes_item_and_records_immediately(reminder_brain):
     async def run():
         brain = reminder_brain
         item = brain.item
         brain.store.create_reminder(item.id, "Take it")
         _save_sighting(brain.store, item)
         async with _client(brain) as client:
-            question = await _chat(client, brain, "forget Private item")
-            assert question["reply"] == "Delete everything about Private item? This can't be undone."
-            assert question["confirm"]
-            assert brain.store.get_entity(item.id) == item
-            assert len(brain.store.list_reminders()) == 1
-            assert len(brain.store.list_sightings()) == 1
-            reply = await _chat(client, brain, yes)
+            reply = await _chat(client, brain, "forget Private item")
             assert reply["reply"] == "Forgot Private item."
             assert (reply["command"], reply["path"], reply["confirm"]) == ("forget", "rules", False)
             assert brain.store.get_entity(item.id) is None
             assert brain.store.list_reminders() == []
             assert brain.store.list_sightings() == []
-
-    asyncio.run(run())
-
-
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [
-        ("no", "OK, nothing was deleted."),
-        ("show reminders", "You have no reminders."),
-        ("yes but first tell me a joke", NOT_UNDERSTOOD),
-        ("yes forget everything", NOT_UNDERSTOOD),
-    ],
-)
-def test_forget_by_name_voice_other_answers_cancel_waiting_forget(reminder_brain, text, expected):
-    async def run():
-        brain = reminder_brain
-        async with _client(brain) as client:
-            assert (await _chat(client, brain, "forget Private item"))["confirm"]
-            assert (await _chat(client, brain, text))["reply"] == expected
             assert (await _chat(client, brain, "yes"))["reply"] == NOT_UNDERSTOOD
-            assert brain.store.get_entity(brain.item.id) == brain.item
-
-    asyncio.run(run())
-
-
-@pytest.mark.parametrize("replace", [False, True])
-def test_forget_by_name_voice_already_gone_and_replacement_are_safe(reminder_brain, replace):
-    async def run():
-        brain = reminder_brain
-        item = brain.item
-        async with _client(brain) as client:
-            assert (await _chat(client, brain, "forget Private item"))["confirm"]
-            removed = await client.delete(f"/api/entities/{item.id}?confirm=true", headers=brain.auth)
-            assert removed.status_code == 200
-            replacement = brain.store.add_entity(item.name, "item") if replace else None
-            assert "already gone" in (await _chat(client, brain, "yes"))["reply"]
-            assert brain.store.get_entity_by_name(item.name) == replacement
 
     asyncio.run(run())
 
@@ -269,18 +226,21 @@ def test_forget_by_name_voice_person_notice_and_bulk_forget_redirect(reminder_br
         brain = reminder_brain
         person = brain.store.add_entity("Omar", "person")
         async with _client(brain) as client:
-            question = await _chat(client, brain, "forget Omar")
-            assert question["reply"] == (
-                "Delete everything about Omar? This can't be undone. "
+            redirect = await _chat(client, brain, "forget everything")
+            assert redirect["reply"] == "Use the memory page for that."
+            assert not redirect["confirm"]
+            assert brain.store.get_entity(person.id) == person
+
+            removed = await _chat(client, brain, "forget Omar")
+            assert not removed["confirm"]
+            assert removed["reply"] == (
+                "Forgot Omar. "
                 "They may still be visible in pictures where the app did not recognise them. "
                 "Snapshots are deleted at the first brain start after 7 days. "
                 "Teaching close-ups are kept until their item is forgotten."
             )
-            redirect = await _chat(client, brain, "forget everything")
-            assert redirect["reply"] == "Use the memory page for that."
-            assert not redirect["confirm"]
-            assert (await _chat(client, brain, "yes"))["reply"] == NOT_UNDERSTOOD
-            assert brain.store.get_entity(person.id) == person
+            assert brain.store.get_entity(person.id) is None
+            assert brain.store.get_entity(brain.item.id) == brain.item
 
     asyncio.run(run())
 
@@ -333,9 +293,7 @@ def test_voice_fixed_commands_chat_log_contains_only_turn_metadata(reminder_brai
             await _chat(client, brain, f"Where is {unique}?")
             await _chat(client, brain, f"Hello {unique}")
             await _chat(client, brain, "forget Private item")
-            await _chat(client, brain, "no")
             await _chat(client, brain, "forget Private item")
-            await _chat(client, brain, "yes")
             with closing(sqlite3.connect(brain.data / "zen.db")) as db:
                 rows = db.execute("SELECT * FROM command_log ORDER BY id").fetchall()
             assert unique not in repr(rows)
@@ -344,9 +302,7 @@ def test_voice_fixed_commands_chat_log_contains_only_turn_metadata(reminder_brai
                 ("where_last_seen", "rules", 0),
                 (None, "rules", 0),
                 ("forget", "rules", 1),
-                ("forget", "rules", 1),
-                ("forget", "rules", 1),
-                ("forget", "rules", 1),
+                ("forget", "rules", 0),
             ]
 
     asyncio.run(run())
@@ -421,15 +377,23 @@ def test_voice_fixed_commands_cancel_bypasses_voice_and_cannot_cancel_next_attem
 
 
 @pytest.mark.parametrize("decline", ["cancel", "no"])
-def test_voice_fixed_commands_pending_delete_gets_bare_decline_before_teaching(tmp_path, decline):
+def test_voice_fixed_commands_pending_add_views_gets_bare_decline_before_teaching(tmp_path, decline):
+    from io import BytesIO
+
+    from PIL import Image
+
+    buf = BytesIO()
+    Image.new("RGB", (256, 256), (10, 20, 30)).save(buf, format="JPEG")
+
     async def run(store):
-        store.add_entity("keys", "item")
+        store.save_examples("keys", "keys", None, [(buf.getvalue(), {"m": (1, b"\x00" * 16)})])
         brain = EnrolmentSession(store)
         async with brain.app.router.lifespan_context(brain.app), brain.client as client:
-            first = (await brain.post()).json()
-            assert (await _chat(client, brain, "forget keys"))["confirm"]
-            assert (await _chat(client, brain, decline))["reply"] == "OK, nothing was deleted."
-            assert store.get_entity_by_name("keys") is not None
+            assert (await _chat(client, brain, "this is my keys"))["confirm"]
+            first = (await brain.post(name="My bottle")).json()
+            assert (await _chat(client, brain, decline))["reply"] == (
+                "OK, I kept keys as it was. Use another name to teach something new."
+            )
             assert (await brain.get(first["id"])).json()["status"] == "collecting"
             assert (await _chat(client, brain, "stop"))["reply"] == "Teaching cancelled."
 

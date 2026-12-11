@@ -14,6 +14,7 @@ const TICKS = 5;
 const $ = (name) => document.querySelector(`[data-${name}]`);
 const ui = {
   tally: $("tally"), tallyText: $("tally-text"), phoneText: $("phone-text"), cloud: $("cloud"), cloudText: $("cloud-text"),
+  voiceOutput: $("voice-output"), voiceOutputText: $("voice-output-text"),
   picture: $("picture"), boxes: $("boxes"), frame: $("frame"), empty: $("empty"), view: $("view"),
   teaching: $("teaching"), teachingTitle: $("teaching-title"), teachingTicks: $("teaching-ticks"),
   teachingNumber: $("teaching-number"), teachingNote: $("teaching-note"),
@@ -34,6 +35,7 @@ let fps = 0;
 let latency = NaN;
 let cloudOn = null;
 let cloudState = null;
+let voiceOutput = "phone";
 let askPicture = null;
 let askPictureTimer;
 let newestPreview = null;
@@ -406,6 +408,36 @@ ui.cloud.addEventListener("click", async () => {
   showCloud();
 });
 
+function showVoiceOutput() {
+  const laptop = voiceOutput === "laptop";
+  ui.voiceOutput.setAttribute("aria-pressed", String(laptop));
+  ui.voiceOutput.dataset.state = voiceOutput;
+  setText(ui.voiceOutputText, laptop ? "Speaker: Laptop" : "Speaker: Phone");
+}
+
+async function refreshVoiceOutput() {
+  try {
+    const answer = await (await request("/api/settings/voice-output")).json();
+    if (answer?.voice_output === "laptop" || answer?.voice_output === "phone") {
+      voiceOutput = answer.voice_output;
+    }
+  } catch {
+    // Keep the current display if the brain did not answer.
+  }
+  showVoiceOutput();
+}
+
+ui.voiceOutput.addEventListener("click", async () => {
+  const next = voiceOutput === "laptop" ? "phone" : "laptop";
+  try {
+    const answer = await (await request("/api/settings/voice-output", { method: "PUT", json: { voice_output: next } })).json();
+    voiceOutput = answer?.voice_output === "laptop" ? "laptop" : "phone";
+  } catch (error) {
+    setText(ui.status, error.message);
+  }
+  showVoiceOutput();
+});
+
 async function refreshMemory() {
   if (memoryRefreshing) {
     memoryAgain = true;
@@ -543,7 +575,9 @@ const live = new LiveConnection("/ws/audience", {
 
 if (await ensurePaired()) {
   showCloud();
+  showVoiceOutput();
   await refreshModels();
+  refreshVoiceOutput();
   refreshMemory();
   live.start();
   window.setInterval(showStatus, 1000);

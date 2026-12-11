@@ -354,17 +354,78 @@ def test_voice_fixed_commands_valid_proposal_reuses_local_memory_without_cloud(r
     asyncio.run(run())
 
 
-def test_voice_fixed_commands_local_delete_requires_wearer_yes(reminder_brain):
+def test_voice_fixed_commands_local_delete_runs_immediately_and_blocks_bulk(reminder_brain):
     async def run():
         brain = reminder_brain
+        other = brain.store.add_entity("Wallet", "item")
         app = create_app(load_settings(), store=brain.store)
         async with app.router.lifespan_context(app):
             assistant = app.state.assistant
             proposed = {"tool": "forget", "name": brain.item.name, "confirmed": True}
-            assert (await assistant.handle_voice_command("Delete the item", proposed)).confirm
-            assert brain.store.get_entity(brain.item.id) == brain.item
-            assert (await assistant.handle_voice_command("yes", {"tool": "none"})).reply.startswith("Forgot")
+            reply = await assistant.handle_voice_command("Delete the item", proposed)
+            assert not reply.confirm
+            assert reply.reply.startswith("Forgot")
             assert brain.store.get_entity(brain.item.id) is None
+            bulk = await assistant.handle_voice_command(
+                "Forget all", {"tool": "forget", "name": "everything"}
+            )
+            assert bulk.reply == "Use the memory page for that."
+            assert brain.store.get_entity(other.id) == other
+
+    asyncio.run(run())
+
+
+def test_voice_fixed_commands_confirm_flag_sent_over_glasses_socket():
+    from zen_glasses.assistant.service import Reply
+
+    async def run():
+        pushed = []
+
+        async def handle(text, proposal):
+            return Reply("Add views from here? Say yes or no.", confirm=True)
+
+        link = _link(handle=handle)
+        link.push = pushed.append
+        await link.start()
+        try:
+            session = link.open_stream()
+            link.confirm_stream()
+            link.events.put({"kind": "ready", "generation": link.generation})
+            await link.poll()
+            link.events.put(
+                {
+                    "kind": "thinking",
+                    "generation": link.generation,
+                    "session": session,
+                    "turn": 1,
+                    "expires_at": 100.0,
+                }
+            )
+            link.events.put(
+                {
+                    "kind": "command",
+                    "generation": link.generation,
+                    "session": session,
+                    "turn": 1,
+                    "expires_at": 100.0,
+                    "text": "this is my keys",
+                    "proposal": None,
+                }
+            )
+            await link.poll()
+            await asyncio.gather(*link._commands)
+            assistant_messages = [m for m in pushed if m["type"] == "assistant"]
+            assert assistant_messages == [
+                {
+                    "type": "assistant",
+                    "reply": "Add views from here? Say yes or no.",
+                    "heard": "this is my keys",
+                    "speak": True,
+                    "confirm": True,
+                }
+            ]
+        finally:
+            await link.close()
 
     asyncio.run(run())
 

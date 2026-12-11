@@ -17,6 +17,7 @@ cloud_vision_model_groq: qwen/qwen3.8-27b
 cloud_command_model_gemini: gemini-3.5-flash-lite
 cloud_vision_model_gemini: gemini-3.5-flash-lite
 voice_stack: local  # clips: use the recorded-audio routes
+voice_output: phone  # laptop: speak replies, reminders and teaching results from the laptop
 voice_parakeet_dir: artifacts/parakeet-tdt-0.6b-v2
 voice_qwen_dir: artifacts/qwen3-4b-instruct-2507-4bit
 voice_vad_path: artifacts/silero-vad/silero_vad.onnx

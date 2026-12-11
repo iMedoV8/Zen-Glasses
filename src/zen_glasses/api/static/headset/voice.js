@@ -74,6 +74,8 @@ export class Voice {
     this.failedAudioOpens = 0;
     this.audioRetryStep = 0;
     this.speechUnavailable = false;
+    this.micRecoveryPending = false;
+    this.pendingConfirm = false;
     this.resetClip();
   }
 
@@ -109,6 +111,7 @@ export class Voice {
         diag("audio_context", context.state);
         if (!this.active || document.hidden) return;
         this.refreshState();
+        if (this.speech) return;
         if (context.state === "suspended" || context.state === "interrupted") this.resumeContext();
       });
     }
@@ -212,7 +215,10 @@ export class Voice {
         if (track !== this.track) return;
         diag(events[type], track.readyState);
         this.refreshState();
-        if (type === "ended") this.recoverMic();
+        if (type === "ended") {
+          if (this.speech) this.micRecoveryPending = true;
+          else this.recoverMic();
+        }
       };
       for (const event of Object.keys(events)) track.addEventListener(event, trackChanged);
       this.refreshState();
@@ -380,6 +386,8 @@ export class Voice {
     this.session += 1;
     this.opening = null;
     this.micDeferred = false;
+    this.micRecoveryPending = false;
+    this.pendingConfirm = false;
     this.commandWindow = null;
     this.queue.length = 0;
     this.resetClip();
@@ -416,12 +424,12 @@ export class Voice {
 
   refreshState() {
     if (!this.active || document.hidden) return this.setState("off");
+    if (this.speech) return this.setState("speaking");
     if (!this.micRunning()) {
       this.resetClip();
       if (this.track || this.state !== "off") this.setState("needs-tap");
       return;
     }
-    if (this.speech) return this.setState("speaking");
     if (this.voiceMode === "live") return this.setState(this.audioRecovering ? "restarting" : LIVE_STATES[this.audioState]);
     if (this.windowAt(performance.now()) || (this.clipWindow && !this.clipWindow.used)) {
       return this.setState("awake");
@@ -567,7 +575,7 @@ export class Voice {
       }
       if (answer.reply) {
         this.handlers.reply(answer);
-        if (answer.speak !== false) this.speak(answer.reply);
+        if (answer.speak !== false) this.speak(answer.reply, { confirm: answer.confirm === true });
       }
     } finally {
       this.sendingSession = null;
@@ -575,8 +583,8 @@ export class Voice {
     }
   }
 
-  speakTeachingResult(id, text) {
-    if (!text || !window.speechSynthesis || this.spokenTeaching.has(id)) return;
+  speakTeachingResult(id, text, speak = true) {
+    if (!text || speak === false || !window.speechSynthesis || this.spokenTeaching.has(id)) return;
     this.pendingTeaching.set(id, text);
     if (!this.speech) this.nextSpeech();
   }
@@ -602,23 +610,41 @@ export class Voice {
 
   finishSpeech(reason, cancel = false) {
     if (!this.speech) return;
+    const followUp = !cancel && this.pendingConfirm;
+    this.pendingConfirm = false;
     window.clearTimeout(this.speechTimer);
     this.speech.onstart = this.speech.onend = this.speech.onerror = null;
     this.speech = null;
     this.speechStarted = false;
     if (cancel) window.speechSynthesis.cancel();
     diag("speech_end", reason);
+    this.handlers.speaking?.(false);
     if (this.active) this.handlers.resumeVideo?.();
     this.sendAudioControl("quiet");
+    if (this.active && !document.hidden) {
+      if (this.micRecoveryPending) {
+        this.micRecoveryPending = false;
+        this.recoverMic();
+      } else if (this.context && (this.context.state === "suspended" || this.context.state === "interrupted")) {
+        this.resumeContext();
+      }
+      if (followUp && !this.pendingTeaching.size) {
+        if (this.voiceMode === "live") this.sendAudioControl("talk");
+        else this.openCommandWindow();
+      }
+    }
+    this.refreshState();
   }
 
-  speak(text) {
+  speak(text, { confirm = false } = {}) {
     const synth = window.speechSynthesis;
     if (!synth) return;
     this.stopSpeech();
     this.resetClip();
     const line = new SpeechSynthesisUtterance(text);
     this.speech = line;
+    this.pendingConfirm = confirm === true;
+    this.handlers.speaking?.(true);
     this.refreshState();
     line.lang = "en-US";
     line.rate = 1.05;

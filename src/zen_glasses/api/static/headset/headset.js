@@ -127,6 +127,7 @@ const live = new LiveConnection("/ws/glasses", {
 const sender = new PictureSender(camera, (picture) => live.send(picture));
 const voice = new Voice({
   cameraRecovering: () => camera.restarting,
+  speaking: (active) => camera.setSpeaking(active),
   resumeVideo: () => camera.resumePaused(),
   state(state) {
     micState = state;
@@ -170,7 +171,9 @@ function showAnswer(message) {
   if (message.type === "reminder") {
     view.showReminder(message.trigger?.id, message.text);
     spoken = { lead: { icon: "bell", text: message.trigger?.name ?? "Reminder" }, text: message.text, until: performance.now() + NOTICE_TIME };
-    return showStatus();
+    showStatus();
+    if (message.speak !== false && message.text) voice.speak(message.text);
+    return;
   }
   if (message.type === "assistant") {
     const { reply } = message;
@@ -182,7 +185,7 @@ function showAnswer(message) {
     if (assistantReplies.has(reply)) return;
     assistantReplies.set(reply, now + REPLY_DEDUP_TIME);
     showReply(message);
-    if (message.speak === true) voice.speak(reply);
+    if (message.speak === true) voice.speak(reply, { confirm: message.confirm === true });
     return;
   }
   if (message.type !== "detections" && message.type !== "error") return;
@@ -214,7 +217,7 @@ function showTeaching(message) {
   teaching = message;
   view.showTeaching(message);
   if (message.status === "learned" || message.status === "failed") {
-    voice.speakTeachingResult(message.id, message.message);
+    voice.speakTeachingResult(message.id, message.message, message.speak !== false);
     if (message.status === "learned") seenMine = true;
     teachingTimer = window.setTimeout(clearTeaching, TEACHING_DONE_TIME);
   }

@@ -262,17 +262,40 @@ def test_ask_question_rate_limit_while_first_is_preparing(tmp_path, monkeypatch)
 
 
 def test_ask_question_rate_limit_clears_waiting_confirmation(tmp_path):
+    from io import BytesIO
+
+    from PIL import Image
+
+    buf = BytesIO()
+    Image.new("RGB", (256, 256), (10, 20, 30)).save(buf, format="JPEG")
+
+    class StubTeaching:
+        def __init__(self):
+            self.starts = 0
+
+        def cancellable_item_id(self, *, collecting_only=False):
+            return None
+
+        def check_start_allowed(self, type):
+            pass
+
+        async def start(self, name, type, **options):
+            self.starts += 1
+            raise AssertionError("Cleared confirmation must not start teaching")
+
     async def run():
         fake = FakeCloud(answer=ANSWER)
+        teaching = StubTeaching()
         async with _brain(tmp_path, fake) as (client, headset, app, _, store):
             app.state.assistant.clock = lambda: 10.0
-            bottle = store.add_entity("Bottle", "item")
+            app.state.assistant.teaching = teaching
+            store.save_examples("Bottle", "bottle", None, [(buf.getvalue(), {"m": (1, b"\x00" * 16)})])
             await _picture(headset)
             assert (await _chat(client, QUESTION))["reply"] == ANSWER
-            assert (await _chat(client, "Forget my bottle"))["confirm"]
+            assert (await _chat(client, "This is my Bottle"))["confirm"]
             assert (await _chat(client, QUESTION))["reply"] == "One moment, I'm still looking."
             await _chat(client, "yes")
-            assert store.get_entity(bottle.id) == bottle
+            assert teaching.starts == 0
             assert len(fake.calls) == 1
 
     asyncio.run(run())

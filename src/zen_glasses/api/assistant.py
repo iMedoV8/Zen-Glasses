@@ -1,8 +1,8 @@
 """The paired requests for commands and the cloud switch."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Annotated
 
@@ -15,6 +15,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from zen_glasses.api.videos import _decimal, _over_limit
 from zen_glasses.assistant.service import Assistant, Reply
+from zen_glasses.assistant.speaker import LaptopSpeaker
 from zen_glasses.assistant.speech import (
     MAX_UPLOAD_BYTES,
     AudioTooLarge,
@@ -79,7 +80,14 @@ def _check_voice_length(request: Request) -> None:
         raise HTTPException(413, "The audio upload is too large.")
 
 
-def create_assistant_router(assistant: Assistant | None, uploads: VoiceUploads | None) -> APIRouter:
+def create_assistant_router(
+    assistant: Assistant | None,
+    uploads: VoiceUploads | None,
+    *,
+    voice_output: Callable[[], str] = lambda: "phone",
+    speaker: LaptopSpeaker | None = None,
+    open_follow_up: Callable[[], None] | None = None,
+) -> APIRouter:
     router = APIRouter()
 
     def require_assistant() -> Assistant:
@@ -87,9 +95,15 @@ def create_assistant_router(assistant: Assistant | None, uploads: VoiceUploads |
             raise HTTPException(503, "The memory database is not ready.")
         return assistant
 
+    def route_speech(reply: Reply) -> Reply:
+        if voice_output() == "laptop" and speaker is not None and reply.reply and reply.speak:
+            speaker.speak(reply.reply, on_done=open_follow_up if reply.confirm else None)
+            return replace(reply, speak=False)
+        return reply
+
     @router.post("/api/assistant/chat", response_model=Reply)
     async def chat(request: ChatRequest) -> JSONResponse:
-        return _reply_json(await require_assistant().handle_text(request.text))
+        return _reply_json(route_speech(await require_assistant().handle_text(request.text)))
 
     @asynccontextmanager
     async def receive_audio(request: Request) -> AsyncIterator[tuple[Assistant, Path]]:
@@ -123,7 +137,7 @@ def create_assistant_router(assistant: Assistant | None, uploads: VoiceUploads |
     async def voice(request: Request) -> JSONResponse:
         async with receive_audio(request) as (service, path):
             reply = await service.handle_audio(path)
-        return _reply_json(reply, include_heard=True)
+        return _reply_json(route_speech(reply), include_heard=True)
 
     @router.post("/api/assistant/listen", openapi_extra=_AUDIO_BODY)
     async def listen(request: Request) -> JSONResponse:
@@ -136,7 +150,7 @@ def create_assistant_router(assistant: Assistant | None, uploads: VoiceUploads |
             return JSONResponse({"wake": False})
         if not reply.reply:
             return JSONResponse({"wake": True, "heard": reply.heard})
-        return _reply_json(reply, include_heard=True, wake=reply.heard is not None)
+        return _reply_json(route_speech(reply), include_heard=True, wake=reply.heard is not None)
 
     @router.put("/api/settings/cloud")
     async def set_cloud(request: CloudSetting) -> CloudSetting:

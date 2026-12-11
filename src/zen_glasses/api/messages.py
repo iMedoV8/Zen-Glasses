@@ -123,6 +123,7 @@ class Enrolment(Message):
     wanted: int = Field(ge=1)
     entity_id: int | None = None
     hint: Literal["too_small", "blurry", "same_view", "lost", "two_items", "preparing"] | None = None
+    speak: bool | None = None
 
 
 class Evidence(Message):
@@ -133,6 +134,7 @@ class Assistant(Message):
     type: Literal["assistant"] = "assistant"
     reply: str
     speak: bool
+    confirm: bool | None = None
     heard: str | None = None
     evidence: list[Evidence] | None = None
     source: Literal["cloud_language", "cloud_vision"] | None = None

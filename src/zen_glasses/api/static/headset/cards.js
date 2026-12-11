@@ -25,6 +25,8 @@ function makeTicks(parent, count) {
 }
 
 function setTicks(ticks, filled) {
+  if (ticks._filled === filled) return;
+  ticks._filled = filled;
   [...ticks.children].forEach((tick, index) => tick.toggleAttribute("data-on", index < filled));
 }
 
@@ -54,7 +56,7 @@ function makeCard(layer) {
 }
 
 function fillCard(card, item, look, trainedBy, reminderText) {
-  card.box.dataset.look = look;
+  if (card.box.dataset.look !== look) card.box.dataset.look = look;
   const kind = item.kind?.trim() || (item.type === "person" ? "person" : "item");
   const sure = look === "mine";
   const scored = look === "mine" || look === "unsure";
@@ -71,8 +73,11 @@ function fillCard(card, item, look, trainedBy, reminderText) {
     note = "nothing saved";
   }
   setText(card.name, name);
-  card.name.toggleAttribute("data-sure", sure);
-  card.score.hidden = !scored;
+  if (card.sure !== sure) {
+    card.sure = sure;
+    card.name.toggleAttribute("data-sure", sure);
+  }
+  if (card.score.hidden !== !scored) card.score.hidden = !scored;
   if (scored) {
     const confidence = Math.min(1, Math.max(0, item.confidence));
     setTicks(card.ticks, Math.round(confidence * TICKS));
@@ -83,9 +88,10 @@ function fillCard(card, item, look, trainedBy, reminderText) {
     if (look === "mine") source = item.type === "person" ? "face model, pretrained" : objectSource;
     setText(card.source, source ? `· ${source}` : "");
   }
-  card.note.hidden = !note;
+  if (card.note.hidden !== !note) card.note.hidden = !note;
   setText(card.note, note);
-  card.reminder.hidden = !(sure && reminderText);
+  const hideReminder = !(sure && reminderText);
+  if (card.reminder.hidden !== hideReminder) card.reminder.hidden = hideReminder;
   setText(card.reminderText, sure && reminderText ? reminderText : "");
 }
 
@@ -203,7 +209,7 @@ export class HeadsetView {
       // Small eyes get smaller type, never below 13 px (Decision 22).
       style.setProperty("--eye-scale", Math.max(0.62, Math.min(1, this.pictureWidth / 520)).toFixed(3));
     });
-    for (const track of this.tracks.values()) this.position(track);
+    this.positionTracks([...this.tracks.values()]);
   }
 
   showCamera(live) {
@@ -214,7 +220,7 @@ export class HeadsetView {
   showLink(link, fps, latencyMs) {
     const words = { live: "LIVE", connecting: "LINKING", off: "OFFLINE" };
     for (const eye of this.eyes) {
-      eye.tally.dataset.state = link;
+      if (eye.tally.dataset.state !== link) eye.tally.dataset.state = link;
       setText(eye.tallyText, words[link]);
       setText(eye.fps, link === "live" ? `${fps.toFixed(1)} fps` : "0 fps");
       setText(eye.latency, link === "live" && Number.isFinite(latencyMs) ? `${Math.round(latencyMs)} ms` : "– ms");
@@ -350,6 +356,7 @@ export class HeadsetView {
       const cy = (item.box[1] + item.box[3]) / 2;
       return cx >= x0 && cx <= x0 + fx && cy >= y0 && cy <= y0 + fy;
     });
+    const activeTracks = [];
     for (const item of pickCards(visible, (this.pictureWidth / this.pictureHeight) || 1)) {
       const look = cardLook(item);
       const id = `${item.type}:${item.track_id}`;
@@ -362,7 +369,7 @@ export class HeadsetView {
       track.edges = item.box.map((edge, index) => track.filters[index].filter(edge, now));
       const reminder = this.reminders.get(item.entity_id)?.text ?? "";
       for (const card of track.cards) fillCard(card, item, look, this.trainedBy, reminder);
-      this.position(track);
+      activeTracks.push(track);
     }
 
     for (const [id, track] of this.tracks) {
@@ -370,6 +377,7 @@ export class HeadsetView {
       for (const card of track.cards) card.box.remove();
       this.tracks.delete(id);
     }
+    this.positionTracks(activeTracks);
     return items.some((item) => cardLook(item) === "mine");
   }
 
@@ -385,7 +393,7 @@ export class HeadsetView {
     ];
   }
 
-  position(track) {
+  positionBox(track) {
     const [x, y, x2, y2] = this.toEye(track.edges);
     const width = Math.max(0, x2 - x);
     const height = Math.max(0, y2 - y);
@@ -397,12 +405,12 @@ export class HeadsetView {
       box.style.setProperty("--room-left", `${centre}px`);
       box.style.setProperty("--room-right", `${this.pictureWidth - centre}px`);
     }
-    this.placeLabels(track, x, y, x2, y2);
+    return [x, y, x2, y2];
   }
 
   // Labels sit beside the object, never on it: kind tags above, named cards below,
   // whichever side has room; inside the box only when neither side does.
-  placeLabels(track, left, top, right, bottom) {
+  chooseLabelSide(track, left, top, right, bottom) {
     const { box } = track.cards[0];
     const label = box.firstElementChild;
     const needed = (label.offsetHeight || 40) + 8;
@@ -417,8 +425,23 @@ export class HeadsetView {
     };
     const prefersAbove = box.dataset.look === "everyday" || box.dataset.look === "stranger";
     const order = prefersAbove ? ["above", "below", "right", "left"] : ["below", "above", "right", "left"];
-    const side = order.find((name) => room[name]) ?? "inside";
-    for (const card of track.cards) card.box.dataset.labelSide = side;
+    return order.find((name) => room[name]) ?? "inside";
+  }
+
+  applyLabelSide(track, side) {
+    for (const card of track.cards) {
+      if (card.box.dataset.labelSide !== side) card.box.dataset.labelSide = side;
+    }
+  }
+
+  // Batch all geometry writes, then all layout reads, then all labelSide writes (one reflow per frame).
+  positionTracks(tracks) {
+    const placed = tracks.map((track) => ({ track, coords: this.positionBox(track) }));
+    const sides = placed.map(({ track, coords }) => ({
+      track,
+      side: this.chooseLabelSide(track, coords[0], coords[1], coords[2], coords[3]),
+    }));
+    for (const { track, side } of sides) this.applyLabelSide(track, side);
   }
 
   clear() {

@@ -38,6 +38,7 @@ from zen_glasses.api.messages import (
 )
 from zen_glasses.api.pictures import PictureError, decode_frame, frame_bytes
 from zen_glasses.assistant.service import Assistant
+from zen_glasses.assistant.speaker import LaptopSpeaker
 from zen_glasses.assistant.voice_link import VoiceLink
 from zen_glasses.config import BrainSettings
 from zen_glasses.enrolment.items import ItemEnrolments, Status
@@ -202,6 +203,9 @@ def create_live_router(
     forget: LiveForget | None = None,
     assistant: Assistant | None = None,
     voice: VoiceLink | None = None,
+    *,
+    voice_output: Callable[[], str] = lambda: "phone",
+    speaker: LaptopSpeaker | None = None,
 ) -> APIRouter:
     headsets = 0
     audience: dict[WebSocket, _Audience] = {}
@@ -222,7 +226,7 @@ def create_live_router(
 
     router = APIRouter(lifespan=lifespan)
 
-    def status_payload(status: Status) -> dict:
+    def status_payload(status: Status, *, speak: bool | None = None) -> dict:
         return Enrolment(
             id=status.id,
             status=status.status,
@@ -232,14 +236,18 @@ def create_live_router(
             collected=status.collected,
             wanted=status.wanted,
             entity_id=status.entity_id,
+            speak=speak,
         ).model_dump(exclude_none=True)
 
     def notify(status: Status) -> None:
-        payload = status_payload(status)
+        laptop_final = status.status in {"learned", "failed"} and voice_output() == "laptop"
+        payload = status_payload(status, speak=False if laptop_final else None)
         if headset_writer is not None:
             headset_writer.status(payload)
         for page in audience.values():
             page.status(payload)
+        if laptop_final and speaker is not None and status.message:
+            speaker.speak(status.message)
 
     if teaching is not None:
         teaching.notify = notify
@@ -319,7 +327,8 @@ def create_live_router(
             snapshot = teaching.snapshot() if teaching is not None else None
             writer = headset_writer = _HeadsetWriter()
             if snapshot is not None:
-                writer.status(status_payload(snapshot))
+                laptop_final = snapshot.status in {"learned", "failed"} and voice_output() == "laptop"
+                writer.status(status_payload(snapshot, speak=False if laptop_final else None))
             if voice is not None and voice.stream_started:
                 voice.announce()
             sender = asyncio.create_task(_write_until_closed(websocket, writer.run))
@@ -625,11 +634,13 @@ async def _receive_frames(
         return sent if connected and not is_old(version) else None
 
     async def send_reminder(reminder: ReminderRecord, name: str, version: int) -> bool:
+        laptop = getattr(websocket.app.state, "voice_output", "phone") == "laptop"
+        active_speaker = getattr(websocket.app.state, "speaker", None)
         payload = Reminder(
             reminder_id=reminder.id,
             text=reminder.text,
             trigger=Trigger(id=reminder.entity_id, name=name),
-            speak=True,
+            speak=not laptop,
         ).model_dump()
         began = False
         finished = False
@@ -647,6 +658,8 @@ async def _receive_frames(
                 if sent and not is_old(version) and reminders.engine.is_current(reminder):
                     for page in audience.values():
                         page.reminder(payload)
+                    if laptop and active_speaker is not None:
+                        active_speaker.speak(reminder.text)
                 reminders.finish(reminder, sent)
 
         try:

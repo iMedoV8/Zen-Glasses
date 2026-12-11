@@ -313,3 +313,29 @@ def test_mine_name_only_if_sure_rejects_invalid_env_recognition_settings(monkeyp
     monkeypatch.setenv(setting, value)
     with pytest.raises(ValueError, match=rf"{setting}: (?!unknown brain setting)"):
         load_settings()
+
+
+def test_voice_push_to_talk_voice_output_setting_defaults_and_overrides(tmp_path, monkeypatch):
+    from zen_glasses.config import APP_CONFIG, BrainSettings
+
+    monkeypatch.delenv("ZEN_VOICE_OUTPUT", raising=False)
+    assert BrainSettings.model_fields["voice_output"].default == "phone"
+    assert load_settings().voice_output == "phone"
+
+    monkeypatch.setenv("ZEN_VOICE_OUTPUT", "laptop")
+    assert load_settings().voice_output == "laptop"
+
+    monkeypatch.setenv("ZEN_VOICE_OUTPUT", "bluetooth")
+    with pytest.raises(ValueError, match=r"ZEN_VOICE_OUTPUT: (?!unknown brain setting)"):
+        load_settings()
+
+    monkeypatch.delenv("ZEN_VOICE_OUTPUT", raising=False)
+    config = tmp_path / "app.yaml"
+    lines = [
+        line
+        for line in APP_CONFIG.read_text(encoding="utf-8").splitlines()
+        if not line.startswith("voice_output:")
+    ]
+    config.write_text("\n".join([*lines, "voice_output: bluetooth"]), encoding="utf-8")
+    with pytest.raises(ValueError, match=r"voice_output: (?!Extra inputs)"):
+        load_settings(config)

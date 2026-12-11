@@ -31,6 +31,7 @@ async function headset({
   let audio;
   const sockets = [];
   const teaching = [];
+  const reminders = [];
   const detections = [];
   const alerts = [];
   const cancellations = [];
@@ -55,6 +56,7 @@ async function headset({
 
   class AudioContext extends EventTarget {
     state = "suspended";
+    resumes = 0;
     sampleRate = sampleRate;
     audioWorklet = streaming ? {
       async addModule(url) {
@@ -75,6 +77,7 @@ async function headset({
     }
 
     async resume() {
+      this.resumes += 1;
       if (blocked === "pending") return new Promise(() => {});
       if (blocked) throw new Error("Needs a gesture");
       this.change("running");
@@ -285,7 +288,7 @@ async function headset({
       let attachedAt;
       let currentTime;
       Object.assign(video, { videoWidth: ready ? 640 : 0, videoHeight: ready ? 480 : 0,
-        readyState: ready ? 2 : 0, paused: true, plays: 0, frozen: false });
+        readyState: ready ? 2 : 0, paused: true, plays: 0, frameCallbacks: 0, frozen: false });
       Object.defineProperties(video, {
         srcObject: {
           get: () => stream,
@@ -306,6 +309,7 @@ async function headset({
       if (videoFrames) {
         video.requestVideoFrameCallback = (callback) => {
           if (videoFrames === "unavailable") throw new TypeError("Video callbacks are unavailable");
+          video.frameCallbacks += 1;
           const id = window.setInterval(() => {
             if (video.frozen || video.paused || !video.srcObject) return;
             window.clearInterval(id);
@@ -332,6 +336,7 @@ async function headset({
           showLink() {}
           showAlert(title) { alerts.push(title); }
           showTeaching(message) { teaching.push(message); }
+          showReminder(id, text) { reminders.push({ id, text }); }
           showCamera() {}
           showDetections(items) { detections.push(items); }
           showCloud() {}
@@ -392,7 +397,7 @@ async function headset({
 
   return {
     voice, requests, states, diagnostics, replies, spoken, tracks, fit, messages, sockets,
-    teaching, detections, alerts, cancellations, setup, pageMessage, pageMessages, startButton, begin,
+    teaching, reminders, detections, alerts, cancellations, setup, pageMessage, pageMessages, startButton, begin,
     start: () => {
       startButton.dispatchEvent(new Event("click"));
       return started;
@@ -1875,5 +1880,255 @@ test("headset startup modules avoid newer Safari APIs", () => {
   const newerApis = /\.\s*(?:at|hasOwn|replaceAll|replaceChildren)\s*\(|\bstructuredClone\s*\(|\b(?:crypto\s*\.\s*randomUUID|Promise\s*\.\s*withResolvers|AbortSignal\s*\.\s*(?:timeout|any))\b|\(\?<[=!]/;
   for (const name of ["headset", "camera", "voice", "diag", "cards", "/js/live.js", "/js/api.js"]) {
     assert.doesNotMatch(source(name), newerApis, name);
+  }
+});
+
+test("speech defers iOS audio/camera recovery until speech finishes so TTS is not cut off", async () => {
+  const h = await headset({ page: true, streaming: true, eyes: 2 });
+  h.receive({ type: "assistant", reply: "Your blue bottle was last seen on the desk.", speak: true });
+  const line = h.spoken.at(-1);
+  line.onstart();
+
+  const resumesBefore = h.audio().resumes;
+  const playsBefore = h.videos.map((v) => v.plays);
+  const camerasBefore = h.cameras.length;
+
+  // Simulate iOS Safari interrupting audio & pausing/muting camera during TTS.
+  h.audio().change("interrupted");
+  assert.equal(h.audio().resumes, resumesBefore, "must not reclaim AudioContext mid-speech");
+  assert.equal(h.states.at(-1), "speaking", "must stay speaking during transient iOS interruption");
+
+  h.videos[0].paused = h.videos[0].staysPaused = true;
+  h.videos[0].playFails = true;
+  h.videos[0].dispatchEvent(new Event("pause"));
+  changeTrack(h.cameras[0].track, "mute");
+  changeTrack(h.tracks[0], "ended");
+  h.advance(2500);
+  await settle();
+
+  assert.deepEqual(h.videos.map((v) => v.plays), playsBefore, "must not call video.play() during speech");
+  assert.notEqual(h.alerts.at(-1), "Camera restarting…", "must not restart camera during speech");
+  assert.equal(h.cameras.length, camerasBefore);
+  assert.equal(h.tracks.length, 1, "must defer mic getUserMedia until speech finishes");
+
+  // Once speech finishes naturally, video, audio context, and mic recover cleanly.
+  h.videos[0].playFails = false;
+  h.videos[0].staysPaused = false;
+  changeTrack(h.cameras[0].track, "unmute");
+  line.onend();
+  await settle();
+  assert.equal(h.videos[0].plays, playsBefore[0] + 1);
+  assert.ok(h.audio().resumes > resumesBefore, "AudioContext resumes after speech ends");
+  assert.equal(h.tracks.length, 2, "deferred mic reopens after speech ends");
+});
+
+test("reminders appear visually and speak only when speak is not false", async () => {
+  const h = await headset({ page: true, streaming: true });
+  h.receive({
+    type: "reminder",
+    reminder_id: 1,
+    text: "Refill your bottle",
+    trigger: { id: 7, name: "Blue bottle" },
+    speak: true,
+  });
+  assert.equal(h.reminders.length, 1);
+  assert.equal(h.messages.at(-1), "Refill your bottle");
+  assert.deepEqual(heard(h), ["Refill your bottle"]);
+
+  h.spoken.at(-1).onend();
+  h.receive({
+    type: "reminder",
+    reminder_id: 2,
+    text: "Ask about deadline",
+    trigger: { id: 8, name: "Dr. X" },
+    speak: false,
+  });
+  assert.equal(h.reminders.length, 2);
+  assert.equal(h.messages.at(-1), "Ask about deadline");
+  assert.deepEqual(heard(h), ["Refill your bottle"]);
+});
+
+test("assistant confirm reply opens follow-up listening after speech ends naturally, not on barge-in", async () => {
+  const h = await headset({ page: true, streaming: true });
+  const socket = audioSocket(h);
+  h.receive({ type: "assistant", reply: "Add views from here? Say yes or no.", speak: true, confirm: true });
+  const line = h.spoken.at(-1);
+  line.onstart();
+  line.onend();
+  assert.equal(audioControls(socket).at(-1), "talk");
+
+  const talksBefore = audioControls(socket).filter((c) => c === "talk").length;
+  h.receive({ type: "assistant", reply: "Add views again? Say yes or no.", speak: true, confirm: true });
+  const second = h.spoken.at(-1);
+  second.onstart();
+  h.receive({ type: "voice", state: "listening" });
+  second.onend?.();
+  assert.equal(audioControls(socket).filter((c) => c === "talk").length, talksBefore);
+});
+
+test("enrolment result skips phone speech when speak is false", async () => {
+  const h = await headset({ page: true, streaming: true });
+  h.receive({
+    type: "enrolment",
+    id: "en_laptop",
+    status: "learned",
+    message: "The item is learned.",
+    version: 2,
+    collected: 10,
+    wanted: 10,
+    entity_id: 1,
+    speak: false,
+  });
+  assert.deepEqual(heard(h), []);
+});
+
+test("requestVideoFrameCallback is throttled to watch interval instead of every video frame", async () => {
+  const h = await headset({ page: true, eyes: 2, videoFrames: true });
+  h.advance(1000);
+  // 1 initial callback + 2 watch ticks (at 500ms and 1000ms) = 3 callbacks per eye (not ~50).
+  for (const video of h.videos) {
+    assert.ok(video.frameCallbacks <= 4, `expected throttled callbacks, got ${video.frameCallbacks}`);
+  }
+});
+
+test("PictureSender uses async canvas.toBlob when available and drops stale callbacks on stop", async () => {
+  let blobCallbacks = [];
+  let now = 1000;
+  let timerId = 0;
+  const timers = new Map();
+  class FakeFileReader {
+    readAsDataURL(blob) {
+      this.result = blob.dataUrl;
+      queueMicrotask(() => this.onload?.());
+    }
+  }
+  const canvas = {
+    width: 0,
+    height: 0,
+    getContext: () => ({ drawImage() {} }),
+    toBlob(cb) {
+      blobCallbacks.push(cb);
+    },
+    toDataURL() {
+      throw new Error("should use async toBlob when available");
+    },
+  };
+  const sandbox = vm.createContext({
+    FileReader: FakeFileReader,
+    performance: { now: () => now },
+    document: { createElement: () => canvas, hidden: false },
+    window: {
+      setTimeout(cb, delay) { timers.set(++timerId, cb); return timerId; },
+      clearTimeout(id) { timers.delete(id); },
+    },
+    HTMLMediaElement: { HAVE_CURRENT_DATA: 2 },
+  });
+  const cameraMod = new vm.SourceTextModule(source("camera"), { context: sandbox });
+  const diagMod = new vm.SourceTextModule(source("diag"), { context: sandbox });
+  const mathsMod = new vm.SourceTextModule(source("maths"), { context: sandbox });
+  await cameraMod.link((p) => (p === "/headset/diag.js" ? diagMod : mathsMod));
+  await cameraMod.evaluate();
+
+  const sent = [];
+  const fakeCamera = {
+    videos: [{ videoWidth: 640, videoHeight: 480 }],
+    canSend: () => true,
+    requestRestart() {},
+  };
+  const sender = new cameraMod.namespace.PictureSender(fakeCamera, (msg) => {
+    sent.push(msg);
+    return true;
+  });
+  sender.start();
+  for (const cb of [...timers.values()]) cb();
+  timers.clear();
+  assert.equal(blobCallbacks.length, 1);
+
+  // Stopping mid-encode must discard the stale callback.
+  sender.stop();
+  blobCallbacks.shift()({ dataUrl: "data:image/jpeg;base64,STALE" });
+  await settle();
+  assert.equal(sent.length, 0);
+
+  // Starting again delivers the fresh async JPEG.
+  sender.start();
+  for (const cb of [...timers.values()]) cb();
+  timers.clear();
+  assert.equal(blobCallbacks.length, 1);
+  blobCallbacks.shift()({ dataUrl: "data:image/jpeg;base64,FRESH" });
+  await settle();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].jpeg_b64, "FRESH");
+});
+
+test("HeadsetView.showDetections batches DOM box writes before layout reads", async () => {
+  const ops = [];
+  class FakeStyle {
+    set transform(v) { ops.push("write"); }
+    set width(v) { ops.push("write"); }
+    set height(v) { ops.push("write"); }
+    setProperty() { ops.push("write"); }
+  }
+  class FakeNode {
+    constructor(tag) {
+      this.tag = tag;
+      this.children = [];
+      this.dataset = new Proxy({}, {
+        set(target, prop, value) {
+          ops.push(`write:${String(prop)}`);
+          target[prop] = value;
+          return true;
+        },
+      });
+      this.style = new FakeStyle();
+      this.hidden = false;
+      this.textContent = "";
+    }
+    get firstElementChild() { return this.children[0]; }
+    get offsetHeight() { ops.push("read"); return 36; }
+    get offsetWidth() { ops.push("read"); return 110; }
+    append(...nodes) { this.children.push(...nodes); }
+    prepend(...nodes) { this.children.unshift(...nodes); }
+    setAttribute() {}
+    toggleAttribute() {}
+    remove() {}
+  }
+  const sandbox = vm.createContext({
+    performance: { now: () => 2000 },
+    document: {
+      createElement: (tag) => new FakeNode(tag),
+      createElementNS: (_ns, tag) => new FakeNode(tag),
+    },
+  });
+  const cardsMod = new vm.SourceTextModule(source("cards"), { context: sandbox });
+  const mathsMod = new vm.SourceTextModule(source("maths"), { context: sandbox });
+  await cardsMod.link(() => mathsMod);
+  await cardsMod.evaluate();
+
+  const view = Object.create(cardsMod.namespace.HeadsetView.prototype);
+  view.eyes = [{ layer: new FakeNode("div") }];
+  view.tracks = new Map();
+  view.reminders = new Map();
+  view.trainedBy = "us";
+  view.turning = false;
+  view.lastTurnEnd = -Infinity;
+  view.lastFrameId = 0;
+  view.pictureWidth = 500;
+  view.pictureHeight = 375;
+  view.crop = { x0: 0, y0: 0, fx: 1, fy: 1 };
+
+  const items = [
+    { track_id: 1, entity_id: 10, label: "Bottle", type: "item", confidence: 0.9, state: "confirmed", box: [0.1, 0.2, 0.3, 0.6] },
+    { track_id: 2, entity_id: 11, label: "Keys", type: "item", confidence: 0.88, state: "confirmed", box: [0.5, 0.2, 0.7, 0.6] },
+    { track_id: 3, entity_id: null, label: null, type: "item", kind: "cup", confidence: 0.5, state: "unsure", box: [0.75, 0.2, 0.9, 0.6] },
+  ];
+  view.showDetections(items, { id: 1, capturedAt: 2000 });
+
+  // All reads must occur in one contiguous block (no read -> write -> read reflow thrashing).
+  const firstRead = ops.indexOf("read");
+  const lastRead = ops.lastIndexOf("read");
+  assert.ok(firstRead >= 0, "expected layout reads");
+  for (let i = firstRead; i <= lastRead; i += 1) {
+    assert.equal(ops[i], "read", `interleaved ${ops[i]} between layout reads at index ${i}`);
   }
 });

@@ -22,6 +22,7 @@ class Element {
     this.text = "";
     this.textWrites = 0;
     this.replacements = 0;
+    this.listeners = new Map();
   }
   set textContent(value) { this.text = value; this.textWrites += 1; }
   get textContent() { return this.text; }
@@ -62,7 +63,13 @@ class Element {
     this.parent.children.splice(this.parent.children.indexOf(this), 1);
     this.parent = null;
   }
-  addEventListener() {}
+  addEventListener(type, fn) {
+    if (!this.listeners.has(type)) this.listeners.set(type, []);
+    this.listeners.get(type).push(fn);
+  }
+  async click() {
+    for (const fn of this.listeners.get("click") ?? []) await fn({ preventDefault() {} });
+  }
 }
 
 async function page({ reply = async () => ({}), imageDecode = true } = {}) {
@@ -110,11 +117,17 @@ async function page({ reply = async () => ({}), imageDecode = true } = {}) {
     },
   });
 
+  const apiCalls = [];
   const api = {
     BrainError: Error, goToPair() {}, pair() {},
-    request: async (url) => ({ json: async () => {
+    request: async (url, options) => ({ json: async () => {
+      apiCalls.push({ url, options });
       if (url === "/api/models") return { models: [], object_model: null };
-      return reply(url);
+      if (url === "/api/settings/voice-output") {
+        const custom = await reply(url, options);
+        return custom && "voice_output" in custom ? custom : { voice_output: options?.json?.voice_output ?? "phone" };
+      }
+      return reply(url, options);
     } }),
   };
   const live = {
@@ -133,7 +146,7 @@ async function page({ reply = async () => ({}), imageDecode = true } = {}) {
   });
   await script.evaluate();
   return {
-    node, images, intervals,
+    node, images, intervals, apiCalls,
     message: handlers.message,
     picture: () => node("view").children[0],
     paint: () => { for (const callback of paints.splice(0)) callback(); },
@@ -329,4 +342,37 @@ test("coalesces memory refreshes and keeps identical panel rows", async () => {
   assert.equal(refreshes, 4);
   assert.equal(today.children[0], sightingRow);
   assert.equal(reminders.children[0].children[0].children[0].textContent, reminderText);
+});
+
+test("speaker toggle loads and updates voice output setting", async () => {
+  let saved = "phone";
+  const screen = await page({
+    reply: async (url, options) => {
+      if (url === "/api/settings/voice-output") {
+        if (options?.method === "PUT") saved = options.json.voice_output;
+        return { voice_output: saved };
+      }
+      if (url.startsWith("/api/sightings?")) return { sightings: [] };
+      if (url === "/api/reminders") return { reminders: [] };
+      return {};
+    },
+  });
+  await settle();
+  const button = screen.node("voice-output");
+  const label = screen.node("voice-output-text");
+  assert.equal(label.textContent, "Speaker: Phone");
+  assert.equal(button.dataset.state, "phone");
+  assert.equal(button.getAttribute("aria-pressed"), "false");
+
+  await button.click();
+  await settle();
+  assert.equal(saved, "laptop");
+  assert.equal(label.textContent, "Speaker: Laptop");
+  assert.equal(button.dataset.state, "laptop");
+  assert.equal(button.getAttribute("aria-pressed"), "true");
+  assert.ok(
+    screen.apiCalls.some(
+      ({ url, options }) => url === "/api/settings/voice-output" && options?.method === "PUT" && options.json.voice_output === "laptop",
+    ),
+  );
 });

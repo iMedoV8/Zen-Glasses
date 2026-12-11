@@ -32,7 +32,7 @@
 | 8 | 5:30 | Did I do it today? | Earlier the wearer held the medicine up close; now asks → "seen held up close at …" + snapshot | The up-close rule | `did-i-log-up-close`, `did-i-answer` |
 | 9 | 6:00 | Where and who | "Where are my keys?" → last seen + snapshot; "Who did I see today?" → Dr. X and the time (the cloud language model writes the answer from the matching sightings) | Memory | `where-last-seen`, `faces-who-today`, `ask-memory-context` |
 | 10 | 6:45 | Ask anything | The wearer holds an unfamiliar object or a menu in another language: "Zen, what is this?" → an answer card labelled "cloud model (pretrained)". The audience page shows the exact picture that was sent | Cloud only when asked | `ask-question`, `ask-one-picture` |
-| 11 | 7:15 | Forget | "Forget Dr. X" → confirm → the name disappears; the deleted counts are shown | Privacy | `forget-by-name`, `forget-delete-all` |
+| 11 | 7:15 | Forget | "Forget Dr. X" → the name disappears immediately and Zen says what was removed (and what may remain in older pictures) | Privacy | `forget-by-name`, `forget-delete-all` |
 | 12 | 7:45 | Honesty slide | Table of trained by us / pretrained / cloud; failure cases; privacy measures | Honesty | `screen-audience-mirror` |
 | 13 | 8:15 | Close | "Ask it anything, and it knows **your** things" + results summary | — | — |
 

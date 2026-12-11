@@ -6,6 +6,7 @@ from collections.abc import Callable
 from contextlib import asynccontextmanager
 from ipaddress import IPv6Address, ip_address
 from time import monotonic
+from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -35,7 +36,8 @@ from zen_glasses.api.reminders import router as reminder_router
 from zen_glasses.api.startup import restore_items, restore_people
 from zen_glasses.api.videos import create_video_router, is_video_path
 from zen_glasses.assistant.cloud import CloudClient, CloudClients
-from zen_glasses.assistant.service import Assistant
+from zen_glasses.assistant.service import Assistant, Reply
+from zen_glasses.assistant.speaker import LaptopSpeaker
 from zen_glasses.assistant.speech import LocalSpeech, VoiceUploads
 from zen_glasses.assistant.voice_link import VoiceLink
 from zen_glasses.assistant.voice_worker import VoiceFactory
@@ -74,6 +76,12 @@ class ObjectModelRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     object_model: ModelSlot
+
+
+class VoiceOutputSetting(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    voice_output: Literal["phone", "laptop"]
 
 
 def _is_local(host: str) -> bool:
@@ -135,6 +143,7 @@ def create_app(
     clouds: CloudClients | None = None,
     local_speech: LocalSpeech | None = None,
     voice_factory: VoiceFactory | None = None,
+    speaker: LaptopSpeaker | None = None,
     enrolment_clock: Callable[[], float] = monotonic,
     reminder_clock: Callable[[], float] = monotonic,
     video_model_loader: Callable[[PerceptionPipeline], VideoModels | None] = load_video_models,
@@ -188,6 +197,7 @@ def create_app(
             yield
         finally:
             await voice.close()
+            await active_speaker.close()
             video = app.state.video_jobs
             try:
                 if video is not None:
@@ -234,9 +244,26 @@ def create_app(
     )
 
     app.state.assistant = assistant
+    app.state.voice_output = settings.voice_output
+    active_speaker = app.state.speaker = speaker if speaker is not None else LaptopSpeaker()
     voice = app.state.voice_link = VoiceLink(
         settings, assistant.handle_voice_command if assistant is not None else None, factory=voice_factory
     )
+    set_laptop_speaking = getattr(voice, "set_laptop_speaking", None)
+    if set_laptop_speaking is not None:
+        active_speaker.set_on_state(lambda state: set_laptop_speaking(state == "speaking"))
+    open_follow_up = getattr(voice, "open_follow_up", None)
+    if hasattr(voice, "on_barge_in"):
+        voice.on_barge_in = active_speaker.stop
+
+    def speak_voice_reply(reply: Reply) -> bool:
+        if app.state.voice_output != "laptop":
+            return False
+        active_speaker.speak(reply.reply, on_done=open_follow_up if reply.confirm else None)
+        return True
+
+    if hasattr(voice, "speak_reply"):
+        voice.speak_reply = speak_voice_reply
 
     @app.middleware("http")
     async def protect_http(request: Request, call_next):
@@ -315,6 +342,17 @@ def create_app(
             raise HTTPException(503, "That object model is not ready.") from None
         return request
 
+    @app.get("/api/settings/voice-output", response_model=VoiceOutputSetting)
+    async def get_voice_output() -> VoiceOutputSetting:
+        return VoiceOutputSetting(voice_output=app.state.voice_output)
+
+    @app.put("/api/settings/voice-output", response_model=VoiceOutputSetting)
+    async def set_voice_output(request: VoiceOutputSetting) -> VoiceOutputSetting:
+        app.state.voice_output = request.voice_output
+        if request.voice_output == "phone":
+            active_speaker.stop()
+        return request
+
     @app.post("/api/pair")
     async def pair(request: PairRequest):
         token = app.state.pairing.pair(request.code)
@@ -335,12 +373,31 @@ def create_app(
     app.include_router(reminder_router)
     app.include_router(create_enrolment_router(teaching))
     app.include_router(create_forget_router(forget))
-    app.include_router(create_assistant_router(assistant, uploads))
+    app.include_router(
+        create_assistant_router(
+            assistant,
+            uploads,
+            voice_output=lambda: app.state.voice_output,
+            speaker=active_speaker,
+            open_follow_up=open_follow_up,
+        )
+    )
     if settings.video_search:
         app.include_router(create_video_router(pipeline))
     paired_socket = [Depends(check_connection), Depends(require_token)]
     app.include_router(
-        create_live_router(settings, pipeline, memory, teaching, reminders, forget, assistant, voice),
+        create_live_router(
+            settings,
+            pipeline,
+            memory,
+            teaching,
+            reminders,
+            forget,
+            assistant,
+            voice,
+            voice_output=lambda: app.state.voice_output,
+            speaker=active_speaker,
+        ),
         dependencies=paired_socket,
     )
     app.include_router(create_audio_router(voice), dependencies=paired_socket)
