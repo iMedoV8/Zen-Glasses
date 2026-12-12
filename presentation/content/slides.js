@@ -1,8 +1,8 @@
 /* The talk, in order: one entry per slide with its title, speaker, rough minutes and notes.
    The slide's picture and animation live in slides/act1.js, tech.js, rungs.js, act2.js and act3.js under the same id.
-   Speakers, about 10 minutes each (28.7 in all), in back-to-back blocks: data worker (title to rung 1: the
+   Speakers, about 10 minutes each (27.5 in all), in back-to-back blocks: data worker (title to rung 1: the
    opening, the data, the model, the recipe and how settings are chosen), team lead (rungs 2 to 8, the ladder
-   recap, Watch it learn), screens worker (five demos, evaluation, where it fails, privacy, close).
+   recap, Watch it learn), screens worker (two demo slides, evaluation, where it fails, privacy, close).
    Change a speaker here only. */
 window.ZEN_SLIDES = [
   {id: 'title', act: 'Act 1 · Why and how we trained', title: 'Zen Glasses', speaker: 'Data worker', minutes: 0.8,
@@ -43,14 +43,8 @@ window.ZEN_SLIDES = [
    notes: 'Each dot is one photo of an item. Pink is your item; white are four items that look just like it (if asked: they are five lookalike cans from CORe50, which has no bottles). These photos come from CORe50 validation sessions, so no model trained on them. "Before" is the pretrained DINOv3-small; "after" is our rung 6 winner. Press → and watch the pink photos pull together. No score is on this slide on purpose: the scores were on the ladder you just saw. If asked for a number: the gap between same-item and different-item similarity grew from 0.108 to 0.138 (it is a gap, not an accuracy, so it is small). If asked: each model\'s fingerprints are squeezed into 3-D, and each map is only turned to line up with the pretrained one, never stretched, so shapes change only because the model changed. Read the two numbers from the screen: a modest, real gain. Do not oversell it. Hand over to the screens worker.'},
   {id: 'mine', act: 'Act 2 · The demo', title: 'Which one is mine?', speaker: 'Screens worker', minutes: 1.2, demo: true,
    notes: 'Replay by default. Press L to go live if the headset is running. Nine bottles on a shelf. Pretrained only: it finds every bottle, but each one is just "bottle"; it has no idea which is yours. Press →: trained by us, after you taught it your red bottle, only yours gets the pink outline. Say what does the work: our trained model. The harder case, real lookalikes, is the ladder and the moved-item check you just saw.'},
-  {id: 'people', act: 'Act 2 · The demo', title: 'Meet the TA', speaker: 'Screens worker', minutes: 1.3, demo: true,
-   notes: 'The TA is drawn here; no real face is in the deck. A face is learned only when the wearer names it. Everyone else stays "unknown". Then the person reminder pops up the next time the TA is seen. Faces use ready-made models, not trained by us.'},
-  {id: 'teach', act: 'Act 2 · The demo', title: 'Teach a new item', speaker: 'Screens worker', minutes: 1.1, demo: true,
-   notes: '"This is my water bottle." About 10 pictures, no retraining: the model was trained to make fingerprints, so a new item is just a new saved fingerprint. This is why we chose metric learning over a classifier.'},
-  {id: 'keys', act: 'Act 2 · The demo', title: 'Where are my keys?', speaker: 'Screens worker', minutes: 1.1, demo: true,
-   notes: 'Asked out loud. The answer comes from the sightings log on the laptop, with the snapshot. Stress the wording: "last seen", never "it is there now".'},
-  {id: 'forget', act: 'Act 2 · The demo', title: 'Forget', speaker: 'Screens worker', minutes: 1.1, demo: true,
-   notes: '"Forget the TA." It asks for a yes, then removes every fingerprint, sighting, snapshot and reminder. A test proves it.'},
+  {id: 'day', act: 'Act 2 · The demo', title: 'A day with the glasses', speaker: 'Screens worker', minutes: 3.4, demo: true,
+   notes: 'One slide, four moments from one day; press → for each. 1 · Meet the TA: a face is learned only when the wearer names it, everyone else stays "unknown"; then the person reminder. Faces use ready-made models, not trained by us. The TA is drawn here; no real face is in the deck. 2 · Teach a new item: "This is my water bottle." About 10 pictures, no retraining: the model was trained to make fingerprints, so a new item is just a new saved fingerprint. This is why we chose metric learning over a classifier. 3 · Where are my keys?: answered from the sightings log on the laptop, with the snapshot. Stress the wording: "last seen", never "it is there now". 4 · Forget: it asks for a yes (press → after the question), then removes every fingerprint, sighting, snapshot and reminder, and the TA goes back to "unknown", like any stranger. A test proves nothing is left.'},
   {id: 'eval', act: 'Act 3 · Evaluation and honesty', title: 'Evaluation', speaker: 'Screens worker', minutes: 0.9,
    notes: 'The model we trained against the pretrained start, on the same questions. Read the label on the chart: these are validation scores, because each test set is opened once, after the last rung is chosen, so no choice can peek at it. On new products training adds the gap shown; on a moved item the score is lower, which is why rungs 7 and 8 exist. Only measured numbers are on this slide. When the test numbers land, the chart switches to them by itself.'},
   {id: 'honest', act: 'Act 3 · Evaluation and honesty', title: 'What we trained, and where it fails', speaker: 'Screens worker', minutes: 0.8,
@@ -64,6 +58,14 @@ window.ZEN_SLIDES = [
 /* Archived slides: kept, but not shown in the talk, the overview or the PDF. To bring one back, move its
    entry into ZEN_SLIDES above, at the place you want it. Its picture and animation stay in slides/act2.js. */
 window.ZEN_ARCHIVED = [
+  {id: 'people', act: 'Act 2 · The demo', title: 'Meet the TA', speaker: 'Screens worker', minutes: 1.3, demo: true,
+   notes: 'The TA is drawn here; no real face is in the deck. A face is learned only when the wearer names it. Everyone else stays "unknown". Then the person reminder pops up the next time the TA is seen. Faces use ready-made models, not trained by us.'},
+  {id: 'teach', act: 'Act 2 · The demo', title: 'Teach a new item', speaker: 'Screens worker', minutes: 1.1, demo: true,
+   notes: '"This is my water bottle." About 10 pictures, no retraining: the model was trained to make fingerprints, so a new item is just a new saved fingerprint. This is why we chose metric learning over a classifier.'},
+  {id: 'keys', act: 'Act 2 · The demo', title: 'Where are my keys?', speaker: 'Screens worker', minutes: 1.1, demo: true,
+   notes: 'Asked out loud. The answer comes from the sightings log on the laptop, with the snapshot. Stress the wording: "last seen", never "it is there now".'},
+  {id: 'forget', act: 'Act 2 · The demo', title: 'Forget', speaker: 'Screens worker', minutes: 1.1, demo: true,
+   notes: '"Forget the TA." It asks for a yes, then removes every fingerprint, sighting, snapshot and reminder. A test proves it.'},
   {id: 'ask', act: 'Act 2 · The demo', title: 'Ask about what I see', speaker: 'Screens worker', minutes: 1.2, demo: true,
    notes: 'Only on request: one picture goes to a cloud model, at most 1024 pixels and without metadata. The answer card says the model is pretrained, not ours. One setting turns all cloud use off.'}
 ];

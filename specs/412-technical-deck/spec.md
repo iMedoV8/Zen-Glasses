@@ -17,14 +17,17 @@
 10. The tuning slide is removed; its facts (search, folds, seeds, test opened once) move into the training recipe slide as one strip. The rung 1 slide and the ladder recap change speaker to keep the thirds even.
 11. The ladder recap is slide 17, right after rung 8; Watch it learn follows it.
 12. "Ask about what I see" is archived (12 Dec): out of the talk, kept in `ZEN_ARCHIVED` so it can come back.
+13. (12 Dec) Meet the TA, Teach a new item, Where are my keys? and Forget become one slide, **A day with the glasses**: one headset view that changes at each press, with the four moments listed on the left; Forget turns the TA back to "unknown". The four old slides are archived.
+14. (12 Dec) The data and splits slide becomes **zones with walls**: Training | Validation | Test, one row per dataset, CORe50's sessions move into their zones; the room photos' dropped pictures are one small line.
+15. (12 Dec) The training recipe slide becomes **one training run**: the learning rate from rung 5's config (our chosen run) and rung 3's real validation curve (`results/rung3_log.csv`), labelled as such; rung 5's values in the readouts.
 
 ## In short
 
-The deck grows from 18 to 27 slides (about 29 minutes). The training story now runs data and splits → the model → the recipe and how settings are chosen → one slide per rung → the ladder recap → Watch it learn. Every number on the new slides is read from a file: `results/`, the rung configs in `configs/`, the split lists in `splits/`, or the model code. Nothing is typed in by hand.
+The deck grows from 18 to 24 slides (about 28 minutes). The training story now runs data and splits → the model → the recipe and how settings are chosen → one slide per rung → the ladder recap → Watch it learn. Every number on the new slides is read from a file: `results/`, the rung configs in `configs/`, the split lists in `splits/`, or the model code. Nothing is typed in by hand.
 
 ## Requirements
 
-- **FR-001** 27 slides in the order above; text, speakers and notes in `presentation/content/slides.js`.
+- **FR-001** 24 slides in the order above (Meet the TA, Teach a new item, Where are my keys? and Forget are merged into one slide, A day with the glasses, and kept in the archive); text, speakers and notes in `presentation/content/slides.js`.
 - **FR-002** Each rung slide shows: what changed from the rung before (read from the two configs), the score with its change and, where computed, its 95% interval, one proof, the idea in plain words (no equations), the key settings, and where the run came from (config, device, seeds).
 - **FR-003** The architecture slide reads its numbers (patch size, tokens, blocks, heads, widths, parameter counts) from the model code, without downloading weights.
 - **FR-004** Pretrained vs trained by us is shown on every rung slide (the model strip and the "trained by" readout).
@@ -32,6 +35,6 @@ The deck grows from 18 to 27 slides (about 29 minutes). The training story now r
 
 ## Success criteria
 
-- **SC-001** All 27 slides play forward and back with no console errors.
-- **SC-002** The PDF has 27 pages.
+- **SC-001** All 24 slides play forward and back with no console errors.
+- **SC-002** The PDF has 24 pages.
 - **SC-003** The tests in `tests/test_presentation_numbers.py` and `tests/test_presentation_model_facts.py` pass: every exported config value, split size and model fact matches its source.

@@ -78,102 +78,156 @@ def('arch', {
      .fromTo(h.qa('.abar i'), {scaleX: 0, transformOrigin: 'left center'}, {scaleX: 1, duration: .8, stagger: .3, ease: 'power3.out'}, 5.8);
   }
 });
-/* shared: a technical slide = the open title on top, one glass panel of steps, an optional band below */
-const step = (k, title, visual, value, cap) => `<div class="astep" data-s="${k}"><div class="slab"><b>0${k + 1}</b>${title}</div>
-  <div class="avis">${visual}</div><div class="aval">${value}</div><p class="acap">${cap}</p></div>`;
-const techSlide = (id, o) => def(id, {
+/* =====================================================================
+   Data and splits: three zones (training | validation | test) with walls between them.
+   Each dataset is one row; CORe50's 11 sessions start in one line and move into their zones.
+   ===================================================================== */
+const COLS = [296, 420, 312, 380], COLX = COLS.reduce((a, w) => (a.push(a[a.length - 1] + w), a), [0]);
+const TILE = 36;
+const wb = s => s.replace(/_/g, '_<wbr>');
+const cnt = n => `<b class="zn" data-n="${n || 0}">${big(n)}</b>`;
+def('splits', {
   dim: .88,
-  html: () => `<div class="tilt"><div class="cap glass tech"><div class="kicker">${o.kicker}</div><h2>${o.title}</h2><p>${o.lead}</p></div></div>
-    <div class="depth"><div class="arch glass ${o.grid}${o.flow ? '' : ' noflow'}">${o.steps()}${o.band ? `<div class="tband">${o.band()}</div>` : ''}</div></div>`,
+  html(){
+    const sp = f => S[f] || {}, so = k => sp(`splits/sop_v1/${k}.txt`), co = k => sp(`splits/core50_v1/${k}.txt`), po = k => sp(`splits/pods_v1/${k}.txt`).pictures || 0;
+    const sopAll = ['train', 'val', 'test'].reduce((a, k) => a + (so(k).pictures || 0), 0) || 1;
+    const coAll = ['train', 'check', 'test'].reduce((a, k) => a + (co(k).pictures || 0), 0) || 1;
+    const Q = [['normal', 'in_distribution'], ['pose', 'pose'], ['clutter', 'distractors'], ['both', 'pose_and_distractors']], qAll = Q.reduce((a, [, k]) => a + po(k), 0) || 1;
+    const bg = sp('splits/backgrounds_v1/counts.json'), seen = bg.seen || 1, dropped = (bg.seen || 0) - (bg.kept || 0);
+    const bar = (part, all, c) => `<div class="zbar ${c}"><i style="width:${(part / all * 100).toFixed(1)}%"></i></div>`;
+    const none = '<div class="zc none"><span>not used</span></div>';
+    const sopCell = (k, c) => `<div class="zc ${c}"><div class="zl">${cnt(so(k).products)}<span>products</span></div>${bar(so(k).pictures || 0, sopAll, c)}<small>${big(so(k).pictures)} photos · ${pct(so(k).pictures || 0, sopAll)}</small></div>`;
+    const ses = k => (co(k).sessions || []).map(x => +x.slice(1)).sort((x, y) => x - y);
+    const zone = {train: ses('train'), check: ses('check'), test: ses('test')};
+    const coCell = (k, c) => `<div class="zc ${c}"><div class="zl">${cnt(co(k).pictures)}<span>photos</span></div><div class="zslot"></div><small>${zone[k].length > 3 ? `${zone[k].length} sessions` : `session${zone[k].length > 1 ? 's' : ''} ${zone[k].join(', ')}`} · ${pct(co(k).pictures || 0, coAll)}</small></div>`;
+    /* each tile's final place in its zone, and its place in the starting line 1..11 */
+    const col = {train: 1, check: 2, test: 3};
+    const tiles = Object.entries(zone).flatMap(([k, list]) => list.map((n, i) => ({n, k, x: COLX[col[k]] + 22 + i * TILE, x0: COLX[1] + 22 + (n - 1) * TILE})));
+    const lab = (name, sub, guard, note) => `<div class="zlab"><b>${name}</b><span>${sub}</span>${guard ? `<em class="zguard"><i></i>${wb(guard)}</em>` : ''}${note ? `<em class="znote">${note}</em>` : ''}</div>`;
+    return `<div class="tilt"><div class="cap glass tech"><div class="kicker">The data, in detail</div><h2>Four datasets, split so nothing leaks</h2>
+        <p>Every split is a fixed list of files. A product, a session or a test object sits on one side of a wall only.</p></div></div>
+      <div class="depth"><div class="zones">
+        <div class="zhead"><div></div>
+          <div class="zh train"><b><i></i>Training</b><span>the model learns from these</span></div>
+          <div class="zh check"><b><i></i>Validation</b><span>every choice is made here</span></div>
+          <div class="zh test"><b><i></i>Test</b><span>opened once, at the end</span></div></div>
+        <div class="zrow">${lab('SOP', 'catalogue photos, split by product', 'test_data_no_leaks_sop')}${sopCell('train', 'train')}${sopCell('val', 'check')}${sopCell('test', 'test')}</div>
+        <div class="zrow r-core">${lab('CORe50', `${co('train').objects || ''} objects in rooms, split by session`, 'test_data_no_leaks_core50_sessions')}${coCell('train', 'train')}${coCell('check', 'check')}${coCell('test', 'test')}
+          ${tiles.map(o => `<i class="ztile ${o.k}" data-dx="${o.x0 - o.x}" style="left:${o.x}px">${o.n}</i>`).join('')}</div>
+        <div class="zrow">${lab('PODS', 'household objects, split by object', 'test_data_no_leaks_configs_refuse_pods_lists')}${none}${none}
+          <div class="zc test"><div class="zl">${cnt(sp('splits/pods_v1/objects.txt').pictures)}<span>objects</span></div>
+            <div class="zq">${Q.map(([l, k]) => `<i style="width:${(po(k) / qAll * 100).toFixed(1)}%">${l} ${Math.round(po(k) / qAll * 100)}%</i>`).join('')}</div>
+            <small>${big(qAll)} test photos · ${big(po('teach'))} to teach</small></div></div>
+        <div class="zrow">${lab('Room photos', 'ARKitScenes and Hypersim, for rung 7', '', `${big(dropped)} dropped: a person, a face, or by hand`)}
+          <div class="zc train"><div class="zl">${cnt(bg.kept)}<span>rooms kept</span></div>${bar(bg.kept || 0, seen, 'train')}<small>${pct(bg.kept || 0, seen)} of ${big(bg.seen)} seen · behind SOP products</small></div>${none}${none}</div>
+        <i class="wall" style="left:${COLX[2]}px"></i><i class="wall" style="left:${COLX[3]}px"></i>
+        <span class="wtag" style="left:${COLX[2]}px">no overlap</span><span class="wtag" style="left:${COLX[3]}px">no overlap</span>
+      </div></div>`;
+  },
   build(t, h){
     t.call(() => h.ro([]), null, 0);
     h.capIn(t, h.q('.cap'));
-    const steps = h.qa('.astep');
-    t.fromTo(h.q('.arch'), {opacity: 0, y: 30, filter: 'blur(12px)'}, {opacity: 1, y: 0, filter: 'blur(0px)', duration: 1}, .3)
-     .set([...steps, h.q('.tband')].filter(Boolean), {opacity: 0}, 0);
-    steps.forEach((st, i) => {
-      const at = .8 + i * .45;
-      t.fromTo(st, {opacity: 0, y: 16}, {opacity: 1, y: 0, duration: .6}, at)
-       .fromTo(st.querySelectorAll('.dbar i, .tsess i, .tlist li, .lrc path'), {opacity: 0}, {opacity: 1, duration: .3, stagger: .04}, at + .2);
+    const rows = h.qa('.zrow'), tiles = h.qa('.ztile'), walls = h.qa('.wall');
+    const countTo = (el, at) => { const to = +el.dataset.n, o = {v: 0}; t.fromTo(o, {v: 0}, {v: to, duration: 1, ease: 'power2.out', onUpdate(){ el.textContent = Math.round(o.v).toLocaleString('en-US'); }}, at); };
+    t.set(tiles, {x: (i, el) => +el.dataset.dx}, 0).set(h.qa('.zguard i'), {scale: 0}, 0).set(h.qa('.wtag'), {opacity: 0}, 0)
+     .fromTo(h.qa('.zh'), {opacity: 0, y: -12}, {opacity: 1, y: 0, duration: .6, stagger: .1}, .3)
+     .fromTo(walls, {scaleY: 0}, {scaleY: 1, duration: 1.3, ease: 'power3.inOut', stagger: .15}, .45);
+    rows.forEach((r, i) => {
+      const at = .7 + i * .16;
+      t.fromTo(r, {opacity: 0, x: -18}, {opacity: 1, x: 0, duration: .7}, at)
+       .fromTo(r.querySelectorAll('.zbar i, .zq i'), {scaleX: 0}, {scaleX: 1, duration: .9, ease: 'power3.out', stagger: .05}, at + .3);
+      r.querySelectorAll('.zn').forEach(el => countTo(el, at + .2));
     });
-    if (h.q('.tband')) { h.beat(t, .9 + steps.length * .45); t.fromTo(h.q('.tband'), {opacity: 0, y: 12}, {opacity: 1, y: 0, duration: .6}, 1 + steps.length * .45); }
+    t.fromTo(tiles, {opacity: 0, scale: .5}, {opacity: 1, scale: 1, duration: .35, stagger: .04, ease: 'back.out(2)'}, 1.1);
+    /* the press: CORe50's sessions leave the starting line for their zones, and the walls light up as they land */
+    h.beat(t, 2.6);
+    t.to(tiles, {x: 0, duration: .9, ease: 'power3.inOut', stagger: {each: .05, from: 'end'}}, 2.65)
+     .fromTo(tiles, {'--c': 0}, {'--c': 1, duration: .4, stagger: {each: .05, from: 'end'}}, 3.15)
+     .fromTo(walls, {'--glow': 0}, {'--glow': 1, duration: .3, yoyo: true, repeat: 1}, 3.5)
+     .fromTo(h.qa('.zguard i'), {scale: 0}, {scale: 1, duration: .4, stagger: .12, ease: 'back.out(3)'}, 3.7)
+     .fromTo(h.qa('.wtag'), {opacity: 0, y: 6}, {opacity: 1, y: 0, duration: .5, stagger: .1}, 3.8);
   }
 });
 
 /* =====================================================================
-   Data and splits
+   Training recipe: one training run, epoch 0 to the end.
+   Top lane: the learning rate of our head and of Meta's blocks, drawn from rung 5's config (our chosen run).
+   Bottom lane: rung 3's real validation score per epoch (results/rung3_log.csv), the same schedule.
    ===================================================================== */
-const seg = (parts) => `<div class="tstack">${parts.map(([w, c]) => `<i class="${c}" style="width:${w}%"></i>`).join('')}</div>`;
-const rows = list => `<ul class="tlist num">${list.map(([k, v, c, sub, pc]) => `<li><span>${c ? `<i class="${c}"></i>` : ''}${k}${sub ? `<small>${sub}</small>` : ''}</span>${pc != null ? `<em class="tpct">${pc}</em>` : ''}<b>${v}</b></li>`).join('')}</ul>`;
-const share = (x, all) => all ? `${(x / all * 100).toFixed(1)}%` : null;
-techSlide('splits', {
-  kicker: 'The data, in detail',
-  title: 'Four datasets, split so nothing leaks',
-  lead: 'Every split is a fixed list of picture files. A product, a session or a test object is never in two splits.',
-  grid: 'c4',
-  steps: () => {
-    const sp = f => S[f] || {}, tr = sp('splits/sop_v1/train.txt'), va = sp('splits/sop_v1/val.txt'), te = sp('splits/sop_v1/test.txt');
-    const allP = (tr.pictures || 0) + (va.pictures || 0) + (te.pictures || 0) || 1, w = x => ((x.pictures || 0) / allP * 100).toFixed(1);
-    const ses = f => (sp(`splits/core50_v1/${f}.txt`).sessions || []).map(x => +x.slice(1));
-    const ctr = ses('train'), cch = ses('check'), cte = ses('test'), cta = ses('teach');
-    const cp = f => sp(`splits/core50_v1/${f}.txt`).pictures || 0, call = cp('train') + cp('check') + cp('test');
-    const kind = n => cte.includes(n) ? 'test' : cch.includes(n) ? 'check' : cta.includes(n) ? 'train teach' : ctr.includes(n) ? 'train' : '';
-    const pn = k => sp(`splits/pods_v1/${k}.txt`).pictures || 0, pod = k => big(pn(k));
-    const qall = ['in_distribution', 'pose', 'distractors', 'pose_and_distractors'].reduce((a, k) => a + pn(k), 0);
-    const bg = sp('splits/backgrounds_v1/counts.json'), seen = bg.seen || 1, pw = x => ((x || 0) / seen * 100).toFixed(1);
-    return step(0, 'SOP · catalogue photos',
-        seg([[w(tr), 'train'], [w(va), 'check'], [w(te), 'test']]) + rows([['train', big(tr.products), 'train', `${big(tr.pictures)} photos`, share(tr.pictures, allP)], ['validation', big(va.products), 'check', `${big(va.pictures)} photos`, share(va.pictures, allP)], ['test', big(te.products), 'test', `${big(te.pictures)} photos`, share(te.pictures, allP)]]),
-        `${big((tr.products || 0) + (va.products || 0) + (te.products || 0))} products`, 'Split by product: each product sits in one split only.')
-      + step(1, 'CORe50 · objects in rooms',
-        `<div class="tsess">${Array.from({length: 11}, (_, i) => `<i class="${kind(i + 1)}"><b>${i + 1}</b></i>`).join('')}</div>`
-        + rows([['train', big(cp('train')), 'train', `${ctr.length} sessions`, share(cp('train'), call)], ['check', big(cp('check')), 'check', `session ${cch.join(', ')}`, share(cp('check'), call)], ['test', big(cp('test')), 'test', `sessions ${cte.join(', ')}`, share(cp('test'), call)]]),
-        `${big(sp('splits/core50_v1/train.txt').objects)} objects × 11 sessions`, 'Split by session; numbers are photos. Test sessions are never opened.')
-      + step(2, 'PODS · the final test',
-        rows([['teach: 3 per object', pod('teach'), '', '', 'gallery'], ['normal views', pod('in_distribution'), '', '', share(pn('in_distribution'), qall)], ['new pose', pod('pose'), '', '', share(pn('pose'), qall)], ['clutter', pod('distractors'), '', '', share(pn('distractors'), qall)], ['new pose + clutter', pod('pose_and_distractors'), '', '', share(pn('pose_and_distractors'), qall)]]),
-        `${big(sp('splits/pods_v1/objects.txt').pictures)} objects`, 'Shares are of the test photos. Used once per final model; no config may read it.')
-      + step(3, 'Room photos · backgrounds',
-        seg([[pw(bg.kept), 'train'], [pw(bg.dropped_person), 'test'], [pw(bg.dropped_face), 'test'], [pw(bg.removed_by_hand), 'muted']]) + rows([['kept', big(bg.kept), 'train', '', share(bg.kept, seen)], ['dropped: a person', big(bg.dropped_person), 'test', '', share(bg.dropped_person, seen)], ['dropped: a face', big(bg.dropped_face), 'test', '', share(bg.dropped_face, seen)], ['removed by hand', big(bg.removed_by_hand), 'muted', '', share(bg.removed_by_hand, seen)]]),
-        `${big(bg.kept)} rooms`, 'ARKitScenes and Hypersim, put behind SOP products in rung 7.');
-  },
-  band: () => `<div class="tchecks"><span class="slab">Checked by tests</span>${['test_data_no_leaks_sop', 'test_data_no_leaks_core50_sessions', 'test_data_no_leaks_configs_refuse_pods_lists'].map(t => `<span class="tchip"><i></i>${t}</span>`).join('')}</div>`
-});
-
-/* =====================================================================
-   Training recipe (the rung 5 winner's settings, used from rung 4 on)
-   ===================================================================== */
-techSlide('recipe', {
-  kicker: 'How we train',
-  title: 'The training recipe',
-  lead: 'Rungs 3 to 8 share one recipe; each changes only what it tests. Values from our chosen run, rung 5 (triplet).',
-  grid: 'c3 rows',
-  steps: () => {
+def('recipe', {
+  dim: .7,
+  html(){
     const c = C[R['5']] || {}, g = k => k.split('.').reduce((v, x) => v == null ? v : v[x], c);
     const f = v => typeof v === 'number' ? (Math.abs(v) < 1e-3 ? v.toExponential(1).replace('e-0', 'e-') : String(+v.toPrecision(3))) : v;
-    const lh = g('training.lr.head'), lb = g('training.lr.backbone'), logw = v => ((Math.log10(v) + 6) / 4 * 100).toFixed(1);
-    const sp = (g('search.space') || {})['training.weight_decay'] || {}, wd = g('training.weight_decay');
-    const wdPos = sp.high ? ((wd - sp.low) / (sp.high - sp.low) * 100).toFixed(1) : 50;
-    const E = g('training.epochs') || 20, W = 250, Hh = 72, X = e => (6 + e / E * (W - 12)).toFixed(1), Y = v => (Hh - 16 - v * (Hh - 22)).toFixed(1);
-    const pts = [[0, .1], [g('training.schedule.warmup_epochs') || 1, 1]];
-    for (let i = 1; i <= 24; i++) { const w0 = pts[1][0], e = w0 + (E - w0) * i / 24; pts.push([e, .5 * (1 + Math.cos(Math.PI * i / 24))]); }
-    const lr = `<svg class="lrc" width="${W}" height="${Hh}" viewBox="0 0 ${W} ${Hh}" aria-label="Learning rate: one warm-up epoch, then a cosine curve down to zero"><path class="ax" d="M6 ${Hh - 16}H${W - 6}"/><path d="M${pts.map(([e, v]) => `${X(e)} ${Y(v)}`).join('L')}"/><text x="${X(pts[1][0])}" y="${Hh}" class="lt">warm-up</text><text x="${W - 6}" y="${Hh}" class="lt" text-anchor="end">epoch ${E}</text></svg>`;
-    const P = g('training.batch.p'), K = g('training.batch.k');
-    const dots = `<div class="tdots">${Array.from({length: 12}, (_, i) => `<span>${Array.from({length: K}, () => `<i class="${i === 0 ? 'on' : ''}"></i>`).join('')}</span>`).join('')}<em>… ${P}</em></div>`;
-    const stop = `<div class="tepochs">${[.3, .45, .55, .62, .66, .69, .7, .69, .7, .68].map((v, i) => `<i class="${i === 6 ? 'best' : i > 6 ? 'after' : ''}" style="height:${(v * 60).toFixed(0)}px"></i>`).join('')}</div>`;
-    return step(0, 'Optimizer', `<div class="tbars"><div><span>head</span><i style="width:${logw(lh)}%"></i><b>${f(lh)}</b></div><div><span>blocks</span><i class="pre" style="width:${logw(lb)}%"></i><b>${f(lb)}</b></div></div>`,
-        'AdamW', `Two learning rates: Meta's blocks learn ${Math.round(lh / lb)}× slower than our new head, so we keep what they know.`)
-      + step(1, 'Learning rate over time', lr, g('training.schedule.kind'), 'One warm-up epoch from 10%, then it eases down to zero.')
-      + step(2, 'Batches', dots, `${P} × ${K}`, `${P} products, ${K} photos each, so every photo has partners to compare with.`)
-      + step(3, 'Weight decay', `<div class="trange"><span>${sp.low}</span><i><b style="left:${wdPos}%"></b></i><span>${sp.high}</span></div><small class="tnote">searched range</small>`, f(wd), 'Pulls the weights toward zero a little each step, so the model does not memorise.')
-      + step(4, 'Precision', `<div class="tbars"><div><span>32-bit</span><i class="pre" style="width:100%"></i></div><div><span>${g('training.mixed_precision')}</span><i style="width:50%"></i></div></div>`, g('training.mixed_precision'), 'Half-size numbers on the GPU: faster and half the memory.')
-      + step(5, 'Stopping', stop + '<small class="tnote">drawn example</small>', `patience ${g('training.patience')}`, `Up to ${E} epochs. After ${g('training.patience')} with no gain on validation it stops and keeps the best (pink).`);
-  },
-  band: () => {
-    const sr = (C[R['5']] || {}).search || {};
-    const steps = [[`Optuna, ${sr.trials} tries`, `${sr.epochs} epochs on ${Math.round((sr.subset || 0) * 100)}% of the products; weak tries stop early`],
+    const lh = g('training.lr.head'), lb = g('training.lr.backbone'), E = g('training.epochs') || 20, warm = g('training.schedule.warmup_epochs') || 1;
+    const cv = ((N.details || {}).curves || {})['3'] || {points: []}, P3 = cv.points;
+    const X = e => (64 + e / E * 776).toFixed(1);
+    /* lane 1: learning rate, as a share of the head's peak */
+    const L1 = v => (200 - v * 142).toFixed(1), sched = e => e <= warm ? .1 + .9 * e / warm : .5 * (1 + Math.cos(Math.PI * (e - warm) / (E - warm)));
+    const es = Array.from({length: 81}, (_, i) => i * E / 80);
+    const lrPath = k => 'M' + es.map(e => `${X(e)} ${L1(sched(e) * k)}`).join('L');
+    /* lane 2: validation Recall@1, 0.68 to 0.82 */
+    const L2 = v => (470 - (v - .68) / .14 * 200).toFixed(1);
+    let best = -1, run = 0; const miss = [];
+    P3.forEach(([e, v]) => { if (v > best) { best = v; run = 0; } else { run++; miss.push(e); } });
+    const bi = P3.reduce((m, p, i) => p[1] > P3[m][1] ? i : m, 0), bp = P3[bi] || [0, 0];
+    const valPath = P3.length ? 'M' + P3.map(([e, v]) => `${X(e)} ${L2(v)}`).join('L') : '';
+    const sr = c.search || {};
+    const pick = [[`Optuna · ${sr.trials} tries`, `${sr.epochs} epochs on ${Math.round((sr.subset || 0) * 100)}% of the products; weak tries stop early`],
       ['3 folds', 'split by product; the winner must hold up on all three'],
       ['3 seeds', 'the winner trained 3 times; we report the mean'],
-      ['test set opened once', 'only for the final number; everything before uses validation']];
-    return `<div class="tchoose"><span class="slab">How we choose the settings<em>From rung 6 on: the average of the catalogue and moved-item scores</em></span><div class="tflow">${steps.map(([b, t]) => `<div><b>${b}</b><span>${t}</span></div>`).join('<i>→</i>')}</div></div>`;
+      ['Test, once', 'only for the final number; everything before uses validation']];
+    return `<div class="tilt"><div class="cap glass"><div class="kicker">How we train</div><h2>The training recipe</h2>
+        <p>One recipe for rungs 3 to 8; each rung changes only what it tests. The values come from our chosen run, rung 5.</p>
+        <div class="tag sure"><i></i>Meta's blocks learn ${Math.round(lh / lb)}× slower than our new head, so they keep what they know</div></div></div>
+      <div class="depth">
+        <div class="run glass"><svg viewBox="0 0 872 520" aria-label="One training run: learning rate and validation score per epoch">
+          <text class="rl" x="64" y="34">Learning rate<tspan class="rs" dx="14">AdamW · rung 5 config</tspan></text>
+          <rect class="warm" x="64" y="52" width="${(X(warm) - 64).toFixed(1)}" height="148"/><text class="ann am" x="64" y="220">warm-up, ${warm} epoch</text>
+          <path class="base" d="M64 200H840"/>
+          <path class="lr hd" d="${lrPath(1)}"/><path class="lr bk" d="${lrPath(lb / lh)}"/>
+          <text class="ann pk" x="${(+X(warm) + 14).toFixed(1)}" y="88">our head · ${f(lh)}</text>
+          <text class="ann" x="${X(E * .36)}" y="182">Meta's blocks · ${f(lb)}, ${Math.round(lh / lb)}× lower</text>
+          <text class="ann" x="${X(E * .58)}" y="110">cosine: eases down to zero</text>
+          <text class="rl" x="64" y="250">Validation Recall@1<tspan class="rs" dx="14">rung 3's real run · same schedule</tspan></text>
+          ${[.7, .75, .8].map(v => `<path class="grid" d="M64 ${L2(v)}H840"/><text class="tick" x="56" y="${(+L2(v) + 4).toFixed(1)}" text-anchor="end">${v.toFixed(2)}</text>`).join('')}
+          <path class="vline" d="${valPath}"/>
+          ${P3.map(([e, v], i) => `<circle class="vd${i === bi ? ' best' : miss.includes(e) ? ' miss' : ''}" cx="${X(e)}" cy="${L2(v)}" r="${i === bi ? 7 : 3.6}"/>`).join('')}
+          ${miss.length ? `<text class="ann am" x="${X(miss[0])}" y="${(+L2(P3[miss[0]][1]) + 24).toFixed(1)}" text-anchor="middle">no gain: 1 of ${g('training.patience')}</text>` : ''}
+          <text class="ann pk" x="${(+X(bp[0]) - 14).toFixed(1)}" y="${(+L2(bp[1]) - 16).toFixed(1)}" text-anchor="end">best ${bp[1].toFixed(3)} · epoch ${bp[0]} · kept</text>
+          <path class="base" d="M64 486H840"/>
+          ${[0, 5, 10, 15, 20].filter(e => e <= E).map(e => `<text class="tick" x="${X(e)}" y="508" text-anchor="middle">${e}</text>`).join('')}<text class="tick" x="56" y="508" text-anchor="end">epoch</text>
+        </svg>
+        <p class="runnote">Patience ${g('training.patience')}: training stops after ${g('training.patience')} epochs in a row with no gain on validation, and keeps the best. Rung 3 never had more than 1, so it ran all ${E} epochs.</p></div>
+        <div class="pick"><div class="phead"><b>How we choose the settings</b><em>From rung 6 on: the average of the catalogue and moved-item scores</em></div>
+          <div class="prail"><i class="pline"></i><i class="pdot"></i>${pick.map(([b, t], i) => `<div class="pn${i === 3 ? ' te' : ''}"><i class="pk"></i><b>${b}</b><span>${t}</span></div>`).join('')}</div></div>
+      </div>`;
+  },
+  build(t, h){
+    const c = C[R['5']] || {}, g = k => k.split('.').reduce((v, x) => v == null ? v : v[x], c);
+    const f = v => typeof v === 'number' ? String(+v.toPrecision(3)) : v;
+    t.call(() => h.ro([['optimizer', 'AdamW', 'hot'], ['weight decay', f(g('training.weight_decay'))], ['batch', `${g('training.batch.p')} products × ${g('training.batch.k')}`], ['precision', g('training.mixed_precision')]]), null, 0);
+    h.capIn(t, h.q('.cap')); h.glassIn(t, h.q('.run'), .3); h.roShow(t, .7);
+    const draw = (el, at, dur) => { const L = el.getTotalLength ? el.getTotalLength() : 0; t.fromTo(el, {strokeDasharray: `${L} ${L}`, strokeDashoffset: L}, {strokeDashoffset: 0, duration: dur, ease: 'power2.inOut'}, at); };
+    const anns = h.qa('.run .ann'), dots = h.qa('.vd');
+    t.set([...anns, h.q('.warm'), h.q('.runnote'), h.q('.pick'), ...dots], {opacity: 0}, 0);
+    t.fromTo(h.q('.warm'), {opacity: 0}, {opacity: 1, duration: .6}, .9);
+    draw(h.q('.lr.hd'), 1, 1.4); draw(h.q('.lr.bk'), 1.25, 1.4);
+    t.to(anns.slice(0, 4), {opacity: 1, duration: .5, stagger: .15}, 1.8);
+    /* press: the real validation curve draws in, epoch by epoch */
+    h.beat(t, 2.8);
+    draw(h.q('.vline'), 2.85, 2);
+    t.fromTo(dots, {opacity: 0, scale: 0, transformOrigin: '50% 50%'}, {opacity: 1, scale: 1, duration: .3, stagger: 2 / Math.max(1, dots.length), ease: 'back.out(2.5)'}, 2.85)
+     .to(anns.slice(4), {opacity: 1, duration: .5, stagger: .2}, 4.6)
+     .fromTo(h.q('.runnote'), {opacity: 0, y: 8}, {opacity: 1, y: 0, duration: .6}, 5);
+    /* press: how the settings were chosen, left to right */
+    h.beat(t, 5.8);
+    const pn = h.qa('.pn');
+    t.fromTo(h.q('.pick'), {opacity: 0, y: 16}, {opacity: 1, y: 0, duration: .6}, 5.85)
+     .fromTo(h.q('.pline'), {scaleX: 0}, {scaleX: 1, duration: 1.6, ease: 'power1.inOut'}, 6.1)
+     .fromTo(h.q('.pdot'), {x: 0, opacity: 1}, {x: 654, duration: 1.6, ease: 'power1.inOut'}, 6.1)
+     .fromTo(pn, {opacity: 0, y: 10}, {opacity: 1, y: 0, duration: .45, stagger: .5}, 6.1)
+     .to(h.q('.pdot'), {opacity: 0, duration: .3}, 7.7);
   }
 });
 
