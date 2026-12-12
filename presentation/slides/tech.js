@@ -84,7 +84,7 @@ def('arch', {
    ===================================================================== */
 const COLS = [296, 420, 312, 380], COLX = COLS.reduce((a, w) => (a.push(a[a.length - 1] + w), a), [0]);
 const TILE = 36;
-const wb = s => s.replace(/_/g, '_<wbr>');
+const LOCK = '<svg viewBox="0 0 14 16" width="12" height="14" aria-hidden="true"><rect x="1.5" y="7" width="11" height="8" rx="2" fill="currentColor"/><path d="M4 7V5a3 3 0 0 1 6 0v2" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>';
 const cnt = n => `<b class="zn" data-n="${n || 0}">${big(n)}</b>`;
 def('splits', {
   dim: .88,
@@ -103,7 +103,7 @@ def('splits', {
     /* each tile's final place in its zone, and its place in the starting line 1..11 */
     const col = {train: 1, check: 2, test: 3};
     const tiles = Object.entries(zone).flatMap(([k, list]) => list.map((n, i) => ({n, k, x: COLX[col[k]] + 22 + i * TILE, x0: COLX[1] + 22 + (n - 1) * TILE})));
-    const lab = (name, sub, guard, note) => `<div class="zlab"><b>${name}</b><span>${sub}</span>${guard ? `<em class="zguard"><i></i>${wb(guard)}</em>` : ''}${note ? `<em class="znote">${note}</em>` : ''}</div>`;
+    const lab = (name, sub, note) => `<div class="zlab"><b>${name}</b><span>${sub}</span>${note ? `<em class="znote">${note}</em>` : ''}</div>`;
     return `<div class="tilt"><div class="cap glass tech"><div class="kicker">The data, in detail</div><h2>Four datasets, split so nothing leaks</h2>
         <p>Every split is a fixed list of files. A product, a session or a test object sits on one side of a wall only.</p></div></div>
       <div class="depth"><div class="zones">
@@ -111,17 +111,16 @@ def('splits', {
           <div class="zh train"><b><i></i>Training</b><span>the model learns from these</span></div>
           <div class="zh check"><b><i></i>Validation</b><span>every choice is made here</span></div>
           <div class="zh test"><b><i></i>Test</b><span>opened once, at the end</span></div></div>
-        <div class="zrow">${lab('SOP', 'catalogue photos, split by product', 'test_data_no_leaks_sop')}${sopCell('train', 'train')}${sopCell('val', 'check')}${sopCell('test', 'test')}</div>
-        <div class="zrow r-core">${lab('CORe50', `${co('train').objects || ''} objects in rooms, split by session`, 'test_data_no_leaks_core50_sessions')}${coCell('train', 'train')}${coCell('check', 'check')}${coCell('test', 'test')}
+        <div class="zrow">${lab('SOP', 'catalogue photos, split by product')}${sopCell('train', 'train')}${sopCell('val', 'check')}${sopCell('test', 'test')}</div>
+        <div class="zrow r-core">${lab('CORe50', `${co('train').objects || ''} objects in rooms, split by session`)}${coCell('train', 'train')}${coCell('check', 'check')}${coCell('test', 'test')}
           ${tiles.map(o => `<i class="ztile ${o.k}" data-dx="${o.x0 - o.x}" style="left:${o.x}px">${o.n}</i>`).join('')}</div>
-        <div class="zrow">${lab('PODS', 'household objects, split by object', 'test_data_no_leaks_configs_refuse_pods_lists')}${none}${none}
+        <div class="zrow">${lab('PODS', 'household objects, split by object')}${none}${none}
           <div class="zc test"><div class="zl">${cnt(sp('splits/pods_v1/objects.txt').pictures)}<span>objects</span></div>
             <div class="zq">${Q.map(([l, k]) => `<i style="width:${(po(k) / qAll * 100).toFixed(1)}%">${l} ${Math.round(po(k) / qAll * 100)}%</i>`).join('')}</div>
             <small>${big(qAll)} test photos · ${big(po('teach'))} to teach</small></div></div>
-        <div class="zrow">${lab('Room photos', 'ARKitScenes and Hypersim, for rung 7', '', `${big(dropped)} dropped: a person, a face, or by hand`)}
+        <div class="zrow">${lab('Room photos', 'ARKitScenes and Hypersim, for rung 7', `${big(dropped)} dropped: a person, a face, or by hand`)}
           <div class="zc train"><div class="zl">${cnt(bg.kept)}<span>rooms kept</span></div>${bar(bg.kept || 0, seen, 'train')}<small>${pct(bg.kept || 0, seen)} of ${big(bg.seen)} seen · behind SOP products</small></div>${none}${none}</div>
-        <i class="wall" style="left:${COLX[2]}px"></i><i class="wall" style="left:${COLX[3]}px"></i>
-        <span class="wtag" style="left:${COLX[2]}px">no overlap</span><span class="wtag" style="left:${COLX[3]}px">no overlap</span>
+        ${[2, 3].map(k => `<div class="wall" style="left:${COLX[k]}px"><i></i><b></b></div><span class="wtag" style="left:${COLX[k]}px">${LOCK}no overlap</span>`).join('')}
       </div></div>`;
   },
   build(t, h){
@@ -129,7 +128,7 @@ def('splits', {
     h.capIn(t, h.q('.cap'));
     const rows = h.qa('.zrow'), tiles = h.qa('.ztile'), walls = h.qa('.wall');
     const countTo = (el, at) => { const to = +el.dataset.n, o = {v: 0}; t.fromTo(o, {v: 0}, {v: to, duration: 1, ease: 'power2.out', onUpdate(){ el.textContent = Math.round(o.v).toLocaleString('en-US'); }}, at); };
-    t.set(tiles, {x: (i, el) => +el.dataset.dx}, 0).set(h.qa('.zguard i'), {scale: 0}, 0).set(h.qa('.wtag'), {opacity: 0}, 0)
+    t.set(tiles, {x: (i, el) => +el.dataset.dx}, 0).set(h.qa('.wtag'), {opacity: 0}, 0).set(h.qa('.wall b'), {opacity: 0}, 0)
      .fromTo(h.qa('.zh'), {opacity: 0, y: -12}, {opacity: 1, y: 0, duration: .6, stagger: .1}, .3)
      .fromTo(walls, {scaleY: 0}, {scaleY: 1, duration: 1.3, ease: 'power3.inOut', stagger: .15}, .45);
     rows.forEach((r, i) => {
@@ -143,8 +142,9 @@ def('splits', {
     h.beat(t, 2.6);
     t.to(tiles, {x: 0, duration: .9, ease: 'power3.inOut', stagger: {each: .05, from: 'end'}}, 2.65)
      .fromTo(tiles, {'--c': 0}, {'--c': 1, duration: .4, stagger: {each: .05, from: 'end'}}, 3.15)
-     .fromTo(walls, {'--glow': 0}, {'--glow': 1, duration: .3, yoyo: true, repeat: 1}, 3.5)
-     .fromTo(h.qa('.zguard i'), {scale: 0}, {scale: 1, duration: .4, stagger: .12, ease: 'back.out(3)'}, 3.7)
+     .fromTo(h.qa('.wall b'), {y: -120, opacity: 1}, {y: 640, opacity: 1, duration: 1.1, ease: 'power2.in', stagger: .12}, 3.2)
+     .to(h.qa('.wall b'), {opacity: 0, duration: .2}, 4.4)
+     .fromTo(walls, {'--glow': 0}, {'--glow': 1, duration: .35, yoyo: true, repeat: 1}, 3.5)
      .fromTo(h.qa('.wtag'), {opacity: 0, y: 6}, {opacity: 1, y: 0, duration: .5, stagger: .1}, 3.8);
   }
 });
@@ -160,6 +160,7 @@ def('recipe', {
     const c = C[R['5']] || {}, g = k => k.split('.').reduce((v, x) => v == null ? v : v[x], c);
     const f = v => typeof v === 'number' ? (Math.abs(v) < 1e-3 ? v.toExponential(1).replace('e-0', 'e-') : String(+v.toPrecision(3))) : v;
     const lh = g('training.lr.head'), lb = g('training.lr.backbone'), E = g('training.epochs') || 20, warm = g('training.schedule.warmup_epochs') || 1;
+    const margin = g('training.loss_params.margin') ?? g('training.margin');
     const cv = ((N.details || {}).curves || {})['3'] || {points: []}, P3 = cv.points;
     const X = e => (64 + e / E * 776).toFixed(1);
     /* lane 1: learning rate, as a share of the head's peak */
@@ -178,8 +179,9 @@ def('recipe', {
       ['3 seeds', 'the winner trained 3 times; we report the mean'],
       ['Test, once', 'only for the final number; everything before uses validation']];
     return `<div class="tilt"><div class="cap glass"><div class="kicker">How we train</div><h2>The training recipe</h2>
-        <p>One recipe for rungs 3 to 8; each rung changes only what it tests. The values come from our chosen run, rung 5.</p>
-        <div class="tag sure"><i></i>Meta's blocks learn ${Math.round(lh / lb)}× slower than our new head, so they keep what they know</div></div></div>
+        <p>One recipe for rungs 3 to 8; each rung changes only what it tests. Values from our chosen run, rung 5.</p>
+        <div class="tag sure"><i></i><span><b>Triplet loss</b>, margin ${f(margin)}: photos of the same product are pulled together, every other product is pushed at least the margin away</span></div>
+        <div class="tag sure"><i></i><span><b>Batch-hard mining</b>: in each batch of ${g('training.batch.p')} × ${g('training.batch.k')}, every photo learns from its hardest lookalike</span></div></div></div>
       <div class="depth">
         <div class="run glass"><svg viewBox="0 0 872 520" aria-label="One training run: learning rate and validation score per epoch">
           <text class="rl" x="64" y="34">Learning rate<tspan class="rs" dx="14">AdamW · rung 5 config</tspan></text>
@@ -190,7 +192,7 @@ def('recipe', {
           <text class="ann" x="${X(E * .36)}" y="182">Meta's blocks · ${f(lb)}, ${Math.round(lh / lb)}× lower</text>
           <text class="ann" x="${X(E * .58)}" y="110">cosine: eases down to zero</text>
           <text class="rl" x="64" y="250">Validation Recall@1<tspan class="rs" dx="14">rung 3's real run · same schedule</tspan></text>
-          ${[.7, .75, .8].map(v => `<path class="grid" d="M64 ${L2(v)}H840"/><text class="tick" x="56" y="${(+L2(v) + 4).toFixed(1)}" text-anchor="end">${v.toFixed(2)}</text>`).join('')}
+          ${[.7, .75, .8].map(v => `<path class="rgrid" d="M64 ${L2(v)}H840"/><text class="tick" x="56" y="${(+L2(v) + 4).toFixed(1)}" text-anchor="end">${v.toFixed(2)}</text>`).join('')}
           <path class="vline" d="${valPath}"/>
           ${P3.map(([e, v], i) => `<circle class="vd${i === bi ? ' best' : miss.includes(e) ? ' miss' : ''}" cx="${X(e)}" cy="${L2(v)}" r="${i === bi ? 7 : 3.6}"/>`).join('')}
           ${miss.length ? `<text class="ann am" x="${X(miss[0])}" y="${(+L2(P3[miss[0]][1]) + 24).toFixed(1)}" text-anchor="middle">no gain: 1 of ${g('training.patience')}</text>` : ''}
@@ -206,7 +208,9 @@ def('recipe', {
   build(t, h){
     const c = C[R['5']] || {}, g = k => k.split('.').reduce((v, x) => v == null ? v : v[x], c);
     const f = v => typeof v === 'number' ? String(+v.toPrecision(3)) : v;
-    t.call(() => h.ro([['optimizer', 'AdamW', 'hot'], ['weight decay', f(g('training.weight_decay'))], ['batch', `${g('training.batch.p')} products × ${g('training.batch.k')}`], ['precision', g('training.mixed_precision')]]), null, 0);
+    const miner = String(g('training.miner') || '').replace('_', '-');
+    t.call(() => h.ro([['loss', `${g('training.loss')} · margin ${f(g('training.loss_params.margin') ?? g('training.margin'))}`, 'hot'], ['mining', miner, 'hot'],
+      ['optimizer', 'AdamW'], ['batch', `${g('training.batch.p')} products × ${g('training.batch.k')}`], ['weight decay', f(g('training.weight_decay'))], ['precision', g('training.mixed_precision')]]), null, 0);
     h.capIn(t, h.q('.cap')); h.glassIn(t, h.q('.run'), .3); h.roShow(t, .7);
     const draw = (el, at, dur) => { const L = el.getTotalLength ? el.getTotalLength() : 0; t.fromTo(el, {strokeDasharray: `${L} ${L}`, strokeDashoffset: L}, {strokeDashoffset: 0, duration: dur, ease: 'power2.inOut'}, at); };
     const anns = h.qa('.run .ann'), dots = h.qa('.vd');

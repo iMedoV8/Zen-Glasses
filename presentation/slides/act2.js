@@ -296,7 +296,7 @@ def('day', {
       <div class="card glass dcard c-keys" style="left:648px;top:668px;width:872px"><div class="when">Last seen at 14:28</div><h3>In the front door lock</h3><div class="fine">From the sightings log on the laptop. The keys may have moved since then.</div></div>
       <div class="card glass dcard c-ask" style="left:648px;top:668px;width:872px"><div class="when">Check</div><h3>Forget the TA? <span class="chip us yes">Yes</span></h3><div class="fine">Say "yes" to delete everything about the TA.</div></div>
       <div class="card glass dcard c-gone" style="left:648px;top:668px;width:872px"><div class="when">Removed from the laptop</div>
-        <div class="lrow">${TRACES.map(x => `<span class="struck tr">${x}</span>`).join('')}</div>
+        <div class="dledger">${TRACES.map(x => `<span class="struck tr">${x}</span>`).join('')}</div>
         <h3 class="gone">"The TA" is now <span class="pinkt">unknown</span> again</h3></div></div>`,
   init(h){ const im = new Image(); im.onload = () => { h.root.dataset.photo = '1'; }; im.onerror = () => { h.root.dataset.photo = '0'; }; im.src = 'media/photos/people.jpg'; },
   build(t, h){
