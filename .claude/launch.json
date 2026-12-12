@@ -45,6 +45,16 @@
       "port": 8766
     },
     {
+      "name": "brain-check",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/imedo/Projects/zen-worktrees/run-all && ZEN_PORT=8444 ZEN_DATA_DIR=/private/tmp/claude-501/s/552529641263/scratchpad/rundata UV_OFFLINE=1 exec uv run --locked python -m zen_glasses.api"
+      ],
+      "port": 8444,
+      "url": "https://localhost:8444"
+    },
+    {
       "name": "zen-deck",
       "runtimeExecutable": "python3",
       "runtimeArgs": [
