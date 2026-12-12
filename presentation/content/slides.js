@@ -1,8 +1,8 @@
 /* The talk, in order: one entry per slide with its title, speaker, rough minutes and notes.
    The slide's picture and animation live in slides/act1.js, tech.js, rungs.js, act2.js and act3.js under the same id.
-   Speakers, about 10 minutes each (29.9 in all), in back-to-back blocks: data worker (title to rung 1: the
+   Speakers, about 10 minutes each (28.7 in all), in back-to-back blocks: data worker (title to rung 1: the
    opening, the data, the model, the recipe and how settings are chosen), team lead (rungs 2 to 8, the ladder
-   recap, Watch it learn), screens worker (the six demos, evaluation, where it fails, privacy, close).
+   recap, Watch it learn), screens worker (five demos, evaluation, where it fails, privacy, close).
    Change a speaker here only. */
 window.ZEN_SLIDES = [
   {id: 'title', act: 'Act 1 · Why and how we trained', title: 'Zen Glasses', speaker: 'Data worker', minutes: 0.8,
@@ -49,8 +49,6 @@ window.ZEN_SLIDES = [
    notes: '"This is my water bottle." About 10 pictures, no retraining: the model was trained to make fingerprints, so a new item is just a new saved fingerprint. This is why we chose metric learning over a classifier.'},
   {id: 'keys', act: 'Act 2 · The demo', title: 'Where are my keys?', speaker: 'Screens worker', minutes: 1.1, demo: true,
    notes: 'Asked out loud. The answer comes from the sightings log on the laptop, with the snapshot. Stress the wording: "last seen", never "it is there now".'},
-  {id: 'ask', act: 'Act 2 · The demo', title: 'Ask about what I see', speaker: 'Screens worker', minutes: 1.2, demo: true,
-   notes: 'Only on request: one picture goes to a cloud model, at most 1024 pixels and without metadata. The answer card says the model is pretrained, not ours. One setting turns all cloud use off.'},
   {id: 'forget', act: 'Act 2 · The demo', title: 'Forget', speaker: 'Screens worker', minutes: 1.1, demo: true,
    notes: '"Forget the TA." It asks for a yes, then removes every fingerprint, sighting, snapshot and reminder. A test proves it.'},
   {id: 'eval', act: 'Act 3 · Evaluation and honesty', title: 'Evaluation', speaker: 'Screens worker', minutes: 0.9,
@@ -61,4 +59,11 @@ window.ZEN_SLIDES = [
    notes: 'The live stream, face fingerprints and the memory database never leave the laptop. Four things may go to the cloud, and only when you speak or ask: the command audio, the command text, one picture per "ask", and for a memory question like "where are my keys?", the matching sightings and snapshots so the cloud language model can word the answer. One switch turns the cloud off, and everything we trained still works.'},
   {id: 'close', act: 'Act 3 · Evaluation and honesty', title: 'It knows your things', speaker: 'Screens worker', minutes: 0.5,
    notes: 'Close on the bottle: "Ask it anything, and it knows your things." Thank the audience and take questions.'}
+];
+
+/* Archived slides: kept, but not shown in the talk, the overview or the PDF. To bring one back, move its
+   entry into ZEN_SLIDES above, at the place you want it. Its picture and animation stay in slides/act2.js. */
+window.ZEN_ARCHIVED = [
+  {id: 'ask', act: 'Act 2 · The demo', title: 'Ask about what I see', speaker: 'Screens worker', minutes: 1.2, demo: true,
+   notes: 'Only on request: one picture goes to a cloud model, at most 1024 pixels and without metadata. The answer card says the model is pretrained, not ours. One setting turns all cloud use off.'}
 ];
