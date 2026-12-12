@@ -68,7 +68,17 @@ class Diag(Message):
     detail: str = Field(max_length=60, pattern=r"^[A-Za-z0-9 ._:/-]*$")
 
 
-HEADSET_MESSAGE = TypeAdapter(Annotated[Hello | Frame | Tap | Diag, Field(discriminator="type")])
+class RtcSignal(Message):
+    type: Literal["rtc"] = "rtc"
+    action: Literal["request", "offer", "answer", "candidate", "connected", "fallback", "close", "reset"]
+    viewer_id: str | None = Field(default=None, max_length=16, pattern=r"^[a-z0-9]+$")
+    sdp: str | None = Field(default=None, max_length=32768)
+    candidate: str | None = Field(default=None, max_length=2048)
+    sdp_mid: str | None = Field(default=None, max_length=64)
+    sdp_mline_index: int | None = Field(default=None, ge=0, le=16)
+
+
+HEADSET_MESSAGE = TypeAdapter(Annotated[Hello | Frame | Tap | Diag | RtcSignal, Field(discriminator="type")])
 
 
 class AudioHello(Message):
@@ -123,6 +133,7 @@ class Enrolment(Message):
     wanted: int = Field(ge=1)
     entity_id: int | None = None
     hint: Literal["too_small", "blurry", "same_view", "lost", "two_items", "preparing"] | None = None
+    speak: bool | None = None
 
 
 class Evidence(Message):
@@ -133,6 +144,7 @@ class Assistant(Message):
     type: Literal["assistant"] = "assistant"
     reply: str
     speak: bool
+    confirm: bool | None = None
     heard: str | None = None
     evidence: list[Evidence] | None = None
     source: Literal["cloud_language", "cloud_vision"] | None = None
@@ -201,7 +213,8 @@ BRAIN_MESSAGE = TypeAdapter(
         | LiveError
         | FramePreview
         | Log
-        | Metrics,
+        | Metrics
+        | RtcSignal,
         Field(discriminator="type"),
     ]
 )

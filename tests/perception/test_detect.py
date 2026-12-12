@@ -376,3 +376,24 @@ def test_teach_start_encoder_failure_finishes_without_another_frame(
 
     with MemoryStore(tmp_path / "test-memory") as store, ThreadPoolExecutor() as executor:
         asyncio.run(run(ItemEnrolments(pipeline, store, executor.submit, clock=lambda: 0)))
+
+
+def test_mine_name_only_if_sure_square_crop_letterboxes_tall_box_without_neighbor_bleed():
+    import numpy as np
+
+    frame = np.full((480, 640, 3), [10, 10, 10], dtype=np.uint8)
+    frame[120:340, 200:260] = [0, 220, 0]  # Tall green bottle in BGR.
+    frame[120:340, 275:335] = [0, 0, 255]  # Bright red neighbor 15 px away in BGR.
+
+    crop = detect.square_crop(frame, (200, 120, 260, 340))
+    assert crop.size == (256, 256)
+    assert crop.mode == "RGB"
+    rgb = np.asarray(crop)
+    assert int(rgb[:, :, 0].max()) <= 125  # Zero red neighbor bleed (R=255) into the crop.
+    np.testing.assert_array_equal(rgb[128, 128], [0, 220, 0])  # Green bottle centered.
+    np.testing.assert_array_equal(rgb[128, 10], [124, 116, 104])  # Left ImageNet-mean grey bar.
+    np.testing.assert_array_equal(rgb[128, 245], [124, 116, 104])  # Right ImageNet-mean grey bar.
+
+    raw = detect.square_crop(frame, (200, 120, 260, 340), out_size=None)
+    assert raw.height > raw.width * 2  # Unpadded tight crop for sharpness scoring.
+    assert int(np.asarray(raw)[:, :, 0].max()) < 20  # Neither neighbor red nor letterbox grey.

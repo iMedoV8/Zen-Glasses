@@ -595,3 +595,59 @@ def test_faces_strangers_unknown_video_search_builds_an_item_only_pipeline(pipel
     for _ in range(3):
         result = video.process(frame)
     assert result.people == [] and result.items[0].entity_id == 1
+
+
+def test_mine_name_only_if_sure_side_by_side_margin_holds_ambiguous_pair():
+    from zen_glasses.perception.matcher import ObjectMatcher
+    from zen_glasses.perception.pipeline import PerceptionPipeline
+
+    detector = FakeDetector()
+    model = ObjectMatcher(ColourEmbedder("zen-ft"), 0.8, "us", "cpu")
+    pipeline = PerceptionPipeline(detector, {"trained": model}, match_top_k=3, match_margin=0.05)
+    pipeline.add_item(1, "Blue bottle", "bottle", [np.full((10, 10, 3), [255, 0, 0], dtype=np.uint8)] * 3)
+
+    picture = np.zeros((20, 40, 3), dtype=np.uint8)
+    picture[0:10, 0:10] = [70, 0, 245]  # Cosine ~0.9615 with [1, 0].
+    picture[0:10, 20:30] = [95, 0, 235]  # Cosine ~0.9270 with [1, 0] (gap ~0.0345 < 0.05).
+    detector.boxes = [(0, 0, 10, 10), (20, 0, 30, 10)]
+
+    for _ in range(3):
+        result = pipeline.process(picture)
+    assert [item.entity_id for item in result.items] == [None, None]
+
+    # Separate the second bottle clearly (cosine ~0.8229 -> gap ~0.1386 >= 0.05).
+    picture[0:10, 20:30] = [145, 0, 210]
+    for _ in range(3):
+        result = pipeline.process(picture)
+    assert [item.entity_id for item in result.items] == [1, None]
+
+
+def test_mine_name_only_if_sure_pipeline_uses_top_k_mean_across_views():
+    from zen_glasses.perception.matcher import ObjectMatcher
+    from zen_glasses.perception.pipeline import PerceptionPipeline
+
+    detector = FakeDetector()
+    model = ObjectMatcher(ColourEmbedder("zen-ft"), 0.8, "us", "cpu")
+    pipeline = PerceptionPipeline(detector, {"trained": model}, match_top_k=3, match_margin=0.05)
+    views = [
+        np.full((10, 10, 3), [255, 0, 0], dtype=np.uint8),
+        np.full((10, 10, 3), [0, 0, 255], dtype=np.uint8),
+        np.full((10, 10, 3), [0, 0, 255], dtype=np.uint8),
+        np.full((10, 10, 3), [0, 0, 255], dtype=np.uint8),
+    ]
+    pipeline.add_item(1, "Blue bottle", "bottle", views)
+    detector.boxes = [(0, 0, 10, 10)]
+
+    lookalike = np.zeros((10, 10, 3), dtype=np.uint8)
+    lookalike[:, :] = [0, 0, 255]  # RGB [255, 0, 0] matches only 1 of 4 views -> top-3 mean = 1/3.
+    for _ in range(3):
+        result = pipeline.process(lookalike)
+    assert result.items[0].entity_id is None
+    assert result.items[0].confidence == pytest.approx(1 / 3)
+
+    real_item = np.zeros((10, 10, 3), dtype=np.uint8)
+    real_item[:, :] = [255, 0, 0]  # RGB [0, 0, 255] matches 3 of 4 views -> top-3 mean = 1.0.
+    for _ in range(3):
+        result = pipeline.process(real_item)
+    assert result.items[0].entity_id == 1
+    assert result.items[0].confidence == pytest.approx(1.0)

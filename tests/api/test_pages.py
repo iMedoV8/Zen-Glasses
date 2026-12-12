@@ -34,6 +34,7 @@ PAGE_ADDRESSES = {
     "/headset/manifest.webmanifest": "application/manifest+json",
     "/headset/maths.js": "text/javascript",
     "/headset/camera.js": "text/javascript",
+    "/headset/mirror.js": "text/javascript",
     "/headset/cards.js": "text/javascript",
     "/headset/voice.js": "text/javascript",
     "/headset/diag.js": "text/javascript",

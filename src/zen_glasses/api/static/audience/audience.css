@@ -181,6 +181,10 @@ svg {
   color: var(--dim);
 }
 
+.mc-cloud[data-state="laptop"] {
+  border-color: var(--sure);
+}
+
 /* Layout. */
 .mc-grid {
   display: grid;
@@ -209,6 +213,11 @@ svg {
   display: block;
   width: 100%;
   height: auto;
+}
+
+.mc-video,
+.mc-canvas {
+  transform: translateZ(0);
 }
 
 .mc-picture:not([src]) {

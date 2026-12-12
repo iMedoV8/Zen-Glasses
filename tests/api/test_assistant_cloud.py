@@ -270,20 +270,48 @@ def test_ask_memory_context_invalid_or_failing_answer_keeps_local(reminder_brain
     asyncio.run(run())
 
 
-def test_voice_fixed_commands_yes_never_goes_to_cloud(reminder_brain):
+def test_voice_fixed_commands_cloud_forget_and_yes_never_goes_to_cloud(reminder_brain):
+    from io import BytesIO
+
+    from PIL import Image
+
+    from zen_glasses.enrolment.items import Status
+
+    buf = BytesIO()
+    Image.new("RGB", (256, 256), (10, 20, 30)).save(buf, format="JPEG")
+
+    class FakeTeaching:
+        def cancellable_item_id(self, *, collecting_only=False):
+            return None
+
+        def check_start_allowed(self, type):
+            pass
+
+        async def start(self, name, type, **options):
+            return Status("en_1")
+
     async def run():
         brain = reminder_brain
         omar = brain.store.add_entity("Omar", "person")
+        brain.store.save_examples("Keys", "keys", None, [(buf.getvalue(), {"m": (1, b"\x00" * 16)})])
         fake = FakeCloud(command={"tool": "forget", "name": "Omar", "confirmed": True})
-        async with _client(brain.store, fake) as (client, _, _):
-            question = await _chat(client, "forget Omar")
-            assert question["confirm"] and question["path"] == "cloud"
-            assert brain.store.get_entity(omar.id) == omar
-            reply = await _chat(client, "yes")
+        async with _client(brain.store, fake) as (client, app, _):
+            app.state.assistant.teaching = FakeTeaching()
+            reply = await _chat(client, "forget Omar")
             assert reply["reply"].startswith("Forgot Omar.")
-            assert reply["path"] == "rules"
+            assert (reply["path"], reply["confirm"]) == ("cloud", False)
             assert brain.store.get_entity(omar.id) is None
-        assert fake.calls == [("pick_command", "forget Omar", TOOL_SCHEMAS, 5.0)]
+
+            fake.command = {"tool": "name_this", "name": "Keys", "type": "item"}
+            question = await _chat(client, "this is my Keys")
+            assert question["confirm"] and question["path"] == "cloud"
+            confirm = await _chat(client, "yes")
+            assert confirm["path"] == "rules"
+            assert confirm["command"] == "name_this"
+        assert fake.calls == [
+            ("pick_command", "forget Omar", TOOL_SCHEMAS, 5.0),
+            ("pick_command", "this is my Keys", TOOL_SCHEMAS, 5.0),
+        ]
 
     asyncio.run(run())
 

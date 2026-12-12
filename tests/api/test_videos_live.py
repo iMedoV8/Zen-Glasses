@@ -317,7 +317,7 @@ def test_speed_4_fps_live_pause_lasts_until_disconnected_worker_returns(tmp_path
                     assert await asyncio.to_thread(entered.wait, 3)
                     headset.frame(1)
                     busy = await headset.receive()
-                    assert (busy["code"], busy["frame_id"], busy["retry_ms"]) == ("BUSY", 1, 250)
+                    assert (busy["code"], busy["frame_id"], busy["retry_ms"]) == ("BUSY", 1, 125)
                 assert len(events) == 1 and events[0][0] == "begin"
                 assert not ended.is_set()
             finally:

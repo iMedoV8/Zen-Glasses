@@ -14,7 +14,12 @@ PACKAGES: dict[ModelSlot, str] = {"trained": "zen-ft", "untrained": "dinov3-froz
 
 
 def load_recognition(
-    *, everyday_kinds: tuple[str, ...] = (), everyday_min_confidence: float = 0.3
+    *,
+    everyday_kinds: tuple[str, ...] = (),
+    everyday_min_confidence: float = 0.3,
+    trained_object_threshold: float | None = None,
+    match_top_k: int = 1,
+    match_margin: float = 0.0,
 ) -> PerceptionPipeline:
     device = pick_device()
     models = {}
@@ -24,13 +29,20 @@ def load_recognition(
             models[slot] = ObjectMatcher.load(ROOT / "artifacts" / name, slot, device)
         except Exception as error:
             print(f"{slot} object model not loaded: {error}", flush=True)
+    if trained_object_threshold is not None and "trained" in models:
+        models["trained"].threshold = trained_object_threshold
     detector = None
     try:
         detector = Detector([])
     except Exception as error:
         print(f"object detector not loaded: {error}", flush=True)
     return PerceptionPipeline(
-        detector, models, everyday_kinds=everyday_kinds, everyday_min_confidence=everyday_min_confidence
+        detector,
+        models,
+        everyday_kinds=everyday_kinds,
+        everyday_min_confidence=everyday_min_confidence,
+        match_top_k=match_top_k,
+        match_margin=match_margin,
     )
 
 

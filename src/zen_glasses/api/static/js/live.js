@@ -45,6 +45,10 @@ export class LiveConnection {
     this.dropSocket();
   }
 
+  get bufferedAmount() {
+    return this.socket?.bufferedAmount ?? 0;
+  }
+
   /** Send one message, or return false if the connection is not open. */
   send(message) {
     if (!this.isOpen) return false;
@@ -53,6 +57,17 @@ export class LiveConnection {
       return false;
     }
     this.socket.send(JSON.stringify(message));
+    return true;
+  }
+
+  /** Send one binary payload (such as a JPEG preview), or return false if not open. */
+  sendBinary(data) {
+    if (!this.isOpen) return false;
+    if (this.socket.readyState !== WebSocket.OPEN) {
+      this.lost(this.generation);
+      return false;
+    }
+    this.socket.send(data);
     return true;
   }
 
@@ -93,6 +108,10 @@ export class LiveConnection {
     socket.addEventListener("message", (event) => {
       if (generation !== this.generation) return;
       this.watchSilence();
+      if (typeof event.data !== "string") {
+        this.handlers.binary?.(event.data);
+        return;
+      }
       let message;
       try {
         message = JSON.parse(event.data);

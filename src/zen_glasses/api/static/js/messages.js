@@ -65,6 +65,7 @@
  * @property {number} wanted
  * @property {number | null} [entity_id] - Set when learned.
  * @property {"too_small"|"blurry"|"same_view"|"lost"|"two_items"|"preparing"|null} [hint] - Why the last picture was skipped.
+ * @property {boolean | null} [speak] - False when the laptop speaker speaks instead.
  */
 
 /**
@@ -83,6 +84,7 @@
  * @property {"assistant"} type
  * @property {string} reply
  * @property {boolean} speak
+ * @property {boolean | null} [confirm] - True when Zen is waiting for a yes or no.
  * @property {string | null} [heard] - What the laptop heard, for spoken commands.
  * @property {Evidence[] | null} [evidence]
  * @property {"cloud_language" | "cloud_vision" | null} [source]
@@ -159,6 +161,17 @@
  * @property {number} fps
  * @property {number} latency_ms_p50
  * @property {ObjectModel} object_model
+ */
+
+/**
+ * @typedef {object} RtcSignal
+ * @property {"rtc"} type
+ * @property {"request" | "offer" | "answer" | "candidate" | "connected" | "fallback" | "close" | "reset"} action
+ * @property {string | null} [viewer_id] - Server-assigned audience viewer identifier.
+ * @property {string | null} [sdp] - Local-LAN WebRTC session description.
+ * @property {string | null} [candidate] - Local-LAN ICE candidate string.
+ * @property {string | null} [sdp_mid]
+ * @property {number | null} [sdp_mline_index]
  */
 
 export {};

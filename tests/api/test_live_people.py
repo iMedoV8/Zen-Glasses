@@ -273,9 +273,19 @@ def test_faces_startup_main_keeps_other_services_available(tmp_path, monkeypatch
     pipeline = None if state == "no pipeline" else _pipeline(faces=False)
     calls = []
 
-    def load_objects(*, everyday_kinds, everyday_min_confidence):
+    def load_objects(
+        *,
+        everyday_kinds,
+        everyday_min_confidence,
+        trained_object_threshold,
+        match_top_k,
+        match_margin,
+    ):
         assert "cup" in everyday_kinds
         assert everyday_min_confidence == 0.3
+        assert trained_object_threshold == 0.78
+        assert match_top_k == 3
+        assert match_margin == 0.05
         return pipeline
 
     def load_face_assets(folder):

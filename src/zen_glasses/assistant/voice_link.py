@@ -46,6 +46,8 @@ class VoiceLink:
         self.context = context if context is not None else multiprocessing.get_context("spawn")
         self.clock = clock
         self.push: Callable[[dict], None] = lambda _: None
+        self.on_barge_in: Callable[[], None] = lambda: None
+        self.speak_reply: Callable[[Reply], bool] | None = None
         self.state: VoiceState = "unavailable"
         self.session: int | None = None
         self.stream_started = False
@@ -68,6 +70,8 @@ class VoiceLink:
         self._sequence = 0
         self._pending_frames = 0
         self._talk_at: float | None = None
+        self._phone_speaking = False
+        self._laptop_speaking = False
         self._speaking = False
 
     def _state(self, state: VoiceState) -> None:
@@ -227,7 +231,8 @@ class VoiceLink:
         self.session = self._session_count
         self._sequence = 0
         self._talk_at = None
-        self._speaking = False
+        self._phone_speaking = False
+        self._speaking = self._laptop_speaking
         self._open_turn = None
         return self.session
 
@@ -240,6 +245,8 @@ class VoiceLink:
             return
         self.session = None
         self.stream_started = False
+        self._phone_speaking = False
+        self._speaking = self._laptop_speaking
         self._open_turn = None
         self._clear_pending()
         if self._ready:
@@ -267,21 +274,42 @@ class VoiceLink:
             VoiceInput(self.session, self.clock(), self._speaking, self._talk_at, audio, self._sequence)
         )
 
+    def _push_control(self, now: float) -> None:
+        if self.session is None:
+            return
+        if self.pending and self.pending[-1].audio is None:
+            self.pending.pop()
+        self.pending.append(VoiceInput(self.session, now, self._speaking, self._talk_at))
+
+    def set_laptop_speaking(self, speaking: bool) -> None:
+        self._laptop_speaking = speaking
+        self._speaking = self._phone_speaking or self._laptop_speaking
+        self._push_control(self.clock())
+
+    def open_follow_up(self) -> None:
+        if self.session is None:
+            return
+        now = self.clock()
+        self._talk_at = now
+        self._push_control(now)
+
     def control(self, kind: str) -> None:
         if self.session is None:
             return
         now = self.clock()
         if kind == "talk":
+            self.on_barge_in()
             self._talk_at = now
         else:
-            self._speaking = kind == "speaking"
-        if self.pending and self.pending[-1].audio is None:
-            self.pending.pop()
-        self.pending.append(VoiceInput(self.session, now, self._speaking, self._talk_at))
+            self._phone_speaking = kind == "speaking"
+            self._speaking = self._phone_speaking or self._laptop_speaking
+        self._push_control(now)
 
     def _on_session_event(self, event: dict, now: float) -> None:
         kind = event["kind"]
         if kind in {"idle", "listening"}:
+            if kind == "listening":
+                self.on_barge_in()
             self._state(kind)
             return
         turn, expires = event["turn"], event["expires_at"]
@@ -318,20 +346,28 @@ class VoiceLink:
         try:
             reply = await self.handle(event["text"], event["proposal"])
             if self._ready and (generation, session) == (self.generation, self.session):
+                handled_by_laptop = bool(
+                    self.speak_reply is not None and reply.speak and self.speak_reply(reply)
+                )
                 self.push(
                     Assistant(
                         reply=reply.reply,
                         heard=event["text"],
-                        speak=True,
+                        speak=False if handled_by_laptop else reply.speak,
+                        confirm=True if (reply.confirm and not handled_by_laptop) else None,
                         source=reply.source,
                         trained_by=reply.trained_by,
                     ).model_dump(exclude_none=True)
                 )
         except Exception:
             if self._ready and (generation, session) == (self.generation, self.session):
+                fallback = Reply("The brain could not answer this request.")
+                handled_by_laptop = bool(self.speak_reply is not None and self.speak_reply(fallback))
                 self.push(
                     Assistant(
-                        reply="The brain could not answer this request.", heard=event["text"], speak=True
+                        reply=fallback.reply,
+                        heard=event["text"],
+                        speak=not handled_by_laptop,
                     ).model_dump(exclude_none=True)
                 )
         finally:

@@ -157,6 +157,7 @@ def test_privacy_stays_on_laptop_logs_exclude_pairing_and_picture_data(
             "ws": brain.BrainWebSocket,
             "ws_ping_interval": 2.0,
             "ws_ping_timeout": 2.0,
+            "ws_per_message_deflate": False,
         }
         code = capsys.readouterr().out.split()[-1]
         tried = f"{(int(code) + 1) % 1_000_000:06d}"

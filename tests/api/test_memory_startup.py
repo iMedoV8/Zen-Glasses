@@ -26,10 +26,20 @@ def configured_data(tmp_path, monkeypatch):
 def test_reliable_demo_twice_memory_startup_opens_only_in_real_mode(configured_data, monkeypatch, mode):
     monkeypatch.setenv("ZEN_DETECTIONS", mode)
 
-    def no_models(*, everyday_kinds, everyday_min_confidence):
+    def no_models(
+        *,
+        everyday_kinds,
+        everyday_min_confidence,
+        trained_object_threshold,
+        match_top_k,
+        match_margin,
+    ):
         assert mode == "real"
         assert "cup" in everyday_kinds
         assert everyday_min_confidence == 0.3
+        assert trained_object_threshold == 0.78
+        assert match_top_k == 3
+        assert match_margin == 0.05
 
     def run(app, **_):
         with TestClient(app, client=("127.0.0.1", 50000)) as client:

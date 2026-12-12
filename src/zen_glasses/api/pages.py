@@ -31,6 +31,7 @@ PAGE_FILES = {
     "/headset/manifest.webmanifest": (STATIC / "headset/manifest.webmanifest", "application/manifest+json"),
     "/headset/maths.js": (STATIC / "headset/maths.js", "text/javascript"),
     "/headset/camera.js": (STATIC / "headset/camera.js", "text/javascript"),
+    "/headset/mirror.js": (STATIC / "headset/mirror.js", "text/javascript"),
     "/headset/cards.js": (STATIC / "headset/cards.js", "text/javascript"),
     "/headset/voice.js": (STATIC / "headset/voice.js", "text/javascript"),
     "/headset/diag.js": (STATIC / "headset/diag.js", "text/javascript"),

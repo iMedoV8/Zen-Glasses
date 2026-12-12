@@ -297,3 +297,54 @@ def test_voice_speech_to_text_endpointer_waits_for_silence_and_keeps_one_second_
     assert np.count_nonzero(segment.samples) == 512
     assert len(segment.samples) <= 16_512
     assert len(segment.samples) >= 16_000
+
+
+def test_voice_wake_phrase_ignores_bare_zen_echo_while_speaking_but_keeps_hey_zen():
+    confirm = FakeWakeConfirm("Hey Zen, show reminders", expected=False)
+    events = _run(
+        ["Zen is ready", "Zen, show reminders", "zenith", "Hey Zen, show reminders"],
+        [
+            (2, True, None, True),
+            (3, True, None, True),
+            (4, True, None, True),
+            (5, True, None, True),
+        ],
+        confirm=confirm,
+    )
+    assert confirm.calls == 0
+    assert [event["kind"] for event in events] == ["listening", "thinking", "command"]
+    assert _commands(events)[0]["text"] == "show reminders"
+
+
+def test_voice_fixed_commands_yes_or_no_skips_proposer():
+    calls = []
+
+    class UnusedProposer:
+        def propose(self, text, deadline):
+            calls.append(text)
+            return '{"tool":"none"}'
+
+    for answer in ("yes", "no", "yes please", "cancel"):
+        events = _run([answer], [(1, False, 1, False), (2, False, 1, True)], proposer=UnusedProposer())
+        (command,) = _commands(events)
+        assert command["text"] == answer
+        assert command["proposal"] is None
+    assert calls == []
+
+
+def test_voice_speech_to_text_worker_emits_heartbeats_during_command_stages():
+    from zen_glasses.assistant.voice_worker import VoiceInput, VoiceModels, run_worker
+
+    incoming, outgoing = queue.Queue(), queue.Queue()
+    models = VoiceModels(
+        FakeEndpointer(),
+        FakeTranscriber("Hey Zen, show reminders"),
+        FakeWakeConfirm(),
+        FakeProposer(),
+    )
+    incoming.put(VoiceInput(9, 2.0, speaking=False, talk_at=None, audio=bytes(640)))
+    incoming.put(None)
+    run_worker(3, incoming, outgoing, lambda _: models, None)
+    kinds = [event["kind"] for event in outgoing.queue]
+    assert kinds.count("heartbeat") >= 2
+    assert "command" in kinds

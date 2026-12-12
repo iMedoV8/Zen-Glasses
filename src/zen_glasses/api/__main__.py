@@ -76,6 +76,9 @@ def main() -> None:
             pipeline = load_recognition(
                 everyday_kinds=settings.everyday_kinds,
                 everyday_min_confidence=settings.everyday_min_confidence,
+                trained_object_threshold=settings.trained_object_threshold,
+                match_top_k=settings.match_top_k,
+                match_margin=settings.match_margin,
             )
             if pipeline is not None:
                 load_faces(pipeline, settings.face_threshold)
@@ -99,6 +102,7 @@ def main() -> None:
                 ws=BrainWebSocket,
                 ws_ping_interval=2.0,
                 ws_ping_timeout=2.0,
+                ws_per_message_deflate=False,
             )
         finally:
             server_log.removeFilter(log_filter)

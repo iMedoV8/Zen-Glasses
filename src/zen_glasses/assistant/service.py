@@ -74,13 +74,6 @@ class Reply:
 
 
 @dataclass(frozen=True)
-class _WaitingForget:
-    entity_id: int
-    name: str
-    deadline: float
-
-
-@dataclass(frozen=True)
 class _WaitingAddViews:
     entity_id: int
     name: str
@@ -120,7 +113,7 @@ class Assistant:
         self._last_ask = float("-inf")
         self._ask_in_flight = False
         self._cloud_state: CloudState | None = None
-        self._waiting: _WaitingForget | _WaitingAddViews | None = None
+        self._waiting: _WaitingAddViews | None = None
         self._turn = asyncio.Lock()
         speech_cloud = speech_cloud if speech_cloud is not None else self.cloud
         self.speech = SpeechToText(
@@ -249,7 +242,7 @@ class Assistant:
         explicit = rules.cancels_teaching(text)
         waiting = self._waiting is not None and self.clock() < self._waiting.deadline
         bare = attempts[1] is not None and not waiting and rules.cancels_teaching(text, bare=True)
-        # A spoken yes/no takes precedence over a model proposal for a pending delete.
+        # A spoken yes/no takes precedence over a model proposal for a pending confirmation.
         command = (
             parse_command(proposal, local_voice=True)
             if local_voice and not (explicit or bare or (waiting and rules.yes_or_no(text) is not None))
@@ -327,9 +320,6 @@ class Assistant:
             if isinstance(waiting, _WaitingAddViews) and answer is not None:
                 name, path = "name_this", "rules"
                 reply, ok = await self._confirm_add_views(waiting, answer)
-            elif isinstance(waiting, _WaitingForget) and answer is not None:
-                name, path = "forget", "rules"
-                reply, ok = await self._confirm_forget(waiting, answer)
             elif ask is not None:
                 name, path = ask.tool, "rules"
                 reply = await self._ask_about_view(ask.question)
@@ -357,6 +347,7 @@ class Assistant:
         message = AssistantMessage(
             reply=reply.reply,
             speak=reply.speak,
+            confirm=True if reply.confirm else None,
             evidence=reply.evidence,
             source=reply.source,
             trained_by=reply.trained_by,
@@ -420,14 +411,20 @@ class Assistant:
             ]
             return (local if local_voice else await self._answer_memory(question, records, local)), True
 
-        preview = await asyncio.to_thread(self.store.forget_preview, entity.id)
-        if preview is None or preview.name is None:
+        try:
+            report = await self.forget.forget(entity.id, video=self.video_jobs())
+        except VideoStopFailed:
+            return Reply(
+                "Video could not be stopped, so nothing was forgotten. Restart the brain, then try again."
+            ), False
+        if report is None:
             return unknown, False
-        self._waiting = _WaitingForget(entity.id, preview.name, self.clock() + 30)
-        question = f"Delete everything about {preview.name}? This can't be undone."
-        if preview.type == "person":
-            question += " " + PERSON_NOTICE
-        return Reply(question, confirm=True), True
+        message = f"Forgot {entity.name}."
+        if report.type == "person":
+            message += " " + PERSON_NOTICE
+        if report.file_cleanup_failed or report.files["left"]:
+            message += " Some files could not be deleted."
+        return Reply(message), True
 
     async def _teach(
         self, name: str, type: str, *, kind: str | None = None, add_to_existing: bool = False
@@ -510,25 +507,3 @@ class Assistant:
         count = f"{len(reminders)} reminder" + ("s" if len(reminders) != 1 else "")
         listed = ": " + "; ".join(examples) if examples else ""
         return Reply(f"You have {count}{listed}.")
-
-    async def _confirm_forget(self, waiting: _WaitingForget, answer: bool) -> tuple[Reply, bool]:
-        if not answer:
-            return Reply("OK, nothing was deleted."), True
-        already_gone = Reply(f"{waiting.name} is already gone.")
-        entity = await asyncio.to_thread(self.store.get_entity_by_name, waiting.name)
-        if entity is None or entity.id != waiting.entity_id or entity.name != waiting.name:
-            return already_gone, False
-        try:
-            report = await self.forget.forget(entity.id, video=self.video_jobs())
-        except VideoStopFailed:
-            return Reply(
-                "Video could not be stopped, so nothing was forgotten. Restart the brain, then try again."
-            ), False
-        if report is None:
-            return already_gone, False
-        message = f"Forgot {waiting.name}."
-        if report.type == "person":
-            message += " " + PERSON_NOTICE
-        if report.file_cleanup_failed or report.files["left"]:
-            message += " Some files could not be deleted."
-        return Reply(message), True

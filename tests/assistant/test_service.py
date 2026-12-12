@@ -62,51 +62,56 @@ def test_voice_fixed_commands_log_is_bounded_and_forget_everything_clears_it(tmp
         assert store.get_setting("example") == "value"
 
 
-def test_forget_by_name_voice_confirmation_expires_at_thirty_seconds(tmp_path):
-    async def run(store):
-        now = 10
-        item = store.add_entity("Keys", "item")
-        async with _assistant(store, clock=lambda: now) as assistant:
-            assert (await assistant.handle_text("forget Keys")).confirm
-            now += 30
-            assert (await assistant.handle_text("yes")).command is None
-            assert (await assistant.handle_text("yes")).command is None
-            assert store.get_entity(item.id) == item
-
-    with MemoryStore(tmp_path) as store:
-        asyncio.run(run(store))
-
-
-def test_forget_by_name_voice_confirmation_checks_same_id_and_exact_name(tmp_path):
+def test_forget_by_name_voice_deletes_immediately(tmp_path):
     async def run(store):
         item = store.add_entity("Keys", "item")
         async with _assistant(store) as assistant:
-            assert (await assistant.handle_text("forget Keys")).confirm
-            with closing(sqlite3.connect(tmp_path / "zen.db")) as db, db:
-                db.execute("UPDATE entity SET name = ? WHERE id = ?", ("KEYS", item.id))
-            assert "already gone" in (await assistant.handle_text("yes")).reply
-            assert store.get_entity(item.id).name == "KEYS"
+            reply = await assistant.handle_text("forget Keys")
+            assert reply.reply == "Forgot Keys."
+            assert (reply.command, reply.path, reply.confirm) == ("forget", "rules", False)
+            assert store.get_entity(item.id) is None
+            assert (await assistant.handle_text("yes")).command is None
 
     with MemoryStore(tmp_path) as store:
         asyncio.run(run(store))
 
 
-def test_voice_fixed_commands_confirmed_field_is_ignored(tmp_path, monkeypatch):
+def test_forget_by_name_voice_missing_or_already_gone_is_safe(tmp_path):
     async def run(store):
         item = store.add_entity("Keys", "item")
+        async with _assistant(store) as assistant:
+            assert (await assistant.handle_text("forget Keys")).reply == "Forgot Keys."
+            again = await assistant.handle_text("forget Keys")
+            assert again.reply == "I don't know anything called 'Keys' yet."
+            assert not again.confirm
+            assert store.get_entity(item.id) is None
+
+    with MemoryStore(tmp_path) as store:
+        asyncio.run(run(store))
+
+
+def test_voice_fixed_commands_cloud_forget_named_item_and_blocks_bulk(tmp_path, monkeypatch):
+    async def run(store):
+        item = store.add_entity("Keys", "item")
+        other = store.add_entity("Wallet", "item")
         async with _assistant(store) as assistant:
             understand = assistant._understand
 
             async def from_model(text):
                 if text == "forget Keys":
                     return Forget(tool="forget", name="Keys", confirmed=True), "cloud"
+                if text == "forget everything":
+                    return Forget(tool="forget", name="everything", confirmed=True), "cloud"
                 return await understand(text)
 
             monkeypatch.setattr(assistant, "_understand", from_model)
             reply = await assistant.handle_text("forget Keys")
-            assert reply.confirm
-            assert reply.path == "cloud"
-            assert store.get_entity(item.id) == item
+            assert (reply.reply, reply.path, reply.confirm) == ("Forgot Keys.", "cloud", False)
+            assert store.get_entity(item.id) is None
+
+            bulk = await assistant.handle_text("forget everything")
+            assert (bulk.reply, bulk.path, bulk.confirm) == ("Use the memory page for that.", "cloud", False)
+            assert store.get_entity(other.id) == other
 
     with MemoryStore(tmp_path) as store:
         asyncio.run(run(store))
@@ -277,17 +282,16 @@ def test_teach_start_add_views_item_full(tmp_path):
         asyncio.run(run(store))
 
 
-def test_teach_start_add_views_newer_forget_question_wins(tmp_path):
+def test_teach_start_add_views_newer_forget_clears_waiting_and_deletes(tmp_path):
     async def run(store):
         item = _save_keys(store)
         other = store.add_entity("Bottle", "item")
         teaching = _Teaching()
         async with _assistant(store, teaching=teaching) as assistant:
-            await assistant.handle_text("this is my keys")
-            assert (await assistant.handle_text("forget Bottle")).confirm
-            reply = await assistant.handle_text("yes")
-            assert reply.reply == "Forgot Bottle."
-            assert reply.command == "forget"
+            assert (await assistant.handle_text("this is my keys")).confirm
+            reply = await assistant.handle_text("forget Bottle")
+            assert (reply.reply, reply.command, reply.confirm) == ("Forgot Bottle.", "forget", False)
+            assert (await assistant.handle_text("yes")).command is None
             assert teaching.calls == []
             assert store.get_entity(item.id) == item
             assert store.get_entity(other.id) is None

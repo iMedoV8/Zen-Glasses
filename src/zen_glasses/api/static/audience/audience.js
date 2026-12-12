@@ -10,11 +10,48 @@ const LIVE_FOR = 2500; // No picture for this long: the phone is not streaming.
 const MAX_EVERYDAY = 12;
 const MAX_PENDING_DETECTIONS = 8;
 const TICKS = 5;
+const RTC_FALLBACK_MS = 3000;
+const VIDEO_FPS_WINDOW_MS = 1000;
+const VIDEO_CHIP_UPDATE_MS = 400;
+
+function oneEuroWeight(cutoff, seconds) {
+  return 1 / (1 + 1 / (2 * Math.PI * cutoff * seconds));
+}
+
+class OneEuro {
+  constructor(minCutoff = 1.5, beta = 0.8, speedCutoff = 1) {
+    this.minCutoff = minCutoff;
+    this.beta = beta;
+    this.speedCutoff = speedCutoff;
+    this.value = null;
+    this.speed = 0;
+    this.lastInput = 0;
+    this.lastTime = 0;
+  }
+
+  filter(value, now) {
+    if (this.value === null) {
+      this.value = this.lastInput = value;
+      this.lastTime = now;
+      return value;
+    }
+    const seconds = (now - this.lastTime) / 1000;
+    if (seconds <= 0) return this.value;
+    const speed = (value - this.lastInput) / seconds;
+    this.speed += oneEuroWeight(this.speedCutoff, seconds) * (speed - this.speed);
+    const cutoff = this.minCutoff + this.beta * Math.abs(this.speed);
+    this.value += oneEuroWeight(cutoff, seconds) * (value - this.value);
+    this.lastInput = value;
+    this.lastTime = now;
+    return this.value;
+  }
+}
 
 const $ = (name) => document.querySelector(`[data-${name}]`);
 const ui = {
   tally: $("tally"), tallyText: $("tally-text"), phoneText: $("phone-text"), cloud: $("cloud"), cloudText: $("cloud-text"),
-  picture: $("picture"), boxes: $("boxes"), frame: $("frame"), empty: $("empty"), view: $("view"),
+  voiceOutput: $("voice-output"), voiceOutputText: $("voice-output-text"),
+  picture: $("picture"), video: $("video"), canvas: $("canvas"), boxes: $("boxes"), frame: $("frame"), empty: $("empty"), view: $("view"),
   teaching: $("teaching"), teachingTitle: $("teaching-title"), teachingTicks: $("teaching-ticks"),
   teachingNumber: $("teaching-number"), teachingNote: $("teaching-note"),
   said: $("said"), form: $("form"), input: $("input"),
@@ -34,11 +71,27 @@ let fps = 0;
 let latency = NaN;
 let cloudOn = null;
 let cloudState = null;
+let voiceOutput = "phone";
 let askPicture = null;
 let askPictureTimer;
 let newestPreview = null;
 let shownFrameId = null;
 let paintQueued = false;
+let videoMode = "legacy"; // "legacy" | "binary" | "webrtc"
+let rtcPeer = null;
+let rtcRemoteSet = false;
+let rtcPendingCandidates = [];
+let rtcFallbackTimer = null;
+let rtcFallbackRequested = false;
+let liveDetections = null;
+let binaryPending = null;
+let binaryDecoding = false;
+let binaryBitmap = null;
+let binaryDrawn = false;
+let canvasCtx = null;
+let videoFrameTimes = [];
+let videoChipAt = 0;
+let videoCallbackId = null;
 let memoryRefreshing = false;
 let memoryAgain = false;
 let teachingTimer;
@@ -120,8 +173,9 @@ async function ensurePaired() {
 
 /* ---------- Live picture and boxes ---------- */
 
-function drawBoxes(items) {
+function drawBoxes(items, { smooth = false } = {}) {
   const visible = new Set();
+  const now = smooth ? performance.now() : 0;
   let nextBox = ui.boxes.firstElementChild;
   let everyday = 0;
   for (const item of items) {
@@ -134,14 +188,21 @@ function drawBoxes(items) {
       const label = el("div", "mc-label");
       const name = el("p", "mc-label-name");
       box.append(label);
-      entry = { box, label, name };
+      entry = { box, label, name, filters: null };
       trackBoxes.set(item.track_id, entry);
     }
     const { box } = entry;
     // Keep the detection order for overlapping boxes, moving elements only if needed.
     if (box === nextBox) nextBox = box.nextElementSibling;
     else ui.boxes.insertBefore(box, nextBox);
-    const [x1, y1, x2, y2] = item.box;
+    let coords = item.box;
+    if (smooth) {
+      if (!entry.filters) entry.filters = item.box.map(() => new OneEuro());
+      coords = item.box.map((edge, index) => entry.filters[index].filter(edge, now));
+    } else {
+      entry.filters = null;
+    }
+    const [x1, y1, x2, y2] = coords;
     Object.assign(box.style, {
       left: `${x1 * 100}%`, top: `${y1 * 100}%`, width: `${(x2 - x1) * 100}%`, height: `${(y2 - y1) * 100}%`,
     });
@@ -229,11 +290,306 @@ function listInView(items) {
   });
 }
 
+function setVideoMode(mode) {
+  videoMode = mode;
+  if (ui.video) ui.video.hidden = mode !== "webrtc";
+  if (ui.canvas) ui.canvas.hidden = mode !== "binary";
+  if (ui.picture) ui.picture.hidden = mode !== "legacy";
+  if (mode !== "legacy") {
+    newestPreview = null;
+    detectionsByFrame.clear();
+  }
+}
+
+function noteVideoFrame(now = performance.now()) {
+  lastPicture = now;
+  videoFrameTimes.push(now);
+  while (videoFrameTimes.length && videoFrameTimes[0] < now - VIDEO_FPS_WINDOW_MS) {
+    videoFrameTimes.shift();
+  }
+  if (now - videoChipAt >= VIDEO_CHIP_UPDATE_MS || videoFrameTimes.length === 1) {
+    videoChipAt = now;
+    const label = videoMode === "webrtc" ? "live video" : "fast mirror";
+    setText(ui.frame, `${label} · ${videoFrameTimes.length} fps`);
+  }
+}
+
+function watchVideoFrames() {
+  if (!ui.video || typeof ui.video.requestVideoFrameCallback !== "function" || videoCallbackId != null) return;
+  const tick = (now) => {
+    videoCallbackId = null;
+    if (videoMode !== "webrtc" || !rtcPeer) return;
+    noteVideoFrame(now);
+    videoCallbackId = ui.video.requestVideoFrameCallback(tick);
+  };
+  videoCallbackId = ui.video.requestVideoFrameCallback(tick);
+}
+
+function stopVideoFrames() {
+  if (videoCallbackId != null && ui.video && typeof ui.video.cancelVideoFrameCallback === "function") {
+    ui.video.cancelVideoFrameCallback(videoCallbackId);
+  }
+  videoCallbackId = null;
+}
+
+function clearFallbackTimer() {
+  window.clearTimeout(rtcFallbackTimer);
+  rtcFallbackTimer = null;
+}
+
+function armFallbackTimer() {
+  if (videoMode === "webrtc" || rtcFallbackRequested || rtcFallbackTimer != null) return;
+  rtcFallbackTimer = window.setTimeout(() => {
+    rtcFallbackTimer = null;
+    if (videoMode !== "webrtc") startFallback();
+  }, RTC_FALLBACK_MS);
+}
+
+function closeRtc({ resetDisplay = false } = {}) {
+  clearFallbackTimer();
+  stopVideoFrames();
+  const pc = rtcPeer;
+  rtcPeer = null;
+  rtcRemoteSet = false;
+  rtcPendingCandidates = [];
+  if (pc) {
+    pc.onicecandidate = null;
+    pc.ontrack = null;
+    pc.oniceconnectionstatechange = null;
+    try {
+      pc.close();
+    } catch {
+      // Already closed.
+    }
+  }
+  if (ui.video) ui.video.srcObject = null;
+  if (resetDisplay) {
+    videoFrameTimes = [];
+    videoChipAt = 0;
+    binaryPending = null;
+    if (binaryBitmap) {
+      binaryBitmap.close?.();
+      binaryBitmap = null;
+    }
+    binaryDrawn = false;
+    liveDetections = null;
+    setVideoMode("legacy");
+    drawBoxes([]);
+    showStatus();
+  }
+}
+
+function startFallback() {
+  if (rtcFallbackRequested) return;
+  rtcFallbackRequested = true;
+  closeRtc({ resetDisplay: videoMode === "webrtc" });
+  live.send?.({ type: "rtc", action: "fallback" });
+}
+
+function requestRtc() {
+  rtcFallbackRequested = false;
+  clearFallbackTimer();
+  if (typeof window.RTCPeerConnection === "function") {
+    live.send?.({ type: "rtc", action: "request" });
+  } else {
+    startFallback();
+  }
+}
+
+function onRtcVideoPlaying() {
+  if (!rtcPeer) return;
+  clearFallbackTimer();
+  rtcFallbackRequested = false;
+  if (videoMode !== "webrtc") {
+    videoFrameTimes = [];
+    videoChipAt = 0;
+    setVideoMode("webrtc");
+    if (ui.video) Promise.resolve(ui.video.play?.()).catch(() => {});
+    live.send?.({ type: "rtc", action: "connected" });
+  }
+  noteVideoFrame();
+  watchVideoFrames();
+  showStatus();
+}
+
+if (ui.video) {
+  ui.video.addEventListener("playing", onRtcVideoPlaying);
+  ui.video.addEventListener("loadeddata", () => {
+    if (rtcPeer && (ui.video.videoWidth ?? 0) > 0) onRtcVideoPlaying();
+  });
+}
+
+async function handleRtcSignal(message) {
+  if (message.action === "close") {
+    closeRtc({ resetDisplay: true });
+    return;
+  }
+  if (message.action === "reset") {
+    closeRtc({ resetDisplay: true });
+    requestRtc();
+    return;
+  }
+  if (message.action === "offer") {
+    closeRtc({ resetDisplay: false });
+    const Peer = window.RTCPeerConnection;
+    if (typeof Peer !== "function" || typeof message.sdp !== "string") {
+      startFallback();
+      return;
+    }
+    armFallbackTimer();
+    let pc;
+    try {
+      // Local LAN only: never contact external STUN/TURN servers (privacy-stays-on-laptop).
+      pc = new Peer({ iceServers: [] });
+    } catch {
+      startFallback();
+      return;
+    }
+    rtcPeer = pc;
+    rtcRemoteSet = false;
+    rtcPendingCandidates = [];
+    pc.onicecandidate = (event) => {
+      if (rtcPeer !== pc || !event.candidate?.candidate) return;
+      live.send?.({
+        type: "rtc",
+        action: "candidate",
+        candidate: event.candidate.candidate,
+        sdp_mid: event.candidate.sdpMid ?? null,
+        sdp_mline_index: event.candidate.sdpMLineIndex ?? null,
+      });
+    };
+    pc.ontrack = (event) => {
+      if (rtcPeer !== pc || !ui.video) return;
+      const stream = event.streams?.[0] ?? (typeof MediaStream === "function" && event.track ? new MediaStream([event.track]) : null);
+      if (!stream) return;
+      ui.video.srcObject = stream;
+      ui.video.muted = true;
+      ui.video.playsInline = true;
+      Promise.resolve(ui.video.play?.()).catch(() => {});
+      if (pc.iceConnectionState === "connected" || pc.iceConnectionState === "completed") {
+        onRtcVideoPlaying();
+      }
+    };
+    pc.oniceconnectionstatechange = () => {
+      if (rtcPeer !== pc) return;
+      if (pc.iceConnectionState === "connected" || pc.iceConnectionState === "completed") {
+        clearFallbackTimer();
+        if (ui.video?.srcObject) onRtcVideoPlaying();
+      } else if (pc.iceConnectionState === "failed") {
+        startFallback();
+      } else if (pc.iceConnectionState === "disconnected") {
+        armFallbackTimer();
+      }
+    };
+    try {
+      await pc.setRemoteDescription({ type: "offer", sdp: message.sdp });
+      if (rtcPeer !== pc) return;
+      rtcRemoteSet = true;
+      const queued = rtcPendingCandidates.splice(0);
+      for (const candidate of queued) {
+        if (rtcPeer !== pc) return;
+        try {
+          await pc.addIceCandidate(candidate);
+        } catch {
+          // Ignore late or unsupported ICE candidates.
+        }
+      }
+      const answer = await pc.createAnswer();
+      if (rtcPeer !== pc) return;
+      await pc.setLocalDescription(answer);
+      if (rtcPeer !== pc) return;
+      live.send?.({ type: "rtc", action: "answer", sdp: answer.sdp });
+    } catch {
+      if (rtcPeer === pc) startFallback();
+    }
+    return;
+  }
+  if (message.action === "candidate") {
+    if (!rtcPeer || typeof message.candidate !== "string") return;
+    const candidate = {
+      candidate: message.candidate,
+      sdpMid: message.sdp_mid ?? null,
+      sdpMLineIndex: message.sdp_mline_index ?? null,
+    };
+    if (!rtcRemoteSet) {
+      if (rtcPendingCandidates.length < 64) rtcPendingCandidates.push(candidate);
+      return;
+    }
+    try {
+      await rtcPeer.addIceCandidate(candidate);
+    } catch {
+      // Ignore late or unsupported ICE candidates.
+    }
+  }
+}
+
+async function decodeNextBinary() {
+  if (binaryDecoding) return;
+  binaryDecoding = true;
+  try {
+    while (binaryPending !== null) {
+      const blob = binaryPending;
+      binaryPending = null;
+      if (videoMode === "webrtc" || typeof createImageBitmap !== "function") continue;
+      let bitmap;
+      try {
+        bitmap = await createImageBitmap(blob);
+      } catch {
+        continue;
+      }
+      if (videoMode === "webrtc") {
+        bitmap.close?.();
+        continue;
+      }
+      if (binaryBitmap) binaryBitmap.close?.();
+      binaryBitmap = bitmap;
+      queueMirrorPaint();
+    }
+  } finally {
+    binaryDecoding = false;
+    if (binaryPending !== null && videoMode !== "webrtc") decodeNextBinary();
+  }
+}
+
+function handleBinaryFrame(data) {
+  if (videoMode === "webrtc") return;
+  binaryPending = data;
+  decodeNextBinary();
+}
+
 function queueMirrorPaint() {
   if (paintQueued) return;
   paintQueued = true;
   requestAnimationFrame(() => {
     paintQueued = false;
+    if (binaryBitmap) {
+      const bitmap = binaryBitmap;
+      binaryBitmap = null;
+      if (ui.canvas) {
+        if (ui.canvas.width !== bitmap.width) ui.canvas.width = bitmap.width;
+        if (ui.canvas.height !== bitmap.height) ui.canvas.height = bitmap.height;
+        if (!canvasCtx) canvasCtx = ui.canvas.getContext?.("2d") ?? null;
+        canvasCtx?.drawImage(bitmap, 0, 0);
+      }
+      bitmap.close?.();
+      binaryDrawn = true;
+      if (videoMode !== "binary") {
+        videoFrameTimes = [];
+        videoChipAt = 0;
+        setVideoMode("binary");
+      }
+      noteVideoFrame();
+      showStatus();
+    }
+    if (videoMode !== "legacy") {
+      const items = liveDetections;
+      if (!items) return;
+      liveDetections = null;
+      drawBoxes(items, { smooth: true });
+      listInView(items);
+      showStatus();
+      return;
+    }
     const preview = newestPreview;
     if (preview?.decoded && detectionsByFrame.has(preview.frameId)) {
       // Insert the decoded image itself so the browser can paint it with its boxes.
@@ -406,6 +762,36 @@ ui.cloud.addEventListener("click", async () => {
   showCloud();
 });
 
+function showVoiceOutput() {
+  const laptop = voiceOutput === "laptop";
+  ui.voiceOutput.setAttribute("aria-pressed", String(laptop));
+  ui.voiceOutput.dataset.state = voiceOutput;
+  setText(ui.voiceOutputText, laptop ? "Speaker: Laptop" : "Speaker: Phone");
+}
+
+async function refreshVoiceOutput() {
+  try {
+    const answer = await (await request("/api/settings/voice-output")).json();
+    if (answer?.voice_output === "laptop" || answer?.voice_output === "phone") {
+      voiceOutput = answer.voice_output;
+    }
+  } catch {
+    // Keep the current display if the brain did not answer.
+  }
+  showVoiceOutput();
+}
+
+ui.voiceOutput.addEventListener("click", async () => {
+  const next = voiceOutput === "laptop" ? "phone" : "laptop";
+  try {
+    const answer = await (await request("/api/settings/voice-output", { method: "PUT", json: { voice_output: next } })).json();
+    voiceOutput = answer?.voice_output === "laptop" ? "laptop" : "phone";
+  } catch (error) {
+    setText(ui.status, error.message);
+  }
+  showVoiceOutput();
+});
+
 async function refreshMemory() {
   if (memoryRefreshing) {
     memoryAgain = true;
@@ -483,36 +869,58 @@ function showStatus() {
   setText(ui.phoneText, live
     ? `iPhone connected · ${fps.toFixed(1)} fps${Number.isFinite(latency) ? ` · ${Math.round(latency)} ms` : ""}`
     : "No phone streaming");
-  ui.empty.toggleAttribute("hidden", live || ui.picture.hasAttribute("src"));
+  const hasSurface = videoMode === "webrtc" || (videoMode === "binary" && binaryDrawn) || ui.picture.hasAttribute("src");
+  ui.empty.toggleAttribute("hidden", live || hasSurface);
   ui.view.toggleAttribute("data-live", live);
 }
 
 /* ---------- Live connection ---------- */
 
 const live = new LiveConnection("/ws/audience", {
-  opened() {},
+  opened() {
+    requestRtc();
+  },
   closed() {
     newestPreview = null;
     shownFrameId = null;
     detectionsByFrame.clear();
+    rtcFallbackRequested = false;
+    closeRtc({ resetDisplay: true });
     drawBoxes([]);
     clearAskPicture();
     cloudState = null;
     showCloud();
   },
   changed() {},
+  binary(data) {
+    handleBinaryFrame(data);
+  },
   message(message) {
+    if (message.type === "rtc") {
+      handleRtcSignal(message);
+      return;
+    }
     if (message.type === "detections") {
+      latency = message.latency_ms;
+      if (videoMode !== "legacy") {
+        liveDetections = message.items;
+        lastPicture = performance.now();
+        queueMirrorPaint();
+        return;
+      }
+      if (!rtcPeer && !rtcFallbackRequested && typeof window.RTCPeerConnection === "function") {
+        armFallbackTimer();
+      }
       // Keep a small window for detections that reach the page before their preview.
       detectionsByFrame.set(message.frame_id, message.items);
       if (detectionsByFrame.size > MAX_PENDING_DETECTIONS) {
         detectionsByFrame.delete(detectionsByFrame.keys().next().value);
       }
-      latency = message.latency_ms;
       if (message.frame_id === shownFrameId || (newestPreview?.decoded && message.frame_id === newestPreview.frameId)) {
         queueMirrorPaint();
       }
     } else if (message.type === "frame_preview") {
+      if (videoMode !== "legacy") return;
       showPicture(message);
     } else if (message.type === "metrics") {
       fps = message.fps;
@@ -543,7 +951,9 @@ const live = new LiveConnection("/ws/audience", {
 
 if (await ensurePaired()) {
   showCloud();
+  showVoiceOutput();
   await refreshModels();
+  refreshVoiceOutput();
   refreshMemory();
   live.start();
   window.setInterval(showStatus, 1000);

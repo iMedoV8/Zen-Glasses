@@ -4,7 +4,7 @@ import os
 import re
 from ipaddress import IPv6Address, ip_address, ip_network
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -57,7 +57,7 @@ class BrainSettings(BaseModel):
     ssl_certfile: str = Field(min_length=1)
     ssl_keyfile: str = Field(min_length=1)
     max_frame_bytes: int = Field(ge=1, le=2 * 1024 * 1024)
-    max_frames_per_second: int = Field(ge=1, le=4)
+    max_frames_per_second: int = Field(ge=1, le=15)
     max_headsets: int = Field(ge=1, le=1)
     max_audience: int = Field(ge=1, le=3)
     detections: Literal["real", "fake"] = "real"
@@ -91,12 +91,16 @@ class BrainSettings(BaseModel):
         return value
 
     voice_stack: Literal["local", "clips"] = "local"
+    voice_output: Literal["phone", "laptop"] = "phone"
     voice_parakeet_dir: str = Field(default="artifacts/parakeet-tdt-0.6b-v2", min_length=1)
     voice_qwen_dir: str = Field(default="artifacts/qwen3-4b-instruct-2507-4bit", min_length=1)
     voice_vad_path: str = Field(default="artifacts/silero-vad/silero_vad.onnx", min_length=1)
     voice_whisper_dir: str = Field(default="artifacts/whisper-small", min_length=1)
     everyday_kinds: tuple[EverydayKind, ...] = Field(default=(), max_length=30)
     everyday_min_confidence: float = Field(default=0.3, gt=0, le=1, allow_inf_nan=False)
+    trained_object_threshold: float | None = Field(default=None, gt=0, le=1, allow_inf_nan=False)
+    match_top_k: int = Field(default=3, ge=1, le=50)
+    match_margin: float = Field(default=0.05, ge=0, lt=1, allow_inf_nan=False)
 
     @field_validator("everyday_kinds", mode="before")
     @classmethod
@@ -140,6 +144,7 @@ def load_settings(path: Path = APP_CONFIG) -> BrainSettings:
         if name != f"ZEN_{field.upper()}" or field not in BrainSettings.model_fields:
             raise ValueError(f"{name}: unknown brain setting")
         annotation = BrainSettings.model_fields[field].annotation
+        optional_types = set(get_args(annotation))
         if annotation is int:
             try:
                 value = int(value)
@@ -150,6 +155,14 @@ def load_settings(path: Path = APP_CONFIG) -> BrainSettings:
                 value = float(value)
             except ValueError:
                 raise ValueError(f"{name}: expected a number") from None
+        elif optional_types == {float, type(None)}:
+            if not value.strip():
+                value = None
+            else:
+                try:
+                    value = float(value)
+                except ValueError:
+                    raise ValueError(f"{name}: expected a number") from None
         elif annotation is bool:
             word = value.casefold()
             if word not in {"true", "false", "1", "0"}:

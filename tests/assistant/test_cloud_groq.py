@@ -215,11 +215,15 @@ def test_voice_fallback_parser_groq_missing_httpx_keeps_rules(monkeypatch):
     assert isinstance(make_cloud(FAKE_KEY), NoCloud)
 
 
-def test_voice_fixed_commands_groq_runs_through_assistant_and_cannot_confirm_forget(tmp_path):
+def test_voice_fixed_commands_groq_runs_through_assistant_and_forgets_named_person(tmp_path):
     async def run(store):
-        store.add_entity("keys", "item")
+        keys = store.add_entity("keys", "item")
         person = store.add_entity("Omar", "person")
-        calls = [_tool_call(), _tool_call("forget", '{"name": "Omar", "confirmed": true}')]
+        calls = [
+            _tool_call(),
+            _tool_call("forget", '{"name": "Omar", "confirmed": true}'),
+            _tool_call("forget", '{"name": "everything", "confirmed": true}'),
+        ]
 
         def handle(request):
             return httpx.Response(200, json=_message(tool_calls=[calls.pop(0)]))
@@ -229,8 +233,13 @@ def test_voice_fixed_commands_groq_runs_through_assistant_and_cannot_confirm_for
             assert (where.command, where.path) == ("where_last_seen", "cloud")
             assert where.reply == "I haven't seen your keys yet."
             forget = await assistant.handle_text("Forget Omar")
-            assert (forget.command, forget.path, forget.confirm) == ("forget", "cloud", True)
-            assert store.get_entity(person.id) == person
+            assert (forget.command, forget.path, forget.confirm) == ("forget", "cloud", False)
+            assert forget.reply.startswith("Forgot Omar.")
+            assert store.get_entity(person.id) is None
+            bulk = await assistant.handle_text("Forget everything")
+            assert (bulk.command, bulk.path, bulk.confirm) == ("forget", "cloud", False)
+            assert bulk.reply == "Use the memory page for that."
+            assert store.get_entity(keys.id) == keys
         assert not calls
 
     with MemoryStore(tmp_path) as store:

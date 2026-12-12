@@ -678,7 +678,7 @@ def test_speed_4_fps_heartbeat_and_busy_reply_while_frame_is_held(tmp_path, monk
                     "type": "error",
                     "code": "BUSY",
                     "frame_id": 22,
-                    "retry_ms": 250,
+                    "retry_ms": 125,
                     "message": "The brain is busy. Send the next picture.",
                 }
                 heartbeat = await until(headset, "heartbeat")

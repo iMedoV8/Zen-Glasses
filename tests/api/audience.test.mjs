@@ -22,6 +22,7 @@ class Element {
     this.text = "";
     this.textWrites = 0;
     this.replacements = 0;
+    this.listeners = new Map();
   }
   set textContent(value) { this.text = value; this.textWrites += 1; }
   get textContent() { return this.text; }
@@ -62,11 +63,21 @@ class Element {
     this.parent.children.splice(this.parent.children.indexOf(this), 1);
     this.parent = null;
   }
-  addEventListener() {}
+  addEventListener(type, fn) {
+    if (!this.listeners.has(type)) this.listeners.set(type, []);
+    this.listeners.get(type).push(fn);
+  }
+  async click() {
+    for (const fn of this.listeners.get("click") ?? []) await fn({ preventDefault() {} });
+  }
 }
 
-async function page({ reply = async () => ({}), imageDecode = true } = {}) {
+async function page({ reply = async () => ({}), imageDecode = true, rtc = null, bitmap = null } = {}) {
   const nodes = new Map();
+  let now = 10000;
+  let timerId = 0;
+  const timeouts = new Map();
+  const drawn = [];
   function node(name) {
     if (!nodes.has(name)) nodes.set(name, new Element());
     return nodes.get(name);
@@ -74,7 +85,11 @@ async function page({ reply = async () => ({}), imageDecode = true } = {}) {
   node("picture").setAttribute("class", "mc-picture");
   node("picture").setAttribute("data-picture", "");
   node("picture").setAttribute("alt", "What the helmet camera sees now");
-  node("view").append(node("picture"));
+  node("video").hidden = true;
+  node("video").play = async () => {};
+  node("canvas").hidden = true;
+  node("canvas").getContext = () => ({ drawImage(img, x, y) { drawn.push({ img, x, y }); } });
+  node("view").append(node("picture"), node("video"), node("canvas"));
   for (const [name, text] of [["today", "No sightings yet today"], ["reminders", "No reminders"]]) {
     const empty = new Element();
     empty.textContent = text;
@@ -82,6 +97,7 @@ async function page({ reply = async () => ({}), imageDecode = true } = {}) {
   }
 
   let handlers;
+  const sent = [];
   const images = [];
   const paints = [];
   const intervals = new Map();
@@ -99,28 +115,39 @@ async function page({ reply = async () => ({}), imageDecode = true } = {}) {
         images.push(this);
       }
     },
+    createImageBitmap: bitmap ?? undefined,
+    RTCPeerConnection: rtc ?? undefined,
+    MediaStream: class { constructor(tracks) { this.tracks = tracks; } },
     fetch: async () => ({ ok: true }),
-    performance: { now: () => 10000 },
+    performance: { now: () => now },
     requestAnimationFrame: (callback) => paints.push(callback),
     window: {
+      RTCPeerConnection: rtc ?? undefined,
       localStorage: { getItem: () => "test-token" },
       setInterval: (callback, ms) => intervals.set(ms, callback),
-      clearTimeout() {},
-      setTimeout() {},
+      clearTimeout(id) { timeouts.delete(id); },
+      setTimeout(cb, ms) { const id = ++timerId; timeouts.set(id, { cb, at: now + ms }); return id; },
     },
   });
 
+  const apiCalls = [];
   const api = {
     BrainError: Error, goToPair() {}, pair() {},
-    request: async (url) => ({ json: async () => {
+    request: async (url, options) => ({ json: async () => {
+      apiCalls.push({ url, options });
       if (url === "/api/models") return { models: [], object_model: null };
-      return reply(url);
+      if (url === "/api/settings/voice-output") {
+        const custom = await reply(url, options);
+        return custom && "voice_output" in custom ? custom : { voice_output: options?.json?.voice_output ?? "phone" };
+      }
+      return reply(url, options);
     } }),
   };
   const live = {
     LiveConnection: class {
       constructor(_path, callbacks) { handlers = callbacks; }
       start() {}
+      send(msg) { sent.push(msg); return true; }
     },
   };
   const script = new SourceTextModule(source, { context });
@@ -133,8 +160,17 @@ async function page({ reply = async () => ({}), imageDecode = true } = {}) {
   });
   await script.evaluate();
   return {
-    node, images, intervals,
+    node, images, intervals, apiCalls, sent, drawn,
+    opened: () => handlers.opened?.(),
+    closed: () => handlers.closed?.(),
+    binary: (data) => handlers.binary?.(data),
     message: handlers.message,
+    advance: (ms) => {
+      now += ms;
+      for (const [id, t] of [...timeouts]) {
+        if (t.at <= now) { timeouts.delete(id); t.cb(); }
+      }
+    },
     picture: () => node("view").children[0],
     paint: () => { for (const callback of paints.splice(0)) callback(); },
   };
@@ -329,4 +365,154 @@ test("coalesces memory refreshes and keeps identical panel rows", async () => {
   assert.equal(refreshes, 4);
   assert.equal(today.children[0], sightingRow);
   assert.equal(reminders.children[0].children[0].children[0].textContent, reminderText);
+});
+
+test("speaker toggle loads and updates voice output setting", async () => {
+  let saved = "phone";
+  const screen = await page({
+    reply: async (url, options) => {
+      if (url === "/api/settings/voice-output") {
+        if (options?.method === "PUT") saved = options.json.voice_output;
+        return { voice_output: saved };
+      }
+      if (url.startsWith("/api/sightings?")) return { sightings: [] };
+      if (url === "/api/reminders") return { reminders: [] };
+      return {};
+    },
+  });
+  await settle();
+  const button = screen.node("voice-output");
+  const label = screen.node("voice-output-text");
+  assert.equal(label.textContent, "Speaker: Phone");
+  assert.equal(button.dataset.state, "phone");
+  assert.equal(button.getAttribute("aria-pressed"), "false");
+
+  await button.click();
+  await settle();
+  assert.equal(saved, "laptop");
+  assert.equal(label.textContent, "Speaker: Laptop");
+  assert.equal(button.dataset.state, "laptop");
+  assert.equal(button.getAttribute("aria-pressed"), "true");
+  assert.ok(
+    screen.apiCalls.some(
+      ({ url, options }) => url === "/api/settings/voice-output" && options?.method === "PUT" && options.json.voice_output === "laptop",
+    ),
+  );
+});
+
+test("WebRTC offer connects video, notifies connected, and renders OneEuro-smoothed boxes without frame_preview", async () => {
+  const peers = [];
+  class FakePeerConnection {
+    constructor(config) {
+      this.config = config;
+      this.iceConnectionState = "new";
+      this.closed = false;
+      peers.push(this);
+    }
+    async setRemoteDescription(desc) { this.remote = desc; }
+    async createAnswer() { return { type: "answer", sdp: "v=0\r\nanswer" }; }
+    async setLocalDescription(desc) { this.local = desc; }
+    async addIceCandidate() {}
+    close() { this.closed = true; }
+  }
+  const screen = await page({ rtc: FakePeerConnection });
+  screen.opened();
+  assert.equal(JSON.stringify(screen.sent[0]), JSON.stringify({ type: "rtc", action: "request" }));
+
+  screen.message({ type: "rtc", action: "offer", sdp: "v=0\r\noffer" });
+  await settle();
+  assert.equal(peers.length, 1);
+  assert.equal(JSON.stringify(peers[0].config), JSON.stringify({ iceServers: [] }));
+  assert.equal(JSON.stringify(screen.sent[1]), JSON.stringify({ type: "rtc", action: "answer", sdp: "v=0\r\nanswer" }));
+
+  // Simulate track arriving and video starting playback.
+  const video = screen.node("video");
+  video.videoWidth = 640;
+  video.videoHeight = 480;
+  peers[0].ontrack?.({ streams: [{ id: "live-stream" }], track: { kind: "video" } });
+  for (const fn of video.listeners.get("playing") ?? []) fn();
+  assert.equal(video.hidden, false);
+  assert.equal(screen.node("picture").hidden, true);
+  assert.ok(screen.sent.some((m) => m.type === "rtc" && m.action === "connected"));
+
+  // Detections render immediately without frame_preview, and OneEuro smooths movement.
+  screen.message(detections(10, [item("bottle", [0.1, 0.1, 0.2, 0.3])]));
+  screen.paint();
+  assert.equal(screen.node("boxes").children.length, 1);
+  assert.equal(screen.node("boxes").children[0].style.left, "10%");
+  screen.advance(125);
+  screen.message(detections(11, [item("bottle", [0.5, 0.1, 0.6, 0.3])]));
+  screen.paint();
+  const smoothedLeft = Number.parseFloat(screen.node("boxes").children[0].style.left);
+  assert.ok(smoothedLeft > 10 && smoothedLeft < 50, `expected OneEuro smoothing between 10% and 50%, got ${smoothedLeft}%`);
+
+  // Headset close resets video and clears boxes.
+  screen.message({ type: "rtc", action: "close" });
+  assert.equal(peers[0].closed, true);
+  assert.equal(video.hidden, true);
+  assert.equal(screen.node("boxes").children.length, 0);
+});
+
+test("WebRTC failure triggers binary fallback and paints binary JPEG blobs on canvas without leaks", async () => {
+  const peers = [];
+  const closedBitmaps = [];
+  class FakePeerConnection {
+    constructor() { this.iceConnectionState = "checking"; this.closed = false; peers.push(this); }
+    async setRemoteDescription() {}
+    async createAnswer() { return { type: "answer", sdp: "v=0" }; }
+    async setLocalDescription() {}
+    close() { this.closed = true; }
+  }
+  const screen = await page({
+    rtc: FakePeerConnection,
+    bitmap: async (blob) => ({
+      width: 640,
+      height: 480,
+      id: blob.id,
+      close() { closedBitmaps.push(blob.id); },
+    }),
+  });
+  screen.opened();
+  screen.message({ type: "rtc", action: "offer", sdp: "v=0" });
+  await settle();
+  peers[0].iceConnectionState = "failed";
+  peers[0].oniceconnectionstatechange?.();
+  assert.ok(screen.sent.some((m) => m.type === "rtc" && m.action === "fallback"));
+
+  screen.binary({ id: "b1" });
+  await settle();
+  screen.paint();
+  assert.equal(screen.node("canvas").hidden, false);
+  assert.equal(screen.node("picture").hidden, true);
+  assert.equal(screen.drawn.length, 1);
+  assert.deepEqual(closedBitmaps, ["b1"]);
+
+  // Detections render on top of the binary canvas immediately.
+  screen.message(detections(20, [item("keys", [0.2, 0.2, 0.4, 0.5])]));
+  screen.paint();
+  assert.equal(screen.node("boxes").children.length, 1);
+});
+
+test("ICE connected unhides WebRTC video even when Safari defers playing on hidden video elements", async () => {
+  const peers = [];
+  let playCalls = 0;
+  class FakePeerConnection {
+    constructor() { this.iceConnectionState = "checking"; peers.push(this); }
+    async setRemoteDescription() {}
+    async createAnswer() { return { type: "answer", sdp: "v=0" }; }
+    async setLocalDescription() {}
+    close() {}
+  }
+  const screen = await page({ rtc: FakePeerConnection });
+  screen.node("video").play = async () => { playCalls += 1; };
+  screen.opened();
+  screen.message({ type: "rtc", action: "offer", sdp: "v=0" });
+  await settle();
+  peers[0].ontrack?.({ streams: [{ id: "s1" }], track: { kind: "video" } });
+  assert.equal(screen.node("video").hidden, true);
+  peers[0].iceConnectionState = "connected";
+  peers[0].oniceconnectionstatechange?.();
+  assert.equal(screen.node("video").hidden, false);
+  assert.ok(playCalls >= 2, "expected play() re-invoked after unhiding video");
+  assert.ok(screen.sent.some((m) => m.type === "rtc" && m.action === "connected"));
 });
