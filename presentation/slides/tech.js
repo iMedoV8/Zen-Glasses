@@ -106,49 +106,34 @@ const techSlide = (id, o) => def(id, {
 const seg = (parts) => `<div class="tstack">${parts.map(([w, c]) => `<i class="${c}" style="width:${w}%"></i>`).join('')}</div>`;
 const rows = list => `<ul class="tlist num">${list.map(([k, v, c, sub, pc]) => `<li><span>${c ? `<i class="${c}"></i>` : ''}${k}${sub ? `<small>${sub}</small>` : ''}</span>${pc != null ? `<em class="tpct">${pc}</em>` : ''}<b>${v}</b></li>`).join('')}</ul>`;
 const share = (x, all) => all ? `${(x / all * 100).toFixed(1)}%` : null;
-/* one dataset column: what it is, what we use it for, how it is split, and the rule that keeps it clean */
-const dcol = (k, name, role, what, use, head, body, rule) => `<div class="astep dcol" data-s="${k}">
-  <div class="slab"><b>0${k + 1}</b>${name}</div><span class="drole">${role}</span>
-  <p class="dwhat">${what}</p><p class="duse"><b>Used for</b>${use}</p>
-  <div class="dsplit"><div class="dhead"><span>${head}</span><span>share</span><span>photos</span></div>${body}</div>
-  <p class="drule"><i></i>${rule}</p></div>`;
 techSlide('splits', {
   kicker: 'The data, in detail',
-  title: 'Four datasets, each with one job',
-  lead: 'What each dataset is, what we use it for, and how it is split so the model is never tested on what it trained on.',
-  grid: 'c4 noflow dpanel',
+  title: 'Four datasets, split so nothing leaks',
+  lead: 'Every split is a fixed list of picture files. A product, a session or a test object is never in two splits.',
+  grid: 'c4',
   steps: () => {
     const sp = f => S[f] || {}, tr = sp('splits/sop_v1/train.txt'), va = sp('splits/sop_v1/val.txt'), te = sp('splits/sop_v1/test.txt');
-    const allP = (tr.pictures || 0) + (va.pictures || 0) + (te.pictures || 0), prods = (tr.products || 0) + (va.products || 0) + (te.products || 0);
-    const w = x => ((x.pictures || 0) / (allP || 1) * 100).toFixed(1);
+    const allP = (tr.pictures || 0) + (va.pictures || 0) + (te.pictures || 0) || 1, w = x => ((x.pictures || 0) / allP * 100).toFixed(1);
     const ses = f => (sp(`splits/core50_v1/${f}.txt`).sessions || []).map(x => +x.slice(1));
     const ctr = ses('train'), cch = ses('check'), cte = ses('test'), cta = ses('teach');
     const cp = f => sp(`splits/core50_v1/${f}.txt`).pictures || 0, call = cp('train') + cp('check') + cp('test');
     const kind = n => cte.includes(n) ? 'test' : cch.includes(n) ? 'check' : cta.includes(n) ? 'train teach' : ctr.includes(n) ? 'train' : '';
-    const pn = k => sp(`splits/pods_v1/${k}.txt`).pictures || 0;
+    const pn = k => sp(`splits/pods_v1/${k}.txt`).pictures || 0, pod = k => big(pn(k));
     const qall = ['in_distribution', 'pose', 'distractors', 'pose_and_distractors'].reduce((a, k) => a + pn(k), 0);
     const bg = sp('splits/backgrounds_v1/counts.json'), seen = bg.seen || 1, pw = x => ((x || 0) / seen * 100).toFixed(1);
-    return dcol(0, 'SOP · Stanford Online Products', 'train · tune · test',
-        `${big(allP)} shop photos of ${big(prods)} products, about ${allP && prods ? (allP / prods).toFixed(0) : '—'} photos each.`,
-        'learning "same product or lookalike?" in rungs 0 to 7.', 'split',
-        seg([[w(tr), 'train'], [w(va), 'check'], [w(te), 'test']]) + rows([['train', big(tr.pictures), 'train', `${big(tr.products)} products`, share(tr.pictures, allP)], ['validation', big(va.pictures), 'check', `${big(va.products)} products`, share(va.pictures, allP)], ['test', big(te.pictures), 'test', `${big(te.products)} products`, share(te.pictures, allP)]]),
-        'Split by product: test products are ones the model never saw.')
-      + dcol(1, 'CORe50 · objects in rooms', 'rung 8 · moved-item check',
-        `${big(sp('splits/core50_v1/train.txt').objects)} everyday objects, each filmed in 11 different places (sessions).`,
-        "rung 8's training, and checking that an item is found after it moved.", 'split',
+    return step(0, 'SOP · catalogue photos',
+        seg([[w(tr), 'train'], [w(va), 'check'], [w(te), 'test']]) + rows([['train', big(tr.products), 'train', `${big(tr.pictures)} photos`, share(tr.pictures, allP)], ['validation', big(va.products), 'check', `${big(va.pictures)} photos`, share(va.pictures, allP)], ['test', big(te.products), 'test', `${big(te.pictures)} photos`, share(te.pictures, allP)]]),
+        `${big((tr.products || 0) + (va.products || 0) + (te.products || 0))} products`, 'Split by product: each product sits in one split only.')
+      + step(1, 'CORe50 · objects in rooms',
         `<div class="tsess">${Array.from({length: 11}, (_, i) => `<i class="${kind(i + 1)}"><b>${i + 1}</b></i>`).join('')}</div>`
         + rows([['train', big(cp('train')), 'train', `${ctr.length} sessions`, share(cp('train'), call)], ['check', big(cp('check')), 'check', `session ${cch.join(', ')}`, share(cp('check'), call)], ['test', big(cp('test')), 'test', `sessions ${cte.join(', ')}`, share(cp('test'), call)]]),
-        'Split by session: same objects, new places. Test sessions are never opened.')
-      + dcol(2, 'PODS · household objects', 'final test only',
-        `${big(sp('splits/pods_v1/objects.txt').pictures)} objects, 3 teaching photos each, then searched for in harder photos.`,
-        'the final test of the finished model. Never trained or tuned on.', 'test photos',
-        rows([['teaching photos', big(pn('teach')), '', '', 'gallery'], ['normal views', big(pn('in_distribution')), '', '', share(pn('in_distribution'), qall)], ['new pose', big(pn('pose')), '', '', share(pn('pose'), qall)], ['clutter around it', big(pn('distractors')), '', '', share(pn('distractors'), qall)], ['new pose + clutter', big(pn('pose_and_distractors')), '', '', share(pn('pose_and_distractors'), qall)]]),
-        'A test stops any training config from reading it.')
-      + dcol(3, 'Room photos · backgrounds', 'rung 7 backgrounds',
-        `${big(bg.kept)} indoor rooms from ARKitScenes and Hypersim, kept from ${big(bg.seen)}.`,
-        'pasting behind white catalogue photos, so products look like they sit in a room.', 'checked',
+        `${big(sp('splits/core50_v1/train.txt').objects)} objects × 11 sessions`, 'Split by session; numbers are photos. Test sessions are never opened.')
+      + step(2, 'PODS · the final test',
+        rows([['teach: 3 per object', pod('teach'), '', '', 'gallery'], ['normal views', pod('in_distribution'), '', '', share(pn('in_distribution'), qall)], ['new pose', pod('pose'), '', '', share(pn('pose'), qall)], ['clutter', pod('distractors'), '', '', share(pn('distractors'), qall)], ['new pose + clutter', pod('pose_and_distractors'), '', '', share(pn('pose_and_distractors'), qall)]]),
+        `${big(sp('splits/pods_v1/objects.txt').pictures)} objects`, 'Shares are of the test photos. Used once per final model; no config may read it.')
+      + step(3, 'Room photos · backgrounds',
         seg([[pw(bg.kept), 'train'], [pw(bg.dropped_person), 'test'], [pw(bg.dropped_face), 'test'], [pw(bg.removed_by_hand), 'muted']]) + rows([['kept', big(bg.kept), 'train', '', share(bg.kept, seen)], ['dropped: a person', big(bg.dropped_person), 'test', '', share(bg.dropped_person, seen)], ['dropped: a face', big(bg.dropped_face), 'test', '', share(bg.dropped_face, seen)], ['removed by hand', big(bg.removed_by_hand), 'muted', '', share(bg.removed_by_hand, seen)]]),
-        'Every photo with a person or a face was dropped.');
+        `${big(bg.kept)} rooms`, 'ARKitScenes and Hypersim, put behind SOP products in rung 7.');
   },
   band: () => `<div class="tchecks"><span class="slab">Checked by tests</span>${['test_data_no_leaks_sop', 'test_data_no_leaks_core50_sessions', 'test_data_no_leaks_configs_refuse_pods_lists'].map(t => `<span class="tchip"><i></i>${t}</span>`).join('')}</div>`
 });
