@@ -767,5 +767,6 @@ body.bright .pf,body.bright .big span{color:#fff}
 .tflow span{font:400 13.5px/1.35 var(--sans);color:var(--muted)}
 .tflow>i{align-self:center;font-style:normal;color:#ffffff66}
 .tchoose .tline.sub{margin-top:10px}
+.tlist.num li .tpct{margin-left:auto;margin-right:14px;padding-top:2px;font:500 12.5px/1 var(--mono);font-style:normal;color:var(--live)}
 body.bright .tflow span,body.bright .tline,body.bright .tlist,body.bright .rdiff pre,body.bright .rgplain,body.bright .kv dt,body.bright .astep .acap,body.bright .aop span,body.bright .akey,body.bright .rgp .sub{color:#fff}
 @media (prefers-reduced-motion:reduce){.rnow i{animation:none}}
