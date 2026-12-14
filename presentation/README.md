@@ -22,7 +22,7 @@ Double-click `index.html` (Chrome is the tested browser), then press **F** for f
 
 ## Live mode and its fallback
 
-`config.js` holds the live address (`https://localhost:8000/audience`; it must be on this laptop). Start the brain first (`make brain`). If it does not answer within 4 seconds, the deck plays `media/<slide id>.mp4` if that recording exists, otherwise the slide's replay, and says so quietly. In live mode a **Back to deck** button stays in the corner: a click inside the live page takes the keyboard away from the deck, so use the button (or click the deck) to get **L** back. The deck cannot see an error page inside the live view; if one shows, press **L** or the button.
+`config.js` holds the live address (`https://localhost:8443/audience`; it must be on this laptop). Start the brain first (`make brain`). If it does not answer within 4 seconds, the deck plays `media/<slide id>.mp4` if that recording exists, otherwise the slide's replay, and says so quietly. In live mode a **Back to deck** button stays in the corner: a click inside the live page takes the keyboard away from the deck, so use the button (or click the deck) to get **L** back. The deck cannot see an error page inside the live view; if one shows, press **L** or the button.
 
 **Recordings instead of replays:** put a screen recording of the real app in `presentation/media/<slide id>.mp4` and add the id to `recordings` in `config.js`; that slide then plays the recording, labelled "Recording of the real app (not live)". The demo slide ids are `mine` and `day`. `media/` is not in git: recordings may show faces or voices.
 

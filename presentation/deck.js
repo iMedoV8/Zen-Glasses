@@ -287,7 +287,7 @@ function runDeck(){
       window.focus(); tell(); return;
     }
     let url;
-    try { url = new URL((window.ZEN_CONFIG && ZEN_CONFIG.liveUrl) || 'https://localhost:8000/audience'); } catch (e) { url = null; }
+    try { url = new URL((window.ZEN_CONFIG && ZEN_CONFIG.liveUrl) || 'https://localhost:8443/audience'); } catch (e) { url = null; }
     if (!url || !/^https?:$/.test(url.protocol) || !LOCAL.test(url.hostname)) { toast('The live address in config.js must be on this laptop'); return; }
     liveOn = true; const my = ++liveTry;
     openLens();

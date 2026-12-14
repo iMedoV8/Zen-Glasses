@@ -6,6 +6,6 @@
    by slide id (mine, day). Put the files in presentation/media/
    (not in git), for example media/day.mp4, then add 'day' here. */
 window.ZEN_CONFIG = {
-  liveUrl: 'https://localhost:8000/audience',
+  liveUrl: 'https://localhost:8443/audience',
   recordings: []
 };
