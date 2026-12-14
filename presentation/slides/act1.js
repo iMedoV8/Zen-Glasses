@@ -79,7 +79,7 @@ def('title', {
       <path class="lockbk" d="${bracket(520, 136, 1080, 434, 30)}"/>
     </svg></div>
     <div class="title" style="top:500px"><h1>Zen Glasses</h1><p>Glasses that remember what you see, and know <span class="pinkt">your</span> things.</p>
-      <div class="meta">CS366 · Introduction to Artificial Intelligence · December 2026</div></div>`,
+      <div class="meta">CAI3002 · Mathematical Foundations for AI · December 2026</div></div>`,
   init(h){ ['.box', '.nose', '.lensL', '.lensR'].forEach(s => { const e = h.q(s), L = e.getTotalLength(); e.style.strokeDasharray = `${L} ${L}`; e.dataset.len = L; }); },
   build(t, h){
     /* the 3-D headset (three/headset.js) reads these; the drawing below is the no-WebGL fallback */
