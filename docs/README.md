@@ -160,6 +160,9 @@ which models are ready, and the terminal says why one is not.
   settings if you changed it.
 - Keep each recognizer's manifest and weights together in `artifacts/zen-ft/` (trained by us) and
   `artifacts/dinov3-frozen/` (pretrained). If only the frozen package loads, it starts in the untrained slot.
+  To download our published trained package ([`iMedoV8/Zen`](https://huggingface.co/iMedoV8/Zen),
+  **Built with DINOv3**, under Meta's DINOv3 licence) with SHA-256 verification, run `make download-model`
+  (or `uvx --from huggingface_hub hf download iMedoV8/Zen --local-dir artifacts/zen-ft`).
 
 To make the untrained package, finish rung 1 and run
 `uv run python -m zen_glasses.export --config configs/rung1.yaml`.

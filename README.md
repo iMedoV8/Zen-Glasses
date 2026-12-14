@@ -8,6 +8,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/code-MIT-ff5ca8" alt="Code licence: MIT"></a>
+  <a href="https://huggingface.co/iMedoV8/Zen"><img src="https://img.shields.io/badge/%F0%9F%A4%97%20model-iMedoV8%2FZen-ffd21e" alt="Trained model on Hugging Face: iMedoV8/Zen"></a>
   <a href="https://github.com/iMedoV8/Zen-Glasses/actions/workflows/checks.yml"><img src="https://github.com/iMedoV8/Zen-Glasses/actions/workflows/checks.yml/badge.svg?branch=main" alt="Status of the automatic checks"></a>
   <img src="https://img.shields.io/badge/python-3.12-7cc7ff" alt="Python 3.12">
 </p>
@@ -15,6 +16,7 @@
 <p align="center">
   <a href="https://zen-glasses-deck.vercel.app">Watch the presentation</a> ·
   <a href="#try-it">Try it</a> ·
+  <a href="https://huggingface.co/iMedoV8/Zen">Trained model</a> ·
   <a href="#the-training-ladder">The training ladder</a> ·
   <a href="docs/README.md">Read the docs</a>
 </p>
@@ -122,7 +124,7 @@ ZEN_DETECTIONS=fake make brain
 
 Then open <https://localhost:8443>.
 
-**Use the real glasses.** You also need an iPhone, a VR box with an open front, and the model files. **Our trained model is not included**, so you train your own with the same settings. Follow [Starting the brain](docs/README.md#starting-the-brain) and [Run the pipeline](docs/README.md#run-the-pipeline).
+**Use the real glasses.** You also need an iPhone, a VR box with an open front, and the model files. Download our trained model ([`iMedoV8/Zen`](https://huggingface.co/iMedoV8/Zen), under Meta's DINOv3 licence) into `artifacts/zen-ft/` with `make download-model` — it verifies the file's SHA-256 checksum before installing — or train your own with the same settings. Follow [Starting the brain](docs/README.md#starting-the-brain) and [Run the pipeline](docs/README.md#run-the-pipeline).
 
 On an M5 MacBook Air, the app processes 12.5 pictures a second and shows a reminder in 1.1 seconds, measured on fixed test pictures ([speed results](results/speed.csv)).
 
@@ -147,7 +149,7 @@ Bug reports and improvements are welcome. Start with [CONTRIBUTING.md](CONTRIBUT
 Our code is under the [MIT licence](LICENSE). Some parts we build on have their own terms:
 
 - **The object detector uses [Ultralytics](https://github.com/ultralytics/ultralytics), which is AGPL-3.0.** If you share the app with it, or let others use it over a network, the AGPL's terms can apply to the whole app. Replace the detector or get an Ultralytics licence if that doesn't suit you.
-- **DINOv3 has Meta's own licence.** It also covers models trained from it, including ours.
+- **DINOv3 has Meta's own licence.** It also covers models trained from it, including [our published model on Hugging Face](https://huggingface.co/iMedoV8/Zen) (**Built with DINOv3**, intended for research and non-commercial use).
 - **The datasets are not included**, and some allow only research or non-commercial use.
 
 The full list is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

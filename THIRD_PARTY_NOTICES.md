@@ -35,7 +35,7 @@ These are not in the repository. `make setup` installs the libraries, and you do
 
 **About the AGPL.** Our own files stay MIT, so you can reuse them alone. When you run the app with Ultralytics, the two work as one program. If you share that program or offer it over a network, the AGPL can require you to offer its full source code under the AGPL.
 
-**About trained models.** No trained weights are in this repository. If you share a model trained from DINOv3 with this code, the DINOv3 License asks you to pass on a copy of it under the same terms.
+**About trained models.** No trained weights are in this git repository. Our published trained model is hosted separately on Hugging Face at [iMedoV8/Zen](https://huggingface.co/iMedoV8/Zen) under the DINOv3 License (**Built with DINOv3**), for research and non-commercial use. If you share a model trained from DINOv3 with this code, the DINOv3 License asks you to pass on a copy of it under the same terms.
 
 ## Datasets
 
