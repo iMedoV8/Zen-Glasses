@@ -11,7 +11,7 @@ description: "Task list for task 001: move the prototype in"
 
 **Tests**: Tests are MANDATORY and come first (constitution, principle II). Each test is seen to FAIL before the code it checks is moved in. Never drop, weaken or skip a test. The four core-piece tests check no single requirement tag, so they are named after what they check. The pipeline test is named after `data-fake-set`.
 
-**Source of the prototype**: `../Ai project ideas/` (absolute: `/Users/imedo/Projects/Ai project ideas/`). Copy only `.py` files, `app/app.py` and the two YAML configs. **Never** copy `weights/`, `runs/`, `data/`, `data_fake/`, `results/`, `docs/`, `*.pt` or `uv.lock`.
+**Source of the prototype**: `../Ai project ideas/`. Copy only `.py` files, `app/app.py` and the two YAML configs. **Never** copy `weights/`, `runs/`, `data/`, `data_fake/`, `results/`, `docs/`, `*.pt` or `uv.lock`.
 
 ## Format: `[ID] [P?] [Story] Description`
 

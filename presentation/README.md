@@ -20,6 +20,10 @@ Double-click `index.html` (Chrome is the tested browser), then press **F** for f
 | **M** | Sound on or off (off at start) |
 | Esc | Close the notes, the overview or live mode |
 
+## The public copy
+
+Vercel publishes this folder at <https://zen-glasses-deck.vercel.app> each time `main` changes. The `vercel.json` file in the main folder tells it to publish only `presentation/`. Pictures in `media/` are not in git, so the public copy shows stand-ins.
+
 ## Live mode and its fallback
 
 `config.js` holds the live address (`https://localhost:8443/audience`; it must be on this laptop). Start the brain first (`make brain`). If it does not answer within 4 seconds, the deck plays `media/<slide id>.mp4` if that recording exists, otherwise the slide's replay, and says so quietly. In live mode a **Back to deck** button stays in the corner: a click inside the live page takes the keyboard away from the deck, so use the button (or click the deck) to get **L** back. The deck cannot see an error page inside the live view; if one shows, press **L** or the button.
