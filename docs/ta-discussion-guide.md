@@ -4,7 +4,7 @@
 
 **Read before Saturday, 12 December 2026.** Start with the training story, then practise one explanation from each of the first five sections. Data preparation is **20%** of the course grade, model building and tuning **40%**, and evaluation **20%**. The problem and report are **10%** each. [Course grading breakdown](README.md#2-why-this-project-scores-well)
 
-[Datasets and splits](#1-datasets-and-splits) · [Inside the model](#2-what-happens-inside-our-model) · [Teaching fingerprints](#what-the-glasses-save-when-you-teach-a-bottle) · [Nine training rungs](#3-the-nine-training-rungs) · [Legion and AWS](#where-the-training-ran) · [Results](#5-how-to-explain-the-results) · [TA questions](#7-questions-everyone-should-practise)
+[Datasets and splits](#1-datasets-and-splits) · [Inside the model](#2-what-happens-inside-our-model) · [Teaching fingerprints](#what-the-glasses-save-when-you-teach-a-bottle) · [Nine training rungs](#3-the-nine-training-rungs) · [Show the training code](#if-the-ta-asks-to-see-the-training-code) · [Legion and AWS](#where-the-training-ran) · [Results](#5-how-to-explain-the-results) · [TA questions](#7-questions-everyone-should-practise)
 
 ## The one-minute training story
 
@@ -129,6 +129,17 @@ The team first picked the fine-tuning style, then compared its unblended backbon
 
 **Follow the sequence.** The YAML config names the data, backbone, trainable layers, loss, and settings. The batch sampler assembles pictures with their IDs. Each training step produces fingerprints, calculates the loss, and updates the trainable weights. At the end of an epoch, the runner scores validation and saves the best checkpoint so far. The project can then compare settings, check folds, and repeat seeds before the final evaluation. [Training runner](../src/zen_glasses/train/runner.py) · [Study and cross-check code](../src/zen_glasses/train/search.py)
 
+### If the TA asks to see the training code
+
+Show **rung 3** first. It is a real run and the first rung that fine-tunes DINOv3. Open these files in order and follow one batch from photos to updated weights.
+
+1. **Open `configs/rung3.yaml` and point to `backbone`, `model`, and `training`.** Say “This run starts with Meta's pretrained DINOv3-small. We train its last two blocks and our 128-number projection head. The batch sampler picks 32 product IDs and four pictures per ID. The labels say which photos show the same product.” The command `uv run python -m zen_glasses.train --config configs/rung3.yaml` reads this config and runs the experiment. [Rung 3 config](../configs/rung3.yaml#L11) · [Command entry point](../src/zen_glasses/train/runner.py#L453)
+2. **Open `EmbeddingModel.forward`.** Say “`x` is the batch of pictures. The backbone reads each one. Our head turns the backbone's features into 128 numbers. `normalize` scales each fingerprint to length one, which makes it straightforward to compare directions.” [Model forward pass](../src/zen_glasses/models/embedding.py#L49)
+3. **Open `training_step` in `runner.py` and point to the update.** Say “`model(x)` makes the fingerprints. `y` holds the product IDs. Triplet loss uses those IDs to choose two views of the same product and a different product. `loss.backward()` calculates the gradients. `optimizer.step()` uses them to update the head and the two unfrozen blocks.” If asked what changes in rung 4, open `hardest_pairs` to show how it picks the most distant same-product view and the closest different-product view in the batch. [One training step](../src/zen_glasses/train/runner.py#L231) · [Random triplets in rung 3](../src/zen_glasses/models/losses.py#L101) · [Hardest pairs in rung 4](../src/zen_glasses/models/losses.py#L55)
+4. **Scroll to the epoch loop and then show the saved log.** Say “The runner repeats that update on batches. After each epoch, validation checks whether each photo's nearest result has the correct product ID. When the score improves, the runner saves the weights in `best.pt`.” In the actual rung 3 log, epoch 0 checks the pretrained backbone with our newly initialised head before any update. It scored **69.32%** Recall@1 on SOP validation. Epoch 20 was the best checkpoint at **81.51%** on that split. [Epoch loop and checkpoint](../src/zen_glasses/train/runner.py#L352) · [Real rung 3 log](../results/rung3_log.csv)
+
+If the TA wants to see the code run, `make smoke` exercises the same training runner on a small generated dataset using the CPU. Open the saved rung 3 log to show the real experiment's measurements. [Smoke target](../Makefile#L28)
+
 ### When someone says “round,” ask which unit they mean
 
 | Term | What it means here |
@@ -219,6 +230,7 @@ On the selected demo branch, `task/405-mission-control` at `1352091`, the start,
 |---|---|
 | **Why metric learning?** | We want the model to recognise a newly taught object by comparing a few examples. We train it to produce useful fingerprints, then add examples to the gallery when the wearer teaches an item. |
 | **What did your group actually train?** | We trained ResNet-18 from scratch as a baseline and a classifier on frozen features as another comparison. Our main work fine-tunes Meta's DINOv3 and trains our projection head. YOLO-World is a pretrained detector for finding the object. |
+| **Can you show where the model actually learns?** | In `training_step`, `model(x)` makes fingerprints, triplet loss checks them against the product IDs, `loss.backward()` computes gradients, and `optimizer.step()` changes the trainable weights. |
 | **Where did you train the model?** | We used the Legion for rungs 0 and 3, then AWS SageMaker with NVIDIA L4 GPUs for the main rung 4 comparison, rung 5, and rung 6 work. We brought the files back for local checks and run the demo model on the Mac. |
 | **What exactly happens when you teach a bottle?** | The app collects ten clear close-ups. The finished model turns each one into a fingerprint and the laptop adds the examples under the new name. The model's weights stay fixed. |
 | **Why use both SOP and CORe50?** | SOP gives many labelled products and checks how we generalise to unseen IDs. CORe50 shows the same physical objects in different scenes, which tests what happens when a taught item moves. |

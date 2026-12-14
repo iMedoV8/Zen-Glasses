@@ -250,4 +250,144 @@ def('forget', {
      .fromTo(h.q('.gone'), {opacity: 0, y: 26, filter: 'blur(12px)'}, {opacity: 1, y: 0, filter: 'blur(0px)', duration: .9}, a + 3.2);
   }
 });
+/* =====================================================================
+   A day with the glasses: four moments in one headset frame, one per press of →
+   (replaces the separate Meet the TA, Teach, Keys and Forget slides, which stay in the archive)
+   ===================================================================== */
+const MOMENTS = [
+  ['09:10', 'Meet the TA', 'Faces: ready-made models, not ours', ''],
+  ['11:30', 'Teach a new item', 'About 10 pictures, no retraining', 'us'],
+  ['17:45', 'Where are my keys?', '"Last seen", never "it is there now"', ''],
+  ['18:00', 'Forget', 'Asks for a "yes"; a test proves nothing is left', 'us']];
+const SIGHT = [['08:12', 'desk'], ['11:40', 'kitchen'], ['14:28', 'front door']];
+def('day', {
+  dim: .6, demo: true,
+  html: () => cap('A day with the glasses', 'Four moments from one day, played back.',
+    `<ol class="days">${MOMENTS.map(([tm, b, s, c]) => `<li class="${c}"><i class="bar"></i><time>${tm}</time><b>${b}</b><small>${s}</small></li>`).join('')}</ol>`) +
+    `<div class="depth"><div class="view glass dview" style="left:648px;top:112px;width:872px;height:430px">
+      <div class="scn s-ta">
+        <svg class="g-draw" viewBox="0 0 860 470" preserveAspectRatio="xMidYMid slice" aria-hidden="true">${room}${avatar(P1[0], P1[1], 1.25, '#5d6f8a')}${avatar(P2[0], P2[1], 1.05, '#6b5a4e')}
+          <path class="facebox fb1" d="${ZEN.bracket(P1[0] - 66, P1[1] - 86, P1[0] + 66, P1[1] + 50, 16)}"/>
+          <path class="facebox fb2" d="${ZEN.bracket(P2[0] - 56, P2[1] - 74, P2[0] + 56, P2[1] + 42, 14)}"/>
+          ${chip('nc1', P1[0], P1[1] - 112, 'unknown')}${chip('nc1b us', P1[0], P1[1] - 112, 'the TA')}${chip('nc2', P2[0], P2[1] - 98, 'unknown')}</svg>
+        <div class="ph g-photo" style="background-image:url(media/photos/people.jpg)"></div>
+        <svg class="g-photo" viewBox="0 0 872 430" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+          <path class="facebox fb1" style="stroke-width:3.5" d="${ZEN.bracket(TA[0], TA[1], TA[2], TA[3], 18)}"/>
+          <path class="facebox fb2" style="stroke-width:3.5" d="${ZEN.bracket(OTHER[0], OTHER[1], OTHER[2], OTHER[3], 20)}"/>
+          ${chip('nc1', (TA[0] + TA[2]) / 2, TA[1] - 30, 'unknown')}${chip('nc1b us', (TA[0] + TA[2]) / 2, TA[1] - 30, 'the TA')}${chip('nc2', OTHER[0] - 100, OTHER[1] + 130, 'unknown')}</svg>
+      </div>
+      <div class="scn s-teach">
+        <div class="sphoto" style="width:520px"><div class="ph" style="background-image:url(photos/bottle-hand.jpg)"></div>
+          <svg viewBox="0 0 520 430" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><path class="lockbk scan" style="stroke-width:3.5" d="${ZEN.bracket(62, 122, 508, 292, 26)}"/></svg></div>
+        <div class="sside" style="left:520px"><div class="when">Pictures taken</div><div class="count"><span class="n">0</span><span class="of"> / about 10</span></div>
+          <div class="thumbs">${Array.from({length: 9}, (_, i) => thumb(i)).join('')}</div></div>
+      </div>
+      <div class="scn s-keys">
+        <div class="sphoto" style="width:573px"><div class="ph" style="background-image:url(photos/keys.jpg)"></div>
+          <svg viewBox="0 0 400 300" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><path class="snapbk" d="${ZEN.bracket(172, 26, 380, 296, 18)}"/>
+          <rect x="10" y="266" width="150" height="26" rx="8" fill="#0000008c"/><text x="20" y="284" class="snapt">14:28 · snapshot</text></svg></div>
+        <div class="sside" style="left:573px"><div class="when">Keys, sightings today</div>
+          <div class="ktrack"><i class="kline"></i>${SIGHT.map(([tm, p], i) => `<div class="ks${i === 2 ? ' last' : ''}" style="top:${i * 104}px"><i></i><b>${tm}</b><span>${p}</span></div>`).join('')}</div></div>
+      </div>
+      <span class="lbl">Headset view</span></div>
+      ${voice('left:648px;top:562px')}
+      <div class="card glass dcard c-rem" style="left:648px;top:668px;width:872px"><div class="when">Person reminder</div><h3>Ask the TA about the report</h3><div class="fine">Shown the next time the TA is seen. Saved on the laptop.</div></div>
+      <div class="card glass dcard c-teach" style="left:648px;top:668px;width:872px"><div class="when">Learned</div><h3>My water bottle</h3><div class="fine">Recognised from now on. Nothing was retrained.</div></div>
+      <div class="card glass dcard c-keys" style="left:648px;top:668px;width:872px"><div class="when">Last seen at 14:28</div><h3>In the front door lock</h3><div class="fine">From the sightings log on the laptop. The keys may have moved since then.</div></div>
+      <div class="card glass dcard c-ask" style="left:648px;top:668px;width:872px"><div class="when">Check</div><h3>Forget the TA? <span class="chip us yes">Yes</span></h3><div class="fine">Say "yes" to delete everything about the TA.</div></div>
+      <div class="card glass dcard c-gone" style="left:648px;top:668px;width:872px"><div class="when">Removed from the laptop</div>
+        <div class="dledger">${TRACES.map(x => `<span class="struck tr">${x}</span>`).join('')}</div>
+        <h3 class="gone">"The TA" is now <span class="pinkt">unknown</span> again</h3></div></div>`,
+  init(h){ const im = new Image(); im.onload = () => { h.root.dataset.photo = '1'; }; im.onerror = () => { h.root.dataset.photo = '0'; }; im.src = 'media/photos/people.jpg'; },
+  build(t, h){
+    const li = h.qa('.days li'), sc = k => h.q('.s-' + k), cd = k => h.q('.c-' + k), tr = h.qa('.tr');
+    const nc1 = h.qa('.nc1'), nc1b = h.qa('.nc1b'), fb1 = h.qa('.fb1'), th = h.qa('.thumb'), n = h.q('.count .n');
+    const blurIn = {opacity: 1, y: 0, scale: 1, filter: 'blur(0px)', duration: .9};
+    const cardIn = (el, at) => t.fromTo(el, {opacity: 0, y: 26, scale: .96, filter: 'blur(12px)'}, blurIn, at);
+    const cardOut = (el, at) => t.to(el, {opacity: 0, y: -14, filter: 'blur(8px)', duration: .45}, at);
+    /* the list on the left: the current moment turns pink with a bar; the ones before stay lit */
+    const focus = (i, at) => {
+      li.forEach((x, j) => {
+        t.to(x, {opacity: j === i ? 1 : j < i ? .62 : .32, duration: .5}, at)
+         .to(x.querySelector('.bar'), {scaleY: j === i ? 1 : 0, duration: .5, ease: 'power3.out'}, at)
+         .to(x.querySelector('b'), {color: j === i ? '#ff5ca8' : '#ffffff', duration: .5}, at);
+      });
+    };
+    const swap = (from, to, at) => t.to(sc(from), {opacity: 0, scale: 1.03, filter: 'blur(10px)', duration: .55}, at)
+      .fromTo(sc(to), {opacity: 0, scale: .97, filter: 'blur(10px)'}, {opacity: 1, scale: 1, filter: 'blur(0px)', duration: .7, immediateRender: false}, at + .25);
+    const hush = at => t.to(h.q('.voice'), {opacity: 0, duration: .3}, at);
+
+    t.call(() => { n.textContent = '0'; tr.forEach(x => x.style.setProperty('--strike', 0)); h.ro([['faces', '2'], ['known', 'none'], ['heard', 'listening', 'live'], ['memory', 'empty']]); }, null, 0)
+     .set([h.q('.voice'), ...h.qa('.dcard'), sc('teach'), sc('keys'), ...nc1b, h.q('.yes'), h.q('.gone'), h.q('.scan'), ...th], {opacity: 0}, 0)
+     .set(li, {opacity: .32}, 0).set(h.qa('.days .bar'), {scaleY: 0}, 0).set(fb1, {stroke: '#ffffffb3'}, 0)
+     .set(sc('ta'), {opacity: 1, scale: 1, filter: 'blur(0px)'}, 0).set(h.qa('.days b'), {color: '#ffffff'}, 0);
+    h.capIn(t, h.q('.cap')); h.glassIn(t, h.q('.dview'), .3); h.roShow(t, .6);
+    t.fromTo(li, {x: -14}, {x: 0, duration: .6, stagger: .08}, .5)
+     .fromTo([...fb1, ...h.qa('.fb2')], {opacity: 0, scale: 1.3, transformOrigin: '50% 50%'}, {opacity: 1, scale: 1, duration: .6, stagger: .1}, 1)
+     .fromTo([...nc1, ...h.qa('.nc2')], {opacity: 0, y: 8}, {opacity: 1, y: 0, duration: .5, stagger: .1}, 1.2);
+
+    /* 1 · Meet the TA, then the person reminder */
+    h.beat(t, 1.8);
+    let a = 1.82;
+    focus(0, a);
+    let e = speak(t, h, 'This is the TA.', a + .1);
+    t.call(() => { h.ro([['faces', '2'], ['known', 'the TA', 'hot'], ['heard', 'this is the TA'], ['other face', 'unknown']]); h.sound('lock'); }, null, e)
+     .to(nc1, {opacity: 0, duration: .25}, e).fromTo(nc1b, {opacity: 0, scale: .6, transformOrigin: '50% 50%'}, {opacity: 1, scale: 1, duration: .6, ease: 'back.out(2)'}, e + .1)
+     .to(fb1, {stroke: '#ff5ca8', duration: .4}, e);
+    e = speak(t, h, 'Remind me to ask the TA about the report.', e + .9);
+    t.call(() => { h.ro([['faces', '2'], ['known', 'the TA', 'hot'], ['heard', 'remind me to ask…'], ['reminder', 'saved', 'hot']]); h.sound('soft'); }, null, e + .2);
+    cardIn(cd('rem'), e + .2);
+
+    /* 2 · Teach a new item */
+    h.beat(t, e + 1.2);
+    a = e + 1.22;
+    focus(1, a); cardOut(cd('rem'), a); hush(a); swap('ta', 'teach', a);
+    e = speak(t, h, 'This is my water bottle.', a + .7);
+    t.call(() => h.ro([['heard', 'this is my…'], ['item', 'water bottle', 'hot'], ['pictures', 'taking', 'live'], ['training', 'none']]), null, e)
+     .fromTo(h.q('.scan'), {opacity: 0, scale: 1.3, transformOrigin: '50% 50%'}, {opacity: 1, scale: 1, duration: .5}, e)
+     .to(h.q('.scan'), {opacity: .4, duration: .25, repeat: 7, yoyo: true}, e + .5);
+    th.forEach((x, i) => t.fromTo(x, {opacity: 0, scale: .6}, {opacity: 1, scale: 1, duration: .35, ease: 'back.out(2)'}, e + .3 + i * .28));
+    const o = {v: 0};
+    t.fromTo(o, {v: 0}, {v: 10, duration: 2.8, ease: 'none', onUpdate(){ n.textContent = Math.round(o.v); }}, e + .3);
+    t.call(() => { h.ro([['heard', 'this is my…'], ['item', 'water bottle', 'hot'], ['pictures', 'about 10', 'hot'], ['training', 'none']]); h.sound('lock'); }, null, e + 3.2);
+    cardIn(cd('teach'), e + 3.2);
+
+    /* 3 · Where are my keys? */
+    h.beat(t, e + 4.2);
+    a = e + 4.22;
+    focus(2, a); cardOut(cd('teach'), a); hush(a); swap('teach', 'keys', a);
+    t.set(h.qa('.ks'), {opacity: 0}, a).set(h.q('.kline'), {scaleY: 0}, a).set(h.q('.snapbk'), {opacity: 0}, a);
+    e = speak(t, h, 'Where are my keys?', a + .7);
+    t.call(() => h.ro([['heard', 'where are my keys'], ['command', 'where is it'], ['item', 'keys'], ['answer', 'searching log', 'live']]), null, e - .2)
+     .fromTo(h.q('.kline'), {scaleY: 0}, {scaleY: 1, duration: .8, ease: 'power3.out'}, e)
+     .fromTo(h.qa('.ks'), {opacity: 0, x: -10}, {opacity: 1, x: 0, duration: .45, stagger: .22, ease: 'back.out(2)'}, e + .2)
+     .fromTo(h.q('.snapbk'), {opacity: 0, scale: 1.4, transformOrigin: '50% 50%'}, {opacity: 1, scale: 1, duration: .6}, e + 1)
+     .call(() => { h.ro([['heard', 'where are my keys'], ['command', 'where is it'], ['item', 'keys'], ['answer', 'last seen 14:28', 'hot']]); h.sound('lock'); }, null, e + 1.2);
+    cardIn(cd('keys'), e + 1.2);
+
+    /* 4 · Forget: it asks for a "yes", every trace goes, and the TA is a stranger again */
+    h.beat(t, e + 2.2);
+    a = e + 2.22;
+    focus(3, a); cardOut(cd('keys'), a); hush(a); swap('keys', 'ta', a);
+    e = speak(t, h, 'Forget the TA.', a + .7);
+    t.call(() => h.ro([['heard', 'forget the TA'], ['command', 'forget'], ['who', 'the TA', 'hot'], ['deleted', 'waiting for yes', 'live']]), null, e);
+    cardIn(cd('ask'), e);
+    h.beat(t, e + 1);
+    a = e + 1.02;
+    e = speak(t, h, 'Yes.', a);
+    t.fromTo(h.q('.yes'), {opacity: 0, scale: .6}, {opacity: 1, scale: 1, duration: .5, ease: 'back.out(2)'}, a + .5)
+     .call(() => h.ro([['heard', 'yes'], ['command', 'forget'], ['who', 'the TA', 'hot'], ['deleted', 'deleting', 'live']]), null, a + .6);
+    cardOut(cd('ask'), e); cardIn(cd('gone'), e + .2);
+    tr.forEach((x, i) => {
+      const s = {s: 0};
+      t.fromTo(s, {s: 0}, {s: 1, duration: .4, ease: 'power2.inOut', onUpdate(){ x.style.setProperty('--strike', s.s); }}, e + .8 + i * .28)
+       .call(() => h.sound('tick'), null, e + 1.1 + i * .28);
+    });
+    const g = e + 1 + tr.length * .28;
+    t.to(nc1b, {opacity: 0, scale: .7, duration: .3}, g).fromTo(nc1, {opacity: 0, scale: .6, transformOrigin: '50% 50%'}, {opacity: 1, scale: 1, duration: .6, ease: 'back.out(2)'}, g + .15)
+     .to(fb1, {stroke: '#ffffffb3', duration: .4}, g)
+     .fromTo(h.q('.gone'), {opacity: 0, y: 10}, {opacity: 1, y: 0, duration: .6}, g + .2)
+     .call(() => h.ro([['heard', 'yes'], ['command', 'forget'], ['who', 'unknown'], ['deleted', 'every trace', 'hot']]), null, g + .2);
+  }
+});
 })();

@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "presentation/tools/export_numbers.py"
@@ -276,3 +277,54 @@ def test_presentation_exports_real_rung_details(tmp_path):
     for row in details["rung5"] + details["rung6"]:
         assert "trained by us" in row["trained_by"] or "pretrained" in row["trained_by"]
     assert details["curves"]["0"]["points"][-1][1] > 0 and details["curves"]["3"]["points"]
+
+
+def test_presentation_exports_rung_recipes_from_configs(tmp_path):
+    out = tmp_path / "numbers.js"
+    export(out)
+    data = read_numbers(out)
+    recipes, configs = data["recipes"], data["configs"]
+    assert set(recipes) == {str(n) for n in range(9)}
+    assert recipes["4"] == "configs/rung4_tuned.yaml"
+    assert recipes["5"] == "configs/rung5/triplet_tuned.yaml"
+    assert recipes["6"] == "configs/rung6/last2_tuned.yaml"
+    for path in recipes.values():
+        assert configs[path] == yaml.safe_load((ROOT / path).read_text(encoding="utf-8"))
+    assert configs["configs/rung0.yaml"]["backbone"] == {"name": "resnet18", "pretrained": False}
+    assert configs["configs/rung4_tuned.yaml"]["training"]["miner"] == "batch_hard"
+    llrd = configs["configs/rung6/full_llrd_tuned.yaml"]["training"]["llrd"]
+    assert llrd == pytest.approx(0.6822315744137133)
+    assert configs["configs/rung7.yaml"]["training"]["epochs"] == 8
+    assert configs["configs/rung8.yaml"]["init_from"] == "runs/rung7"
+    rung4 = data["runs"]["4:sop_v1/val"]
+    assert rung4["config"] == "configs/rung4_tuned.yaml" and rung4["commit"] and rung4["device"]
+    assert rung4["source"] == "results/ladder_validation.csv" and rung4["row"] > 1
+    assert {path for path in configs if path.startswith("configs/rung5/")} == {
+        f"configs/rung5/{name}_tuned.yaml"
+        for name in ("arcface", "contrastive", "multi_similarity", "supcon", "triplet")
+    }
+    assert len([path for path in configs if path.startswith("configs/rung6/")]) == 10
+
+
+def test_presentation_exports_split_sizes(tmp_path):
+    out = tmp_path / "numbers.js"
+    export(out)
+    splits = read_numbers(out)["splits"]
+    for split in ("train", "val", "test"):
+        lines = (ROOT / f"splits/sop_v1/{split}.txt").read_text(encoding="utf-8").split()
+        entry = splits[f"splits/sop_v1/{split}.txt"]
+        assert entry["pictures"] == len(lines)
+        assert entry["products"] == len({Path(line).stem.rsplit("_", 1)[0] for line in lines})
+    test = (ROOT / "splits/core50_v1/test.txt").read_text(encoding="utf-8").split()
+    entry = splits["splits/core50_v1/test.txt"]
+    assert entry["pictures"] == len(test)
+    assert entry["sessions"] == sorted({line.split("/")[0] for line in test}, key=lambda s: int(s[1:]))
+    assert entry["objects"] == len({line.split("/")[1] for line in test})
+    check = (ROOT / "splits/core50_v1/check.txt").read_text(encoding="utf-8").split()
+    assert splits["splits/core50_v1/check.txt"]["sessions"] == sorted({line.split("/")[0] for line in check})
+    assert splits["splits/backgrounds_v1/kept.txt"]["pictures"] == len(
+        (ROOT / "splits/backgrounds_v1/kept.txt").read_text(encoding="utf-8").split()
+    )
+    assert splits["splits/pods_v1/objects.txt"]["pictures"] > 0
+    counts = json.loads((ROOT / "splits/backgrounds_v1/counts.json").read_text(encoding="utf-8"))
+    assert splits["splits/backgrounds_v1/counts.json"] == counts

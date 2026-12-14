@@ -6,7 +6,7 @@
 
 ## 1. The demo
 
-**How it fits in the talk ([Decision 4 of the deck spec](../specs/410-presentation/spec.md)).** The deck in `presentation/` carries the whole talk: 16 slides in three acts (why and how we trained; the demo; evaluation and honesty). Its six demo slides (which one is mine, meet the TA and the person reminder, teach a new item, where are my keys, ask anything, forget) each play a replay labelled "Replay" by default. Pressing **L** dives into the live audience page; if the brain does not answer, the deck plays the recording in `presentation/media/` or the replay. How to use the deck: [presentation/README.md](../presentation/README.md). The live script below is what the team lead does when going live.
+**How it fits in the talk ([Decision 4 of the deck spec](../specs/410-presentation/spec.md)).** The deck in `presentation/` carries the whole talk: 24 slides in three acts (why and how we trained; the demo; evaluation and honesty). Its two demo slides (which one is mine, and a day with the glasses) each play a replay labelled "Replay" by default. Pressing **L** dives into the live audience page; if the brain does not answer, the deck plays the recording in `presentation/media/` or the replay. How to use the deck: [presentation/README.md](../presentation/README.md). The live script below is what the team lead does when going live.
 
 **What it must show**
 1. **What training adds** (what the instructor cares about most), live and in numbers.
