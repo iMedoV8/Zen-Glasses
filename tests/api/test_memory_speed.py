@@ -1,11 +1,22 @@
 import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
+from statistics import median
 from time import perf_counter
 
 from test_memory import NOW, make_client
 
 from zen_glasses.memory.store import MemoryStore
+
+
+def _timed(request):
+    """The answer, and the middle of five times: one pause of a busy machine does not decide the result."""
+    times = []
+    for _ in range(5):
+        started = perf_counter()
+        answer = request()
+        times.append((perf_counter() - started) * 1_000)
+    return answer, median(times)
 
 
 def test_where_last_seen_and_where_log_sightings_under_200_ms_with_10000_rows(tmp_path):
@@ -47,13 +58,8 @@ def test_where_last_seen_and_where_log_sightings_under_200_ms_with_10000_rows(tm
             assert db.execute("SELECT COUNT(*) FROM sighting").fetchone() == (10_000,)
 
         client, auth = make_client(store)
-        started = perf_counter()
-        last = client.get(f"/api/entities/{charger.id}/last-seen", headers=auth)
-        last_ms = (perf_counter() - started) * 1_000
-
-        started = perf_counter()
-        listed = client.get("/api/sightings?limit=500", headers=auth)
-        list_ms = (perf_counter() - started) * 1_000
+        last, last_ms = _timed(lambda: client.get(f"/api/entities/{charger.id}/last-seen", headers=auth))
+        listed, list_ms = _timed(lambda: client.get("/api/sightings?limit=500", headers=auth))
         print(f"10,000 sightings: last seen {last_ms:.2f} ms, list (500) {list_ms:.2f} ms")
 
         assert last.status_code == listed.status_code == 200

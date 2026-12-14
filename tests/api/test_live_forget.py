@@ -5,6 +5,16 @@ from threading import Event
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def no_heartbeat_between_answers(monkeypatch):
+    # These tests read the answers in order. On a slow machine the one-second heartbeat arrives in between.
+    # The heartbeat has its own tests in test_live.py and test_enrolment.py.
+    from zen_glasses.api import live
+
+    monkeypatch.setattr(live, "HEARTBEAT_SECONDS", 3600)
+    monkeypatch.setattr(live, "AUDIENCE_HEARTBEAT_SECONDS", 3600)
+
+
 async def _wait_thread(event):
     assert await asyncio.to_thread(event.wait, 3)
 

@@ -116,6 +116,7 @@ Claude Code is the main coding assistant. Codex may help through the `codex-dele
 - `make smoke`: run the fake-data pipeline on CPU
 - `make brain`: start the brain over HTTPS
 - `make download-model`: download our trained model (`iMedoV8/Zen`) into `artifacts/zen-ft/` with SHA-256 verification
+- `make upload-deck`: put the presentation on `main` online, with the people photo (only on the team lead's laptop)
 - `make security`: secret scan of the repository history (`gitleaks`)
 - `make format`: apply formatting
 
