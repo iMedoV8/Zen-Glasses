@@ -16,7 +16,7 @@ A course project for CS366 ("Applications of ML in Solving Real-world Problems")
 
 The course grades: the problem (10%), public, well-documented data and how we prepare it (20%), building models with several methods, tuning and cross-validation (40%), evaluation (20%), and the report (10%). The instructor rewards **training and training techniques** most. The team is 3 people with mixed skills.
 
-We compared two earlier ideas (in `/Users/imedo/Projects/Ai project ideas/`) and chose **MemoryOS**, renamed **Zen Glasses**. We adjusted it to fit the grading and built it as Apple-Vision-style glasses from a phone in an openable VR box. All the original features stay **except hand tracking**. Faces and the voice assistant stay in the core.
+We compared two earlier ideas (in `../Ai project ideas/`) and chose **MemoryOS**, renamed **Zen Glasses**. We adjusted it to fit the grading and built it as Apple-Vision-style glasses from a phone in an openable VR box. All the original features stay **except hand tracking**. Faces and the voice assistant stay in the core.
 
 ## The idea in one line
 
@@ -102,7 +102,7 @@ Only when the wearer asks, one picture and the question go to a cloud vision mod
 
 ## Reuse (already built, tested on fake data)
 
-In `/Users/imedo/Projects/Ai project ideas/`: `src/model.py` (triplet model), `src/train.py`, `src/evaluate.py` (baselines A and B), `src/crop.py` + `src/detect.py` (cropping with YOLO-World), `src/memory.py` (sightings, last seen), `src/embed_animation.py` ("watch it learn"), `app/app.py` (Streamlit lab app), `scripts/make_fake_data.py`. These move into `/Users/imedo/Projects/IntroAiProject/` as the starting point.
+In `../Ai project ideas/`: `src/model.py` (triplet model), `src/train.py`, `src/evaluate.py` (baselines A and B), `src/crop.py` + `src/detect.py` (cropping with YOLO-World), `src/memory.py` (sightings, last seen), `src/embed_animation.py` ("watch it learn"), `app/app.py` (Streamlit lab app), `scripts/make_fake_data.py`. These move into this repository as the starting point.
 
 ## Build order (protects the graded core first)
 

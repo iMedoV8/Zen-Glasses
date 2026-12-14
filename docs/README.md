@@ -265,7 +265,7 @@ The very first time, `configs/data_sop.yaml` has no sha256 yet: the command prin
 The real rungs run in a free GPU notebook ([Decision 11](design.md#decisions)). Upload one of these to Kaggle or open it in Colab, switch the GPU on, and run all cells:
 
 - [`notebooks/timing.ipynb`](../notebooks/timing.ipynb) times one training step on the notebook's GPU. It needs no data (random pixels) and no clone of our repository. Paste its table into [quick test "Training time"](quick-tests/training-time.md).
-- [`notebooks/train_rung.ipynb`](../notebooks/train_rung.ipynb) trains one rung. Set `COMMIT` and `CONFIG` (and `MODE` for a settings search) in its first cell. It needs a read-only GitHub token saved as the notebook secret `GITHUB_TOKEN` (our repository is private) and SOP: on Kaggle as an attached private dataset, on Colab in Google Drive. It writes `run-<run_name>.zip`; unzip it into `runs/` on your laptop.
+- [`notebooks/train_rung.ipynb`](../notebooks/train_rung.ipynb) trains one rung. Set `COMMIT` and `CONFIG` (and `MODE` for a settings search) in its first cell. It needs a read-only GitHub token saved as the notebook secret `GITHUB_TOKEN` and SOP: on Kaggle as an attached private dataset, on Colab in Google Drive. It writes `run-<run_name>.zip`; unzip it into `runs/` on your laptop.
 
 Only SOP's training and validation pictures (and later CORe50's training and check sessions and the filtered backgrounds) go to a notebook, never SOP's test pictures, CORe50's test sessions, PODS, faces, voices or headset clips. Do not run `uv sync` in a notebook: on Linux it installs the CPU-only PyTorch that CI uses, and the run would ignore the GPU. The notebook installs our package on top of its own GPU PyTorch instead.
 

@@ -12,6 +12,7 @@ The rules that gate every change are in [RULES.md](RULES.md).
 
 | Document | What it holds |
 |---|---|
+| `README.md` | The public front page. Its licence files are `LICENSE` (MIT) and `THIRD_PARTY_NOTICES.md` |
 | `docs/README.md` | **Start here**: the project in a few minutes, and links to everything |
 | `docs/implementation-plan.md` | The build plan: three roles, their phases, setup, how a task is built |
 | `docs/design.md` | The approved design and the Decisions table |

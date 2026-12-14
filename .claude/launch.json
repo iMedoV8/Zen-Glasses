@@ -17,20 +17,6 @@
       "port": 8501
     },
     {
-      "name": "helmet-harness",
-      "runtimeExecutable": "python3",
-      "runtimeArgs": [
-        "-m",
-        "http.server",
-        "8765",
-        "--bind",
-        "127.0.0.1",
-        "--directory",
-        "/private/tmp/claude-501/-Users-imedo-Projects-IntroAiProject/addd6227-4ecb-466e-8423-11362489920e/scratchpad/helmet-harness"
-      ],
-      "port": 8765
-    },
-    {
       "name": "deck-sampler",
       "runtimeExecutable": "python3",
       "runtimeArgs": [
@@ -40,19 +26,9 @@
         "--bind",
         "127.0.0.1",
         "--directory",
-        "/Users/imedo/Projects/IntroAiProject/presentation/sampler"
+        "presentation/sampler"
       ],
       "port": 8766
-    },
-    {
-      "name": "brain-check",
-      "runtimeExecutable": "bash",
-      "runtimeArgs": [
-        "-c",
-        "cd /Users/imedo/Projects/zen-worktrees/run-all && ZEN_PORT=8444 ZEN_DATA_DIR=/private/tmp/claude-501/s/552529641263/scratchpad/rundata UV_OFFLINE=1 exec uv run --locked python -m zen_glasses.api"
-      ],
-      "port": 8444,
-      "url": "https://localhost:8444"
     },
     {
       "name": "zen-deck",
@@ -64,7 +40,7 @@
         "--bind",
         "127.0.0.1",
         "--directory",
-        "/Users/imedo/Projects/IntroAiProject/presentation"
+        "presentation"
       ],
       "port": 8767
     }
