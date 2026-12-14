@@ -22,7 +22,9 @@ Double-click `index.html` (Chrome is the tested browser), then press **F** for f
 
 ## The public copy
 
-Vercel publishes this folder at <https://zen-glasses-deck.vercel.app> each time `main` changes. The `vercel.json` file in the main folder tells it to publish only `presentation/`. Pictures in `media/` are not in git, so the public copy shows stand-ins.
+The public copy is at <https://zen-glasses-deck.vercel.app>. Merging to `main` does **not** change it (`vercel.json` turns that off), because pictures in `media/` are not in git and a copy made from git loses them.
+
+To update it after a merge, the team lead runs `make upload-deck` in the main folder. It uploads the deck on `main` plus the people photo (slide 20), and checks that the photo loads. It never uploads the rung 7 pictures, so slide 15 shows its drawn stand-in online.
 
 ## Live mode and its fallback
 
