@@ -242,7 +242,7 @@ def('close', {
       <g class="pill" transform="translate(${(b[0] + b[2]) / 2 + 8} ${b[1] - 56})"><g class="pill-in" transform="scale(1.6)"><rect x="-72" y="-24" width="144" height="48" rx="24"/><path class="check" d="M-50 1l7 7 13-15"/><text x="8" y="8" text-anchor="middle">yours</text></g></g>`, 'left:540px;top:86px;width:520px;height:390px', 'Headset view')}
     <div class="title" style="top:512px"><h1 style="font-size:96px">It knows <span class="pinkt">your</span> things.</h1>
       <p>Ask it anything. It remembers what you saw and tells your item from its lookalikes.</p>
-      <div class="meta">Zen Glasses · CAI3002 · Team lead · Data · Screens · Questions welcome</div></div></div>`; },
+      <div class="meta">Zen Glasses · Team lead · Data · Screens · Questions welcome</div></div></div>`; },
   init(h){ const o = h.q('.yours-o'); h.oLen = o.getTotalLength(); o.style.strokeDasharray = `${h.oLen} ${h.oLen}`; },
   build(t, h){
     t.set(h.q('.yours-o'), {strokeDashoffset: h.oLen}, 0).set(h.q('.pill'), {opacity: 0}, 0);
